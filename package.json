@@ -14,9 +14,13 @@
     "db:generate": "pnpm --filter @nutrindo/db generate",
     "db:migrate": "pnpm --filter @nutrindo/db migrate",
     "db:studio": "pnpm --filter @nutrindo/db studio",
-    "db:seed": "pnpm --filter @nutrindo/db seed:taco"
+    "db:seed": "pnpm --filter @nutrindo/db seed:taco",
+    "supabase:start": "supabase start -x realtime,storage-api,imgproxy,edge-runtime,logflare,vector,supavisor",
+    "supabase:stop": "supabase stop",
+    "supabase:status": "supabase status"
   },
   "devDependencies": {
+    "supabase": "^3.4.0",
     "turbo": "^2.11.13",
     "typescript": "^5"
   }
