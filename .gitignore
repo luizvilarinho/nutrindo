@@ -1,0 +1,26 @@
+# dependências
+node_modules/
+
+# builds
+.next/
+out/
+dist/
+.turbo/
+*.tsbuildinfo
+next-env.d.ts
+
+# ambiente
+.env
+.env*.local
+!.env.example
+
+# vercel
+.vercel/
+
+# sistema / editor
+.DS_Store
+Thumbs.db
+*.log
+
+# repositório de documentação separado (tem o próprio git)
+DOCS/

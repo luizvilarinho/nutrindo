@@ -1,0 +1,14 @@
+packages:
+  - "apps/*"
+  - "packages/*"
+
+allowBuilds:
+  esbuild: true
+  sharp: false
+  unrs-resolver: false
+
+minimumReleaseAgeExclude:
+  - "@supabase/supabase-js@2.120.0"
+  - "@trpc/client@11.35.1"
+  - "@trpc/server@11.35.1"
+  - "@trpc/tanstack-react-query@11.35.1"

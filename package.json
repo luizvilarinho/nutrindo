@@ -1,0 +1,22 @@
+{
+  "name": "nutrindo",
+  "private": true,
+  "packageManager": "pnpm@12.25.1",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "lint": "turbo run lint",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "db:generate": "pnpm --filter @nutrindo/db generate",
+    "db:migrate": "pnpm --filter @nutrindo/db migrate",
+    "db:studio": "pnpm --filter @nutrindo/db studio"
+  },
+  "devDependencies": {
+    "turbo": "^2.11.13",
+    "typescript": "^5"
+  }
+}
