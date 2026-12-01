@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
   index,
+  jsonb,
   numeric,
   pgEnum,
   pgTable,
@@ -9,6 +10,30 @@ import {
   uuid,
 } from "drizzle-orm/pg-core";
 import { authUsers } from "drizzle-orm/supabase";
+
+/** Nutrientes complementares, por 100 g. Chave ausente = sem dado. */
+export type FoodNutrients = Partial<{
+  moisturePct: number;
+  energyKj: number;
+  cholesterolMg: number;
+  ashG: number;
+  calciumMg: number;
+  magnesiumMg: number;
+  manganeseMg: number;
+  phosphorusMg: number;
+  ironMg: number;
+  potassiumMg: number;
+  copperMg: number;
+  zincMg: number;
+  retinolMcg: number;
+  reMcg: number;
+  raeMcg: number;
+  thiamineMg: number;
+  riboflavinMg: number;
+  pyridoxineMg: number;
+  niacinMg: number;
+  vitaminCMg: number;
+}>;
 
 export const userRole = pgEnum("user_role", ["nutritionist", "patient"]);
 export const foodSource = pgEnum("food_source", ["taco", "nutritionist", "patient", "ai"]);
@@ -57,6 +82,8 @@ export const foods = pgTable(
     fatG: numeric("fat_g", { precision: 8, scale: 2, mode: "number" }),
     fiberG: numeric("fiber_g", { precision: 8, scale: 2, mode: "number" }),
     sodiumMg: numeric("sodium_mg", { precision: 9, scale: 2, mode: "number" }),
+    /** Demais nutrientes (minerais, vitaminas, colesterol...), por 100 g. */
+    nutrients: jsonb("nutrients").$type<FoodNutrients>().notNull().default({}),
 
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
