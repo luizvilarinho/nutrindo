@@ -58,6 +58,12 @@ describe("metas: macros em g, g/kg e %", () => {
     expect(macroPctSum(m)).toBe(100);
   });
 
+  it("sugestão sem kcal: só porcentagens, sem dividir por zero", () => {
+    const m = suggestedMacros(0, 70);
+    expect(m).toEqual({ proteinG: { g: 0, pct: 20 }, carbsG: { g: 0, pct: 50 }, fatG: { g: 0, pct: 30 } });
+    expect(macroPctSum(m)).toBe(100);
+  });
+
   it("peso de referência da meta: digitado, da fórmula ou o mais recente", () => {
     const base = { kcal: 2000, proteinG: 140, carbsG: null, fatG: null, fiberG: null, macroInputMode: "gkg" as const, source: "manual" as const };
     expect(goalWeight({ ...base, referenceWeightKg: 68 }, 72)).toBe(68);

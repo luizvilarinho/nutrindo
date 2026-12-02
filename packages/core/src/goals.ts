@@ -93,7 +93,8 @@ export const SUGGESTED_FAT_PCT = 30;
 /** Macros sugeridos nas kcal pedidas. A proteína vai até o que sobra depois da gordura (o carboidrato nunca fica negativo). */
 export function suggestedMacros(kcal: number, weightKg: number | null): Record<MacroKey, MacroValue> {
   const fat = SUGGESTED_FAT_PCT * 10;
-  const byWeight = weightKg != null && weightKg > 0 ? Math.round(SUGGESTED_PROTEIN_GKG * weightKg) : null;
+  // Sem kcal (0 ou inválida) não dá para converter gramas em %: usa só as porcentagens sugeridas.
+  const byWeight = weightKg != null && weightKg > 0 && kcal > 0 ? Math.round(SUGGESTED_PROTEIN_GKG * weightKg) : null;
   const wanted = byWeight != null ? tenths((byWeight * ATWATER.proteinG * 100) / kcal) : SUGGESTED_PROTEIN_PCT * 10;
   const protein = Math.min(wanted, 1000 - fat);
   const carbs = 1000 - fat - protein;

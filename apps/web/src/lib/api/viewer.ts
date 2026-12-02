@@ -35,7 +35,8 @@ export function useSignOut() {
   const queryClient = useQueryClient();
   return useCallback(
     async (to = "/entrar") => {
-      await createClient().auth.signOut();
+      // Só esta sessão: o padrão do supabase-js ("global") derrubaria a conta nos outros aparelhos.
+      await createClient().auth.signOut({ scope: "local" });
       queryClient.clear();
       window.location.assign(to);
     },
