@@ -13,7 +13,7 @@ import { createClient } from "@/lib/supabase/client";
 import { emailSchema, passwordSchema, signUpSchema, TERMS_VERSION } from "@nutrindo/core";
 import { CheckEmail } from "./check-email";
 import { ConsentCheckbox } from "./consent-checkbox";
-import { focusFirstError, TEXT_LINK, validate } from "./form-utils";
+import { focusFirstError, TEXT_LINK, validate, withNext } from "./form-utils";
 import { GoogleButton } from "./google-button";
 import { InAppNotice } from "./in-app-notice";
 
@@ -174,11 +174,11 @@ export function SignUpForm() {
         </Field>
         <ConsentCheckbox id="cadastro-acceptTerms" checked={values.acceptTerms} onChange={(v) => set("acceptTerms", v)} error={errors.acceptTerms}>
           Li e aceito os{" "}
-          <a href="#" className="font-medium text-primary underline underline-offset-4">
+          <a href="/termos" target="_blank" rel="noreferrer" className="font-medium text-primary underline underline-offset-4">
             Termos de uso
           </a>{" "}
           e a{" "}
-          <a href="#" className="font-medium text-primary underline underline-offset-4">
+          <a href="/privacidade" target="_blank" rel="noreferrer" className="font-medium text-primary underline underline-offset-4">
             Política de privacidade
           </a>
           , que explicam como meus dados de saúde são tratados (LGPD).
@@ -195,17 +195,17 @@ export function SignUpForm() {
       </form>
       <div className="flex flex-col gap-2 border-t border-border pt-4 type-body-sm text-text-secondary">
         {isNutritionist ? (
-          <Link href="/cadastro" className={TEXT_LINK}>
+          <Link href={withNext("/cadastro", next)} className={TEXT_LINK}>
             Sou paciente
           </Link>
         ) : (
-          <Link href="/cadastro?papel=nutricionista" className={TEXT_LINK}>
+          <Link href={withNext("/cadastro?papel=nutricionista", next)} className={TEXT_LINK}>
             Sou nutricionista
           </Link>
         )}
         <div className="flex flex-wrap items-center gap-x-2">
           Já tem conta?
-          <Link href="/entrar" className={TEXT_LINK}>
+          <Link href={withNext("/entrar", next)} className={TEXT_LINK}>
             Entrar
           </Link>
         </div>

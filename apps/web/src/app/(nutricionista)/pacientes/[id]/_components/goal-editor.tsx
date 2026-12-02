@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Alert } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -31,6 +32,7 @@ import {
   parseDecimal,
   roundGoalFiber,
   roundGoalKcal,
+  suggestedMacros,
   type EnergyFormulaMethod,
   type GoalValues,
   type MacroDraft,
@@ -55,8 +57,9 @@ type Form = {
   kcalText: string;
   /** As kcal acompanham a sugestão da fórmula até serem digitadas. */
   follows: boolean;
-  /** Meta nova: em branco até a primeira edição. */
   macros: MacroDraft;
+  /** Meta nova: os macros seguem a sugestão (e as kcal) até a primeira edição. */
+  macrosFollow: boolean;
   fiber: string;
 };
 
@@ -100,6 +103,7 @@ function initialForm(patient: Patient, initial: PatientGoal | null, recalc: bool
     kcalText: initial ? String(Math.round(initial.kcal)) : "",
     follows: recalc || !initial,
     macros: macrosFromGoal(initial),
+    macrosFollow: !initial,
     fiber: initial?.fiberG != null ? toInputText(initial.fiberG, "g") : "",
   };
 }
@@ -145,7 +149,9 @@ export function GoalEditor({ patient, initial, recalc, onSaved, onCancel }: Prop
   const kcalRef = kcalOk ? kcal : null;
 
   // ---------- macros ----------
-  const macros = kcalRef != null ? macrosForKcal(form.macros, kcalRef) : form.macros.macros;
+  const suggesting = form.macrosFollow && kcalRef != null;
+  const macroDraft: MacroDraft = suggesting ? { macros: suggestedMacros(kcalRef, weightKg), kcal: kcalRef } : form.macros;
+  const macros = kcalRef != null ? macrosForKcal(macroDraft, kcalRef) : macroDraft.macros;
   const fiber = parseDecimal(form.fiber);
 
   // ---------- erros (bloqueiam) ----------
@@ -168,6 +174,13 @@ export function GoalEditor({ patient, initial, recalc, onSaved, onCancel }: Prop
   function changeEnergyMode(next: EnergyMode) {
     if (next === "manual") update({ energyMode: next, kcalText: kcalShown, follows: false });
     else update({ energyMode: next, follows: form.kcalText === "" ? true : form.follows });
+  }
+
+  // Os dados que faltavam para a fórmula chegaram (ex.: "Editar dados"): passa sozinho para "Calcular por fórmula".
+  const [formulaReady, setFormulaReady] = useState(inputs.ok);
+  if (formulaReady !== inputs.ok) {
+    setFormulaReady(inputs.ok);
+    if (inputs.ok && form.energyMode === "manual") changeEnergyMode("formula");
   }
 
   function handleSubmit(e: FormEvent) {
@@ -438,10 +451,20 @@ export function GoalEditor({ patient, initial, recalc, onSaved, onCancel }: Prop
 
         {/* ---------- Macronutrientes ---------- */}
         <section aria-labelledby="meta-macros" className="flex flex-col gap-6 border-t border-border pt-8">
-          <h3 id="meta-macros" className="type-body font-semibold">
-            Macronutrientes
-          </h3>
-          <MacroFields kcal={kcalRef} value={form.macros} onChange={(macros) => update({ macros })} weightKg={weightKg} />
+          <div className="flex flex-col gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 id="meta-macros" className="type-body font-semibold">
+                Macronutrientes
+              </h3>
+              {suggesting && <Badge tone="info">Sugestão</Badge>}
+            </div>
+            {suggesting && (
+              <p className="type-body-sm text-text-secondary">
+                {weightKg ? "Proteína 1,6 g/kg" : "Proteína 20%"} e gordura 30% das kcal; o carboidrato completa. Edite para ajustar.
+              </p>
+            )}
+          </div>
+          <MacroFields kcal={kcalRef} value={macroDraft} onChange={(macros) => update({ macros, macrosFollow: false })} weightKg={weightKg} />
           {shown.macros && <p className="type-body-sm text-danger">{shown.macros}</p>}
           <div className="flex flex-col gap-2 type-body-sm text-text-tertiary">
             <p>Referência (AMDR): carboidrato 45–65%, proteína 10–35%, gordura 20–35%.</p>

@@ -1,7 +1,6 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRouter } from "next/navigation";
 import { useCallback } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { useTRPC } from "@/trpc/client";
@@ -28,17 +27,18 @@ export function useCompleteOnboarding() {
   );
 }
 
-/** Sai da conta: encerra a sessão do Supabase, limpa os dados em cache e volta para a entrada (ou `to`). */
+/**
+ * Sai da conta: encerra a sessão do Supabase, limpa os dados em cache e volta para a entrada (ou `to`).
+ * Navegação completa (não o router): o cache do router guarda telas da sessão que acabou, e entrar de novo na mesma aba travava.
+ */
 export function useSignOut() {
   const queryClient = useQueryClient();
-  const router = useRouter();
   return useCallback(
     async (to = "/entrar") => {
       await createClient().auth.signOut();
       queryClient.clear();
-      router.push(to);
-      router.refresh();
+      window.location.assign(to);
     },
-    [queryClient, router],
+    [queryClient],
   );
 }

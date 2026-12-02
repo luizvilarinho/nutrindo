@@ -42,6 +42,7 @@ import {
   sortMealsByTime,
   TACO_CITATION,
 } from "@nutrindo/core";
+import { usePatientListHref } from "../../../pacientes/_components/list-href";
 import { currentGoal } from "../../../pacientes/[id]/_lib/patient";
 import { planShare } from "../_lib/share";
 import { type ServerDraft, useDraft } from "../_lib/use-draft";
@@ -122,6 +123,7 @@ type LoadedProps = {
 function LoadedBuilder({ server, patient, reload }: LoadedProps) {
   const planId = server.plan.id;
   const router = useRouter();
+  const listHref = usePatientListHref();
   const toast = useToast();
   const draft = useDraft(server);
   const plan = draft.plan;
@@ -351,7 +353,7 @@ function LoadedBuilder({ server, patient, reload }: LoadedProps) {
       <PageContainer full>
         <PageHeader
           breadcrumb={[
-            { label: "Pacientes", href: "/pacientes" },
+            { label: "Pacientes", href: listHref },
             ...(patient ? [{ label: patient.name, href: `/pacientes/${patient.id}` }] : []),
             { label: "Plano" },
           ]}

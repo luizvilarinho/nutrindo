@@ -1,8 +1,10 @@
-// Assinatura simulada: a faixa escolhida fica só neste navegador, fora do store de pacientes.
-// Ponto único de leitura (`useSubscription`) e de escrita (as funções abaixo); o backend troca este arquivo.
-import { useSyncExternalStore } from "react";
+// Assinatura simulada: a faixa escolhida fica só neste navegador, guardada por conta.
+// Ponto único de leitura (`useSubscription`) e de escrita (`useSubscriptionActions`); o backend troca este arquivo.
+import { useEffect, useSyncExternalStore } from "react";
+import { useViewer } from "@/lib/api/viewer";
 import { addDays, toISODate } from "@/lib/format";
-import { findPlan, type PaymentMethod, type PlanId } from "./plans";
+import { PLANS, findPlan, type PaymentMethod, type PlanId } from "./plans";
+import { usePatientUsage } from "./usage";
 
 export type Subscription = {
   /** Faixa em vigor. */
@@ -16,11 +18,13 @@ export type Subscription = {
   overdueSince: string | null;
 };
 
-const STORAGE_KEY = "nutrindo:assinatura-simulada:v1";
+/** Uma chave por conta: trocar de conta no mesmo navegador não herda a assinatura da anterior. */
+const STORAGE_PREFIX = "nutrindo:assinatura-simulada:v1";
 
 const FREE: Subscription = { planId: "inicial", method: null, nextChargeAt: null, scheduledPlanId: null, overdueSince: null };
 
-let state: Subscription | null = null;
+/** Escolha guardada por conta (`null` = a conta ainda não escolheu faixa). */
+const stored = new Map<string, Subscription | null>();
 const listeners = new Set<() => void>();
 
 function nextMonth(): string {
@@ -30,16 +34,22 @@ function nextMonth(): string {
 }
 
 /**
- * Simulação: começa na faixa Essencial, para a conta de teste do seed (46 pacientes ativos) caber no limite.
- * Com a cobrança real, uma conta nova começa na faixa gratuita e a faixa vem do servidor, por conta.
+ * Simulação, enquanto a conta não escolheu: a menor faixa que comporta os pacientes ativos (a gratuita quando cabe).
+ * Numa faixa paga, finge um cartão com cobrança em 12 dias. Com a cobrança real, a faixa vem do servidor.
  */
-function initial(): Subscription {
-  return { ...FREE, planId: "essencial", method: "cartao", nextChargeAt: addDays(new Date(), 12) };
+function initial(activePatients: number): Subscription {
+  const plan = PLANS.find((p) => p.maxPatients >= activePatients) ?? PLANS[PLANS.length - 1];
+  if (!plan || plan.monthlyPrice === 0) return FREE;
+  return { ...FREE, planId: plan.id, method: "cartao", nextChargeAt: addDays(new Date(), 12) };
 }
 
-function read(): Subscription {
+function storageKey(userId: string): string {
+  return `${STORAGE_PREFIX}:${userId}`;
+}
+
+function read(userId: string): Subscription | null {
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = window.localStorage.getItem(storageKey(userId));
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<Subscription>;
       const plan = findPlan(parsed.planId);
@@ -48,16 +58,12 @@ function read(): Subscription {
   } catch {
     // JSON inválido ou localStorage bloqueado: recomeça do padrão.
   }
-  return initial();
+  return null;
 }
 
-function getSnapshot(): Subscription {
-  state ??= read();
-  return state;
-}
-
-function getServerSnapshot(): Subscription {
-  return FREE;
+function getStored(userId: string): Subscription | null {
+  if (!stored.has(userId)) stored.set(userId, read(userId));
+  return stored.get(userId) ?? null;
 }
 
 function subscribe(listener: () => void): () => void {
@@ -65,43 +71,67 @@ function subscribe(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
-function write(next: Subscription): void {
-  state = next;
+function write(userId: string, next: Subscription): void {
+  stored.set(userId, next);
   try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    window.localStorage.setItem(storageKey(userId), JSON.stringify(next));
   } catch {
     // Bloqueado: segue só em memória.
   }
   for (const l of listeners) l();
 }
 
+/** Escolha guardada da conta logada (`null` enquanto a conta carrega ou sem escolha). */
+function useStored(userId: string | null): Subscription | null {
+  return useSyncExternalStore(
+    subscribe,
+    () => (userId ? getStored(userId) : null),
+    () => null,
+  );
+}
+
+/**
+ * Assinatura da conta logada: a escolha guardada ou, sem escolha, a faixa que comporta os pacientes ativos.
+ * Com a contagem carregada, essa faixa inicial é guardada, para não mudar sozinha depois.
+ */
 export function useSubscription(): Subscription {
-  return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+  const userId = useViewer().data?.userId ?? null;
+  const { count, isPending } = usePatientUsage();
+  const saved = useStored(userId);
+  useEffect(() => {
+    if (userId && !isPending && getStored(userId) === null) write(userId, initial(count));
+  }, [userId, isPending, count]);
+  return saved ?? initial(count);
 }
 
-/** Pagamento simulado aprovado: a faixa vale na hora e a próxima cobrança fica para daqui a um mês. */
-export function activatePlan(planId: PlanId, method: PaymentMethod): void {
-  write({ planId, method, nextChargeAt: nextMonth(), scheduledPlanId: null, overdueSince: null });
-}
-
-/** Agenda a mudança para uma faixa menor na data da próxima cobrança. */
-export function schedulePlanChange(planId: PlanId): void {
-  write({ ...getSnapshot(), scheduledPlanId: planId });
-}
-
-export function cancelScheduledChange(): void {
-  write({ ...getSnapshot(), scheduledPlanId: null });
-}
-
-/** Só da simulação: aplica agora a mudança agendada, como se a data da próxima cobrança tivesse chegado. */
-export function applyScheduledChange(): void {
-  const current = getSnapshot();
-  const plan = findPlan(current.scheduledPlanId);
-  if (!plan) return;
-  write(plan.monthlyPrice === 0 ? FREE : { ...current, planId: plan.id, nextChargeAt: nextMonth(), scheduledPlanId: null });
-}
-
-/** Só da simulação: marca ou desmarca a assinatura como em atraso. */
-export function setOverdue(overdue: boolean): void {
-  write({ ...getSnapshot(), overdueSince: overdue ? toISODate() : null });
+/** Ações da simulação sobre a assinatura da conta logada. */
+export function useSubscriptionActions() {
+  const userId = useViewer().data?.userId ?? null;
+  const current = useSubscription();
+  const save = (next: Subscription) => {
+    if (userId) write(userId, next);
+  };
+  return {
+    /** Pagamento simulado aprovado: a faixa vale na hora e a próxima cobrança fica para daqui a um mês. */
+    activatePlan(planId: PlanId, method: PaymentMethod) {
+      save({ planId, method, nextChargeAt: nextMonth(), scheduledPlanId: null, overdueSince: null });
+    },
+    /** Agenda a mudança para uma faixa menor na data da próxima cobrança. */
+    schedulePlanChange(planId: PlanId) {
+      save({ ...current, scheduledPlanId: planId });
+    },
+    cancelScheduledChange() {
+      save({ ...current, scheduledPlanId: null });
+    },
+    /** Só da simulação: aplica agora a mudança agendada, como se a data da próxima cobrança tivesse chegado. */
+    applyScheduledChange() {
+      const plan = findPlan(current.scheduledPlanId);
+      if (!plan) return;
+      save(plan.monthlyPrice === 0 ? FREE : { ...current, planId: plan.id, nextChargeAt: nextMonth(), scheduledPlanId: null });
+    },
+    /** Só da simulação: marca ou desmarca a assinatura como em atraso. */
+    setOverdue(overdue: boolean) {
+      save({ ...current, overdueSince: overdue ? toISODate() : null });
+    },
+  };
 }

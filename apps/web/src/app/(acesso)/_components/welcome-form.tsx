@@ -134,11 +134,11 @@ export function WelcomeForm() {
         )}
         <ConsentCheckbox id="boas-vindas-acceptTerms" checked={values.acceptTerms} onChange={(v) => set("acceptTerms", v)} error={errors.acceptTerms}>
           Li e aceito os{" "}
-          <a href="#" className="font-medium text-primary underline underline-offset-4">
+          <a href="/termos" target="_blank" rel="noreferrer" className="font-medium text-primary underline underline-offset-4">
             Termos de uso
           </a>{" "}
           e a{" "}
-          <a href="#" className="font-medium text-primary underline underline-offset-4">
+          <a href="/privacidade" target="_blank" rel="noreferrer" className="font-medium text-primary underline underline-offset-4">
             Política de privacidade
           </a>
           , que explicam como meus dados de saúde são tratados (LGPD).

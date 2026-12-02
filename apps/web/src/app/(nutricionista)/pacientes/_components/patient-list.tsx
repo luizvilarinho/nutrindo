@@ -24,6 +24,7 @@ import { ageFromBirth, daysSince, fmtDateShort, fmtNumber, fmtPercent, fmtRelati
 import { attentionBadge } from "@/components/domain/attention";
 import type { Adherence, PatientListFilter, PatientRow as Row } from "@nutrindo/core";
 import { InviteQueueDialog } from "./invite-queue-dialog";
+import { rememberPatientListHref } from "./list-href";
 import type { ListParams } from "./list-params";
 
 const PAGE_SIZE = 20;
@@ -226,6 +227,7 @@ export function PatientList({ initial }: { initial: ListParams }) {
     }
     const next = url.pathname + url.search;
     if (next !== window.location.pathname + window.location.search) window.history.replaceState(null, "", next);
+    rememberPatientListHref(next);
   }, [focus, access, plan, sort]);
 
   const activeCount = count.active;

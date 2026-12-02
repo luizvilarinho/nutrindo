@@ -16,6 +16,7 @@ import { fmtDateFull, fmtNumber, toISODate } from "@/lib/format";
 import { bmi, assessmentSchema, fieldErrors, parseDecimal } from "@nutrindo/core";
 import { fmtSigned } from "../_lib/energy";
 import { latestAssessment } from "../_lib/patient";
+import { EditPatientDialog } from "./patient-dialogs";
 import { TabSkeleton } from "./tab-skeleton";
 
 const FIELD_ORDER = ["date", "weightKg", "heightM"];
@@ -34,6 +35,7 @@ export function AssessmentsTab({ patientId }: { patientId: string }) {
   const [submitted, setSubmitted] = useState(false);
   /** Depois da primeira avaliação: ponte para a meta por fórmula. */
   const [firstSaved, setFirstSaved] = useState(false);
+  const [editPatientOpen, setEditPatientOpen] = useState(false);
   const toast = useToast();
   if (!loaded) return query.isPending ? <TabSkeleton /> : null;
   const patient = loaded;
@@ -46,6 +48,8 @@ export function AssessmentsTab({ patientId }: { patientId: string }) {
   const previewBmi = w && h && !Number.isNaN(w) && !Number.isNaN(h) && h >= 0.4 && h <= 2.5 && w >= 2 ? bmi(w, h) : null;
 
   const list = [...patient.assessments].sort((a, b) => b.date.localeCompare(a.date));
+  // A meta por fórmula também usa idade e sexo: pede aqui o que falta no cadastro, antes da ponte para a meta.
+  const missingForFormula = [!patient.birthDate && "a data de nascimento", !patient.sex && "o sexo"].filter(Boolean);
 
   function set(key: keyof typeof values, value: string) {
     setValues((v) => ({ ...v, [key]: value }));
@@ -87,6 +91,20 @@ export function AssessmentsTab({ patientId }: { patientId: string }) {
           }
         >
           Próximo passo: definir a meta com o peso e a altura desta avaliação.
+        </Alert>
+      )}
+      {missingForFormula.length > 0 && (
+        <Alert
+          tone="warning"
+          className="lg:col-span-2"
+          action={
+            <Button variant="secondary" size="sm" onClick={() => setEditPatientOpen(true)}>
+              Editar dados
+            </Button>
+          }
+        >
+          {missingForFormula.length > 1 ? "Faltam" : "Falta"} {missingForFormula.join(" e ")} no cadastro. Sem isso, a meta não pode ser
+          calculada por fórmula.
         </Alert>
       )}
       <Card aria-labelledby="nova-avaliacao" className="self-start">
@@ -182,6 +200,7 @@ export function AssessmentsTab({ patientId }: { patientId: string }) {
           </>
         )}
       </Card>
+      <EditPatientDialog open={editPatientOpen} onClose={() => setEditPatientOpen(false)} patient={patient} />
     </div>
   );
 }

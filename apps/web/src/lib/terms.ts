@@ -49,14 +49,18 @@ export const TCLE_ITEMS = [
 export type TermBlock = { text: string } | { list: string[]; ordered?: boolean };
 export type TermSection = { title?: string; blocks: TermBlock[] };
 
-/** Texto completo do termo, em seções, com os dados de quem atende. */
-export function termSections(kind: ConsentKind, nutritionist: Nutritionist): TermSection[] {
-  const contact = `${nutritionist.email} · ${fmtPhone(nutritionist.phone)}`;
+/**
+ * Texto completo do termo, em seções, com os dados de quem atende.
+ * Sem `nutritionist` (páginas públicas de Termos e Privacidade): o mesmo texto, com "quem acompanha você" no lugar do nome.
+ */
+export function termSections(kind: ConsentKind, nutritionist: Nutritionist | null): TermSection[] {
+  const contact = nutritionist ? `${nutritionist.email} · ${fmtPhone(nutritionist.phone)}` : null;
+  const who = nutritionist ? `${nutritionist.name} (${crnLabel(nutritionist)})` : "O nutricionista que acompanha você";
   if (kind === "tcle") {
     return [
       {
         blocks: [
-          { text: `Atendimento a distância com ${nutritionist.name} (${crnLabel(nutritionist)}), pelo Nutrindo e pelos meios combinados.` },
+          { text: `Atendimento a distância com ${nutritionist ? who : "o nutricionista que acompanha você"}, pelo Nutrindo e pelos meios combinados.` },
           { text: "Declaro que recebi estas informações e estou de acordo:" },
           { list: TCLE_ITEMS, ordered: true },
         ],
@@ -68,7 +72,7 @@ export function termSections(kind: ConsentKind, nutritionist: Nutritionist): Ter
       title: "1. Quem cuida dos seus dados",
       blocks: [
         {
-          text: `${nutritionist.name} (${crnLabel(nutritionist)}) é responsável pelo seu atendimento e pelas decisões sobre os seus dados. Contato: ${contact}.`,
+          text: `${who} é responsável pelo seu atendimento e pelas decisões sobre os seus dados.${contact ? ` Contato: ${contact}.` : ""}`,
         },
         { text: "O Nutrindo é a plataforma que guarda e organiza esses dados em nome de quem atende você, seguindo as instruções recebidas e este termo." },
       ],
@@ -146,7 +150,7 @@ export function termSections(kind: ConsentKind, nutritionist: Nutritionist): Ter
       title: "9. Contato",
       blocks: [
         {
-          text: `Para dúvidas ou para exercer seus direitos, fale com ${nutritionist.name} (${contact}) ou com o Nutrindo, pelo canal de privacidade informado no site.`,
+          text: `Para dúvidas ou para exercer seus direitos, fale com ${nutritionist ? `${nutritionist.name} (${contact})` : "quem acompanha você"} ou com o Nutrindo, pelo canal de privacidade informado no site.`,
         },
       ],
     },

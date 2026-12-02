@@ -41,8 +41,9 @@ export const PAYMENT_METHOD_LABEL: Record<PaymentMethod, string> = {
   boleto: "Boleto",
 };
 
-/** Âncora da seção "Meu plano" em Configurações. */
-export const PLAN_SECTION_HREF = "/configuracoes#meu-plano";
+/** Id e âncora da seção "Meu plano" em Configurações. */
+export const PLAN_SECTION_ID = "meu-plano";
+export const PLAN_SECTION_HREF = `/configuracoes#${PLAN_SECTION_ID}`;
 
 export function findPlan(id: string | null | undefined): Plan | null {
   return PLANS.find((p) => p.id === id) ?? null;

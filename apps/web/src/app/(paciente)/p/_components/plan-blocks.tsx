@@ -23,26 +23,31 @@ export function PatientPageSkeleton() {
   );
 }
 
-/** Conta de paciente ainda sem nutricionista (cadastro próprio, sem convite aceito). */
-export function NoLinkState() {
+/**
+ * Conta de paciente ainda sem nutricionista (cadastro próprio, sem convite aceito).
+ * `withSignOut`: só em Hoje; em Plano e Progresso o estado aparece sem repetir o "Sair".
+ */
+export function NoLinkState({ withSignOut = false }: { withSignOut?: boolean }) {
   const signOut = useSignOut();
   const [leaving, setLeaving] = useState(false);
   return (
     <EmptyState
       title="Você ainda não tem um plano"
-      description="Quando seu nutricionista enviar o convite, ele aparece aqui."
+      description="Peça ao seu nutricionista o link do convite. Ele chega por e-mail ou WhatsApp; ao abrir, seu plano aparece aqui."
       actions={
-        <Button
-          variant="secondary"
-          disabled={leaving}
-          onClick={() => {
-            setLeaving(true);
-            void signOut();
-          }}
-        >
-          <LogOut aria-hidden="true" className="size-4" />
-          {leaving ? "Saindo…" : "Sair"}
-        </Button>
+        withSignOut && (
+          <Button
+            variant="secondary"
+            disabled={leaving}
+            onClick={() => {
+              setLeaving(true);
+              void signOut();
+            }}
+          >
+            <LogOut aria-hidden="true" className="size-4" />
+            {leaving ? "Saindo…" : "Sair"}
+          </Button>
+        )
       }
     />
   );

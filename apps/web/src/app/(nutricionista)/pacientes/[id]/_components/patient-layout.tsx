@@ -25,6 +25,7 @@ import { useViewer } from "@/lib/api/viewer";
 import { ageFromBirth, firstName, fmtDateShort, fmtMonthYear, fmtTime } from "@/lib/format";
 import { inviteUrl } from "@/lib/links";
 import { genericShareText, planShareText, whatsappUrl } from "@/lib/whatsapp";
+import { usePatientListHref } from "../../_components/list-href";
 import { EditPatientDialog, InviteDialog } from "./patient-dialogs";
 
 const SAVE_ERROR = "Não foi possível salvar. Tente de novo.";
@@ -56,6 +57,7 @@ export function PatientLayout({ patientId, children }: { patientId: string; chil
   const setHide = useSetHideNumbers();
   const createInvite = useCreateInvite();
   const revoke = useRevokeInvite();
+  const listHref = usePatientListHref();
   // No servidor sai null; no cliente lê a URL (até os dados chegarem, a tela é só o esqueleto).
   const [initialInvite] = useState(inviteParam);
   const [inviteOpen, setInviteOpen] = useState(initialInvite !== null);
@@ -96,7 +98,7 @@ export function PatientLayout({ patientId, children }: { patientId: string; chil
         <NotFoundState
           title="Paciente não encontrado"
           description="O cadastro pode ter sido removido ou o endereço está incorreto."
-          backHref="/pacientes"
+          backHref={listHref}
           backLabel="Voltar para Pacientes"
         />
       </PageContainer>
@@ -177,7 +179,7 @@ export function PatientLayout({ patientId, children }: { patientId: string; chil
       <div className="flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between">
         <div className="flex min-w-0 flex-col gap-4">
           <nav aria-label="Trilha" className="flex items-center gap-2 type-body-sm text-text-tertiary">
-            <Link href="/pacientes" className="font-medium text-primary hover:underline">
+            <Link href={listHref} className="font-medium text-primary hover:underline">
               Pacientes
             </Link>
             <ChevronRight aria-hidden="true" className="size-4 shrink-0" />

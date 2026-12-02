@@ -22,7 +22,7 @@ import {
   removeMeal,
   removeOption,
 } from "@nutrindo/core";
-import { signed } from "../_lib/plan-view";
+import { isEmptyMeal, signed } from "../_lib/plan-view";
 import { useBuilder } from "./builder-context";
 import { ItemList } from "./item-list";
 
@@ -110,19 +110,26 @@ export function MealCard({ resolved, index, count }: Props) {
       label: "Excluir refeição",
       icon: Trash2,
       tone: "danger",
-      onSelect: () =>
+      onSelect: () => {
+        // Próximo bloco da coluna: a refeição seguinte ou "Adicionar refeição".
+        const section = document.getElementById(`meal-${meal.id}`);
+        const next = section?.nextElementSibling ?? section?.previousElementSibling;
+        // Refeição sem nenhum alimento sai sem confirmação, com "Desfazer".
+        if (isEmptyMeal(meal)) {
+          removeWithUndo((p) => removeMeal(p, meal.id), `Refeição "${meal.name}" removida.`);
+          focusWithin(next);
+          return;
+        }
         confirm({
           title: "Excluir refeição?",
           description: `"${meal.name}" e os alimentos dela saem do rascunho.`,
           confirmLabel: "Excluir refeição",
           onConfirm: () => {
-            // Próximo bloco da coluna: a refeição seguinte ou "Adicionar refeição".
-            const section = document.getElementById(`meal-${meal.id}`);
-            const next = section?.nextElementSibling ?? section?.previousElementSibling;
             edit((p) => removeMeal(p, meal.id));
             focusWithin(next);
           },
-        }),
+        });
+      },
     },
   ];
 

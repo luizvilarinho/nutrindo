@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { EMPTY_MACROS, editMacro, formulaInputs, fromGrams, goalWeight, macroPctSum, macrosForKcal, macrosFromGoal } from "./goals";
+import { EMPTY_MACROS, editMacro, formulaInputs, fromGrams, goalWeight, macroPctSum, macrosForKcal, macrosFromGoal, suggestedMacros } from "./goals";
 
 describe("metas: macros em g, g/kg e %", () => {
   it("editar a proteína em % põe a gordura em 20% e o resto no carboidrato", () => {
@@ -39,6 +39,23 @@ describe("metas: macros em g, g/kg e %", () => {
     expect(fromGrams(140, "gkg", "proteinG", 2000, 70)).toBe(2);
     expect(fromGrams(140, "pct", "proteinG", 2000, null)).toBeCloseTo(28);
     expect(fromGrams(140, "gkg", "proteinG", 2000, null)).toBeNull();
+  });
+
+  it("sugestão de meta nova: proteína 1,6 g/kg, gordura 30% e o carboidrato completando", () => {
+    const m = suggestedMacros(2000, 70);
+    expect(m).toEqual({ proteinG: { g: 112, pct: 22.4 }, carbsG: { g: 238, pct: 47.6 }, fatG: { g: 67, pct: 30 } });
+    expect(macroPctSum(m)).toBe(100);
+  });
+
+  it("sugestão sem peso: proteína 20%", () => {
+    expect(suggestedMacros(2000, null)).toEqual({ proteinG: { g: 100, pct: 20 }, carbsG: { g: 250, pct: 50 }, fatG: { g: 67, pct: 30 } });
+  });
+
+  it("sugestão com pouca energia: a proteína para no que sobra da gordura", () => {
+    const m = suggestedMacros(1200, 150);
+    expect(m.proteinG).toEqual({ g: 210, pct: 70 });
+    expect(m.carbsG).toEqual({ g: 0, pct: 0 });
+    expect(macroPctSum(m)).toBe(100);
   });
 
   it("peso de referência da meta: digitado, da fórmula ou o mais recente", () => {

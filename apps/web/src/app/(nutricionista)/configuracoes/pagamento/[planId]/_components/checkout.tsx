@@ -11,7 +11,7 @@ import { Button, buttonClasses } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { Field, RadioGroup, Select } from "@/components/ui/input";
 import { PAYMENT_METHOD_LABEL, PLAN_SECTION_HREF, findPlan, fmtPrice, getPlan, type PaymentMethod } from "@/lib/billing/plans";
-import { activatePlan, useSubscription } from "@/lib/billing/subscription";
+import { useSubscription, useSubscriptionActions } from "@/lib/billing/subscription";
 import { fmtDayMonth, fmtNumber } from "@/lib/format";
 
 type Outcome = "aprovado" | "recusado" | "pix-expirado";
@@ -51,6 +51,7 @@ function nextMonthLabel(): string {
 /** Tela de pagamento da assinatura. Só layout: nenhuma cobrança é feita e nenhum dado de pagamento é pedido. */
 export function Checkout({ planId }: { planId: string }) {
   const subscription = useSubscription();
+  const { activatePlan } = useSubscriptionActions();
   const plan = findPlan(planId);
   const [method, setMethod] = useState<PaymentMethod>("cartao");
   const [outcome, setOutcome] = useState<Outcome>("aprovado");

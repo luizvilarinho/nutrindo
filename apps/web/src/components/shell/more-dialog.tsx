@@ -1,14 +1,15 @@
 "use client";
 
-import { LogOut } from "lucide-react";
+import { CreditCard, LogOut } from "lucide-react";
 import Link from "next/link";
 import { useSignOut } from "@/lib/api/viewer";
+import { PLAN_SECTION_HREF } from "@/lib/billing/plans";
 import { Dialog } from "../ui/dialog";
 import { SETTINGS_NAV } from "./nav-config";
 
 const ITEM = "flex h-12 w-full items-center gap-4 rounded-sm px-4 text-left type-body text-text hover:bg-surface-muted";
 
-/** "Mais" da navegação inferior (celular): Configurações e Sair. */
+/** "Mais" da navegação inferior (celular): Configurações, Meu plano e Sair. */
 export function MoreDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const signOut = useSignOut();
   const SettingsIcon = SETTINGS_NAV.icon;
@@ -18,6 +19,10 @@ export function MoreDialog({ open, onClose }: { open: boolean; onClose: () => vo
         <Link href={SETTINGS_NAV.href} className={ITEM} onClick={onClose}>
           <SettingsIcon aria-hidden="true" className="size-6 text-text-secondary" strokeWidth={1.5} />
           {SETTINGS_NAV.label}
+        </Link>
+        <Link href={PLAN_SECTION_HREF} className={ITEM} onClick={onClose}>
+          <CreditCard aria-hidden="true" className="size-6 text-text-secondary" strokeWidth={1.5} />
+          Meu plano
         </Link>
         <button
           type="button"

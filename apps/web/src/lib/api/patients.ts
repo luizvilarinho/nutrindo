@@ -24,7 +24,8 @@ export function usePatientCount() {
   const trpc = useTRPC();
   // O menu lateral lê em toda tela; criar, importar e ativar invalidam `patients`.
   const q = useQuery(trpc.patients.count.queryOptions(undefined, { staleTime: 5 * 60 * 1000 }));
-  return { total: q.data?.total ?? 0, active: q.data?.active ?? 0, isPending: q.isPending };
+  // `loaded`: a contagem chegou (em erro, não chega), para nada ser decidido sobre o 0 provisório.
+  return { total: q.data?.total ?? 0, active: q.data?.active ?? 0, isPending: q.isPending, loaded: q.data !== undefined };
 }
 
 /**

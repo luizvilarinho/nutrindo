@@ -81,7 +81,7 @@ export function TodayView() {
 
   if (home.isPending) return <PatientPageSkeleton />;
   if (home.isError) return <ErrorState onRetry={() => home.refetch()} />;
-  if (home.data.state === "sem-vinculo") return <NoLinkState />;
+  if (home.data.state === "sem-vinculo") return <NoLinkState withSignOut />;
 
   const { patientName, nutritionistName } = home.data;
   const nutriFirst = firstName(nutritionistName);

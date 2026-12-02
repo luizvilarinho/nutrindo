@@ -12,7 +12,7 @@ import { rememberNext } from "@/lib/auth/next-path";
 import { createClient } from "@/lib/supabase/client";
 import { emailSchema } from "@nutrindo/core";
 import { CheckEmail } from "./check-email";
-import { focusFirstError, TEXT_LINK, validate } from "./form-utils";
+import { focusFirstError, TEXT_LINK, validate, withNext } from "./form-utils";
 import { GoogleButton } from "./google-button";
 import { InAppNotice } from "./in-app-notice";
 
@@ -163,7 +163,7 @@ export function LoginForm() {
       </form>
       <div className="flex flex-wrap items-center gap-x-2 border-t border-border pt-4 type-body-sm text-text-secondary">
         Ainda não tem conta?
-        <Link href="/cadastro" className={TEXT_LINK}>
+        <Link href={withNext("/cadastro", next)} className={TEXT_LINK}>
           Criar conta
         </Link>
       </div>

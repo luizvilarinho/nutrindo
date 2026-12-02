@@ -9,6 +9,6 @@ export type PatientUsage = {
 };
 
 export function usePatientUsage(): PatientUsage {
-  const { active, isPending } = usePatientCount();
-  return { count: active, isPending };
+  const { active, loaded } = usePatientCount();
+  return { count: active, isPending: !loaded };
 }

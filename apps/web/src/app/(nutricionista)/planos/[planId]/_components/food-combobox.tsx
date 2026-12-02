@@ -98,7 +98,8 @@ export function FoodCombobox({ recent, label, placeholder, onPick, inputRef }: P
         className="h-12 w-full min-w-0 rounded-sm border border-border-strong bg-surface pr-4 pl-10 type-body-sm text-text placeholder:text-text-tertiary focus:border-primary sm:h-10"
       />
       {showList && (
-        <div className="absolute top-full right-0 left-0 z-30 mt-2 rounded-md border border-border bg-surface p-2 shadow-md">
+        // Pelo menos 360px (pode passar da largura do campo), sem sair da tela: os nomes da TACO são longos.
+        <div className="absolute top-full left-0 z-30 mt-2 w-[max(100%,22.5rem)] max-w-[calc(100vw-2rem)] rounded-md border border-border bg-surface p-2 shadow-md">
           {!trimmed && <p className="px-2 pb-2 type-caption text-text-tertiary">Usados recentemente</p>}
           <ul id={listId} role="listbox" aria-label={label} className="flex flex-col">
             {results.map((food, i) => {
@@ -118,7 +119,7 @@ export function FoodCombobox({ recent, label, placeholder, onPick, inputRef }: P
                   )}
                 >
                   <span className="flex min-w-0 flex-col">
-                    <span className="truncate type-body-sm font-medium text-text" title={food.name}>
+                    <span className="line-clamp-2 break-words type-body-sm font-medium text-text" title={food.name}>
                       {food.name}
                     </span>
                     <span className="type-caption text-text-tertiary">

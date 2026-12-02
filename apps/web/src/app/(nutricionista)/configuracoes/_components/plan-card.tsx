@@ -2,7 +2,7 @@
 
 import { Mail } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonClasses } from "@/components/ui/button";
@@ -16,18 +16,13 @@ import {
   OVERDUE_GRACE_DAYS,
   PAYMENT_METHOD_LABEL,
   PLANS,
+  PLAN_SECTION_ID,
   contactHref,
   fmtPrice,
   getPlan,
   type Plan,
 } from "@/lib/billing/plans";
-import {
-  applyScheduledChange,
-  cancelScheduledChange,
-  schedulePlanChange,
-  setOverdue,
-  useSubscription,
-} from "@/lib/billing/subscription";
+import { useSubscription, useSubscriptionActions } from "@/lib/billing/subscription";
 import { cn } from "@/lib/cn";
 import { addDays, fmtDayMonth, fmtNumber } from "@/lib/format";
 
@@ -44,6 +39,7 @@ function priceLabel(plan: Plan): string {
 /** "Meu plano": faixa atual, uso de pacientes diante do limite, comparação das faixas e troca. */
 export function PlanCard() {
   const subscription = useSubscription();
+  const { applyScheduledChange, cancelScheduledChange, setOverdue } = useSubscriptionActions();
   const { plan: current, count, level } = usePlanLimit();
   const [target, setTarget] = useState<Plan | null>(null);
 
@@ -54,8 +50,16 @@ export function PlanCard() {
   const nextUp = PLANS.find((p) => p.maxPatients > current.maxPatients);
   const usage = `${fmtNumber(count)} de ${fmtNumber(current.maxPatients)} pacientes`;
 
+  // A seção monta depois dos dados, quando o navegador já tentou a âncora: rola até ela e leva o foco.
+  useEffect(() => {
+    if (window.location.hash !== `#${PLAN_SECTION_ID}`) return;
+    const section = document.getElementById(PLAN_SECTION_ID);
+    section?.scrollIntoView({ block: "start" });
+    section?.focus({ preventScroll: true });
+  }, []);
+
   return (
-    <Card id="meu-plano" aria-labelledby="meu-plano-titulo" className="scroll-mt-24">
+    <Card id={PLAN_SECTION_ID} tabIndex={-1} aria-labelledby="meu-plano-titulo" className="scroll-mt-24">
       <CardHeader
         id="meu-plano-titulo"
         title="Meu plano"
@@ -224,6 +228,7 @@ function ChangeDialog({
   changeDate: string | null;
   onClose: () => void;
 }) {
+  const { schedulePlanChange } = useSubscriptionActions();
   const excess = count - target.maxPatients;
 
   if (excess > 0) {

@@ -10,8 +10,9 @@ import { useToast } from "@/components/ui/toast";
 import { useCreateInvite } from "@/lib/api/invites";
 import { usePlanList } from "@/lib/api/plans";
 import { firstName, fmtDateShort, fmtKcal } from "@/lib/format";
-import { accessStatus, type Patient, type Plan, publishChecks, resolveMeals } from "@nutrindo/core";
+import { accessStatus, type Food, type Patient, type Plan, publishChecks, resolveMeals, validateForPublish } from "@nutrindo/core";
 import { inviteShareText, planShareText, whatsappUrl } from "@/lib/whatsapp";
+import { isEmptyMeal } from "../_lib/plan-view";
 import { planShare, type PlanShare } from "../_lib/share";
 import { useBuilder } from "./builder-context";
 
@@ -51,8 +52,30 @@ function publishedNote(patient: Patient, share: PlanShare): string | null {
   return null;
 }
 
+/** Bloqueio → refeição que o causa (mesma regra do core, refeição por refeição), para o atalho até ela. */
+function blockingMeals(foods: Map<string, Food>, plan: Plan): Map<string, string> {
+  const byError = new Map<string, string>();
+  for (const meal of plan.meals) {
+    for (const error of validateForPublish(foods, { meals: [meal] }).errors) {
+      if (!byError.has(error)) byError.set(error, meal.id);
+    }
+  }
+  return byError;
+}
+
+/** Depois que o diálogo fecha (e devolve o foco ao botão Publicar): rola até a refeição e foca a busca de alimento dela. */
+function goToMeal(mealId: string) {
+  requestAnimationFrame(() =>
+    requestAnimationFrame(() => {
+      const section = document.getElementById(`meal-${mealId}`);
+      section?.scrollIntoView({ behavior: "smooth", block: "start" });
+      section?.querySelector<HTMLElement>('input[role="combobox"]')?.focus({ preventScroll: true });
+    }),
+  );
+}
+
 function PublishFlow({ onClose, plan, patient }: Props) {
-  const { foods, nutritionistName, publish: publishDraft } = useBuilder();
+  const { foods, nutritionistName, publish: publishDraft, remove } = useBuilder();
   const toast = useToast();
   const createInvite = useCreateInvite();
   const planList = usePlanList(patient?.id ?? null);
@@ -64,6 +87,8 @@ function PublishFlow({ onClose, plan, patient }: Props) {
   // Conferência com os dados do construtor; o servidor confere de novo ao publicar.
   const check = step === "conferir" ? publishChecks(foods, plan) : { errors: [], warnings: [] };
   const blocking = [...check.errors, ...errors.filter((e) => !check.errors.includes(e))];
+  const mealOf = blocking.length > 0 ? blockingMeals(foods, plan) : new Map<string, string>();
+  const emptyMeals = step === "conferir" ? plan.meals.filter(isEmptyMeal) : [];
   const resolved = resolveMeals(foods, plan.meals);
   const previous = planList.data?.current ?? null;
   const note = patient ? accessNote(patient) : null;
@@ -208,10 +233,43 @@ function PublishFlow({ onClose, plan, patient }: Props) {
           {blocking.length > 0 && (
             <Alert tone="danger" title="Antes de publicar, resolva:">
               <ul className="list-disc pl-4">
-                {blocking.map((e) => (
-                  <li key={e}>{e}</li>
-                ))}
+                {blocking.map((e) => {
+                  const mealId = mealOf.get(e);
+                  return (
+                    <li key={e}>
+                      {mealId ? (
+                        <button
+                          type="button"
+                          className="text-left underline underline-offset-4 hover:no-underline"
+                          onClick={() => {
+                            onClose();
+                            goToMeal(mealId);
+                          }}
+                        >
+                          {e}
+                        </button>
+                      ) : (
+                        e
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
+              {emptyMeals.length > 0 && (
+                <Button
+                  size="sm"
+                  className="mt-2"
+                  onClick={() => {
+                    const ids = new Set(emptyMeals.map((m) => m.id));
+                    remove(
+                      (p) => ({ ...p, meals: p.meals.filter((m) => !ids.has(m.id)) }),
+                      ids.size === 1 ? "Refeição vazia removida." : `${ids.size} refeições vazias removidas.`,
+                    );
+                  }}
+                >
+                  {emptyMeals.length === 1 ? "Remover refeição vazia" : "Remover refeições vazias"}
+                </Button>
+              )}
             </Alert>
           )}
           {check.warnings.length > 0 && (

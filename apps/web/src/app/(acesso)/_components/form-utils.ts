@@ -10,6 +10,12 @@ export const newPasswordSchema = z
 export const TEXT_LINK =
   "inline-flex min-h-12 items-center self-start type-body-sm font-medium text-primary underline-offset-4 hover:underline sm:min-h-10";
 
+/** Repassa o `next` (ex.: o convite) nos links entre Entrar e Criar conta, para não perder o destino no caminho. */
+export function withNext(href: string, next: string | null): string {
+  if (!next) return href;
+  return `${href}${href.includes("?") ? "&" : "?"}next=${encodeURIComponent(next)}`;
+}
+
 /** Erros por campo de um schema zod, ou `{}` quando os valores são válidos. */
 export function validate<T extends z.ZodType>(schema: T, values: unknown): Record<string, string> {
   const result = schema.safeParse(values);

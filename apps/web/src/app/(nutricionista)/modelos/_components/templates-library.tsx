@@ -226,7 +226,7 @@ export function TemplatesLibrary() {
             <table className="w-full type-body-sm">
               <thead>
                 <tr className="bg-surface-muted text-left text-text-secondary">
-                  <th scope="col" className="rounded-tl-md px-4 py-2 font-medium">
+                  <th scope="col" className="w-full rounded-tl-md px-4 py-2 font-medium">
                     Nome
                   </th>
                   <th scope="col" className="px-4 py-2 text-right font-medium">
@@ -247,7 +247,7 @@ export function TemplatesLibrary() {
                       <MacroLabel macro="fatG" letter />
                     </span>
                   </th>
-                  <th scope="col" className="hidden px-4 py-2 text-right font-medium lg:table-cell">
+                  <th scope="col" className="hidden px-4 py-2 text-right font-medium xl:table-cell">
                     Criado em
                   </th>
                   <th scope="col" className="rounded-tr-md px-4 py-2">
@@ -285,7 +285,7 @@ export function TemplatesLibrary() {
                       <td className="hidden px-4 py-2 text-right whitespace-nowrap tabular-nums text-text-secondary lg:table-cell">
                         {macros(s)}
                       </td>
-                      <td className="hidden px-4 py-2 text-right whitespace-nowrap tabular-nums text-text-secondary lg:table-cell">
+                      <td className="hidden px-4 py-2 text-right whitespace-nowrap tabular-nums text-text-secondary xl:table-cell">
                         {fmtDateFull(t.createdAt)}
                       </td>
                       <td className="px-4 py-2" onClick={(e) => e.stopPropagation()}>

@@ -3,8 +3,8 @@ import { TERMS_VERSION_LABEL, termSections } from "@/lib/terms";
 
 const P = "type-body text-text [overflow-wrap:anywhere]";
 
-/** Texto completo de um termo (LGPD ou TCLE), da fonte única `lib/terms`. */
-export function TermText({ kind, nutritionist }: { kind: ConsentKind; nutritionist: Nutritionist }) {
+/** Texto completo de um termo (LGPD ou TCLE), da fonte única `lib/terms`. Sem `nutritionist`: versão pública. */
+export function TermText({ kind, nutritionist }: { kind: ConsentKind; nutritionist: Nutritionist | null }) {
   return (
     <div className="flex flex-col gap-6">
       {termSections(kind, nutritionist).map((section, i) => (

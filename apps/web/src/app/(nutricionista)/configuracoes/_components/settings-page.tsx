@@ -412,10 +412,10 @@ function AccountCard() {
     <Card>
       <CardHeader title="Conta" />
       <div className="flex flex-wrap gap-4 type-body-sm">
-        <a href="#" className="font-medium text-primary hover:underline">
+        <a href="/privacidade" className="font-medium text-primary hover:underline">
           Política de privacidade
         </a>
-        <a href="#" className="font-medium text-primary hover:underline">
+        <a href="/termos" className="font-medium text-primary hover:underline">
           Termos de uso
         </a>
       </div>

@@ -1,6 +1,6 @@
 // Textos e cálculos de apresentação do construtor e do PDF.
 import { fmtNumber } from "@/lib/format";
-import type { NutrientKey, ResolvedPlan } from "@nutrindo/core";
+import type { Meal, NutrientKey, ResolvedPlan } from "@nutrindo/core";
 
 /** "+12 kcal", "−7,2 g", "0 kcal". */
 export function signed(n: number, unit: string, decimals = 0): string {
@@ -49,4 +49,9 @@ export function partialText(key: NutrientKey, names: string[]): string {
 /** Nomes dos itens com quantidade inválida (somam como ausentes até serem corrigidos). */
 export function invalidNames(resolved: ResolvedPlan): string[] {
   return Array.from(new Set(resolved.meals.flatMap((m) => m.items.filter((i) => i.invalid).map((i) => i.name))));
+}
+
+/** Refeição sem nenhum alimento (nem na Opção 1, nem nas outras opções). */
+export function isEmptyMeal(meal: Meal): boolean {
+  return meal.items.length === 0 && meal.options.every((o) => o.items.length === 0);
 }

@@ -85,6 +85,25 @@ export function macrosForKcal(draft: MacroDraft, kcal: number): Macros {
   return out;
 }
 
+// Sugestão para meta nova (decisão de UX de 01/12): proteína 1,6 g/kg (20% das kcal sem peso) e gordura 30%; o carboidrato completa.
+export const SUGGESTED_PROTEIN_GKG = 1.6;
+export const SUGGESTED_PROTEIN_PCT = 20;
+export const SUGGESTED_FAT_PCT = 30;
+
+/** Macros sugeridos nas kcal pedidas. A proteína vai até o que sobra depois da gordura (o carboidrato nunca fica negativo). */
+export function suggestedMacros(kcal: number, weightKg: number | null): Record<MacroKey, MacroValue> {
+  const fat = SUGGESTED_FAT_PCT * 10;
+  const byWeight = weightKg != null && weightKg > 0 ? Math.round(SUGGESTED_PROTEIN_GKG * weightKg) : null;
+  const wanted = byWeight != null ? tenths((byWeight * ATWATER.proteinG * 100) / kcal) : SUGGESTED_PROTEIN_PCT * 10;
+  const protein = Math.min(wanted, 1000 - fat);
+  const carbs = 1000 - fat - protein;
+  return {
+    proteinG: { g: byWeight != null && protein === wanted ? byWeight : gramsFromPct(protein / 10, "proteinG", kcal), pct: protein / 10 },
+    carbsG: { g: gramsFromPct(carbs / 10, "carbsG", kcal), pct: carbs / 10 },
+    fatG: { g: gramsFromPct(SUGGESTED_FAT_PCT, "fatG", kcal), pct: SUGGESTED_FAT_PCT },
+  };
+}
+
 /** Soma das %, ou `null` sem nenhum macro definido. */
 export function macroPctSum(macros: Macros): number | null {
   if (MACRO_KEYS.every((k) => macros[k] == null)) return null;
