@@ -1,6 +1,6 @@
 "use client";
 
-import { LogOut, Settings } from "lucide-react";
+import { CreditCard, LogOut, Settings } from "lucide-react";
 import { useSignOut, useViewer } from "@/lib/api/viewer";
 import { Avatar } from "../ui/avatar";
 import { Menu } from "../ui/menu";
@@ -31,6 +31,7 @@ export function UserMenu() {
       }}
       items={[
         { label: "Configurações", href: "/configuracoes", icon: Settings },
+        { label: "Meu plano", href: "/configuracoes#meu-plano", icon: CreditCard },
         {
           label: "Sair",
           icon: LogOut,

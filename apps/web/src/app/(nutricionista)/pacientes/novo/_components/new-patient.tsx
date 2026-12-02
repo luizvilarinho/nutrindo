@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { PatientForm } from "@/components/domain/patient-form";
+import { PlanLimitNotice, PlanLimitReached, usePatientLimitReached } from "@/components/domain/plan-limit-notice";
 import { PageContainer } from "@/components/page-container";
 import { PageHeader } from "@/components/page-header";
 import { Card } from "@/components/ui/card";
@@ -15,6 +16,7 @@ import type { PatientInput } from "@nutrindo/core";
 export function NewPatient() {
   const router = useRouter();
   const create = useCreatePatient();
+  const limitReached = usePatientLimitReached();
 
   function handleSubmit(values: PatientInput) {
     const { inviteMode, ...data } = values;
@@ -36,15 +38,20 @@ export function NewPatient() {
         title="Novo paciente"
         subtitle="Só o nome é obrigatório. O resto você completa depois, se preferir."
       />
+      {!limitReached && <PlanLimitNotice className="w-full max-w-[720px]" />}
       <Card className="w-full max-w-[720px]">
-        <PatientForm
-          showInviteOptions
-          submitLabel="Salvar paciente"
-          pending={create.isPending || create.isSuccess}
-          error={create.error}
-          onSubmit={handleSubmit}
-          onCancel={() => router.push("/pacientes")}
-        />
+        {limitReached ? (
+          <PlanLimitReached />
+        ) : (
+          <PatientForm
+            showInviteOptions
+            submitLabel="Salvar paciente"
+            pending={create.isPending || create.isSuccess}
+            error={create.error}
+            onSubmit={handleSubmit}
+            onCancel={() => router.push("/pacientes")}
+          />
+        )}
       </Card>
     </PageContainer>
   );

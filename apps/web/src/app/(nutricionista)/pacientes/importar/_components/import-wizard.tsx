@@ -4,6 +4,7 @@ import { CircleCheck, Download, RefreshCw, Send, TriangleAlert, Upload } from "l
 import Link from "next/link";
 import { useState, type ChangeEvent } from "react";
 import { PageContainer } from "@/components/page-container";
+import { PlanLimitNotice } from "@/components/domain/plan-limit-notice";
 import { PageHeader } from "@/components/page-header";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -16,6 +17,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { errorMessage } from "@/lib/api/errors";
 import { useImportPatients, usePatientList } from "@/lib/api/patients";
 import { cn } from "@/lib/cn";
+import { usePlanLimit } from "@/lib/billing/limit";
 import { plural } from "@/lib/format";
 import { APP_TIME_ZONE, CSV_COLUMNS, readPatientsCsv, todayIn, type ImportRow } from "@nutrindo/core";
 import { TEMPLATE_CSV, downloadCsv, errorReportCsv } from "../_lib/csv";
@@ -162,6 +164,7 @@ function ReviewStep({
   const invalid = rows.length - valid;
   const shown = filter === "erro" ? rows.filter((r) => !r.data) : rows;
   const withoutRemoteColumn = rows.filter((r) => r.data && r.remote === null).length;
+  const overLimit = valid > usePlanLimit().remaining;
 
   return (
     <Card padding="flush" aria-labelledby="conferir-titulo">
@@ -274,6 +277,7 @@ function ReviewStep({
             </p>
           </>
         )}
+        {valid > 0 && <PlanLimitNotice adding={valid} />}
         {error != null && <Alert tone="danger">{errorMessage(error, "Não foi possível importar. Tente de novo.")}</Alert>}
         <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
           <Button variant="ghost" onClick={onReset} disabled={pending}>
@@ -286,7 +290,7 @@ function ReviewStep({
               Baixar relatório de erros
             </Button>
           )}
-          <Button variant="primary" disabled={valid === 0 || pending} onClick={() => onImport(remote)}>
+          <Button variant="primary" disabled={valid === 0 || overLimit || pending} onClick={() => onImport(remote)}>
             {pending ? "Importando…" : `Importar ${plural(valid, "paciente", "pacientes")}`}
           </Button>
         </div>

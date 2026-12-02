@@ -20,6 +20,7 @@ import { useSignOut } from "@/lib/api/viewer";
 import { fmtDateFull, fmtPhone, fmtTime } from "@/lib/format";
 import { createClient } from "@/lib/supabase/client";
 import { fieldErrors, nutritionistSchema, passwordSchema, settingsSchema, type Nutritionist, type Settings } from "@nutrindo/core";
+import { PlanCard } from "./plan-card";
 
 const CRN_REGIONS = Array.from({ length: 11 }, (_, i) => i + 1);
 
@@ -63,6 +64,7 @@ export function SettingsPage() {
       <PageHeader title="Configurações" />
       <div className="flex w-full max-w-[880px] flex-col gap-6">
         <ProfileCard nutritionist={nutritionist} />
+        <PlanCard />
         <PreferencesCard settings={settings} />
         <ExportCard email={nutritionist.email} hasPassword={hasPassword} />
         <AccountCard />
