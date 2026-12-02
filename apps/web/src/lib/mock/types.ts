@@ -1,0 +1,277 @@
+// Tipos da camada mock. Datas com hora em ISO (toISOString); datas sem hora em "AAAA-MM-DD".
+
+export type NutrientKey = "kcal" | "proteinG" | "carbsG" | "fatG" | "fiberG";
+
+/** Valores por 100 g. `null` = dado ausente (nunca vira zero). */
+export type Nutrients = Record<NutrientKey, number | null>;
+
+/** Medida caseira: rótulo + gramas por unidade (ex.: "colher de sopa" = 25 g). */
+export type HouseholdMeasure = {
+  id: string;
+  label: string;
+  plural: string;
+  grams: number;
+  /** Origem da conversão: tabela de referência (POF) ou criada pelo nutricionista. */
+  source: "pof" | "nutricionista";
+  /** false = conversão ainda não conferida (vira aviso ao publicar, não bloqueio). */
+  reviewed: boolean;
+};
+
+export type FoodSource = "taco" | "proprio";
+
+export type Food = {
+  id: string;
+  name: string;
+  /** Nome amigável para o paciente ("pão francês"). */
+  friendlyName?: string;
+  /** Plural do nome amigável, usado com medidas do tipo "unidade" ("pães franceses"). */
+  friendlyPlural?: string;
+  source: FoodSource;
+  tacoCode?: number;
+  group: string | null;
+  per100g: Nutrients;
+  /** Quantidade de referência informada no cadastro (alimento próprio). */
+  referenceGrams?: number;
+  measures: HouseholdMeasure[];
+  /** `pendente`: sem energia conhecida, fora da busca. */
+  status: "ativo" | "pendente";
+  createdAt?: string;
+};
+
+export type InviteStatus = "pendente" | "aceito" | "expirado" | "revogado";
+
+export type Invite = {
+  token: string;
+  status: InviteStatus;
+  channel: "email" | "link";
+  sentAt: string;
+  acceptedAt?: string;
+};
+
+export type ConsentKind = "lgpd" | "tcle";
+
+/** Consentimento aceito pelo paciente, com versão do termo e data. */
+export type Consent = {
+  kind: ConsentKind;
+  version: string;
+  acceptedAt: string;
+};
+
+export type Anamnesis = {
+  objectives: string;
+  routine: string;
+  physicalActivity: string;
+  preferences: string;
+  aversions: string;
+  restrictions: string;
+  professionalNotes: string;
+  updatedAt: string;
+};
+
+export type Assessment = {
+  id: string;
+  date: string;
+  weightKg: number;
+  heightM: number;
+};
+
+export type Sex = "F" | "M";
+
+export type EnergyFormulaMethod = "mifflin" | "harris1984" | "harris1919";
+
+/** Dados de entrada e resultados do cálculo por fórmula. */
+export type GoalFormula = {
+  method: EnergyFormulaMethod;
+  assessmentId: string;
+  assessmentDate: string;
+  weightKg: number;
+  heightM: number;
+  ageYears: number;
+  sex: Sex;
+  activityFactor: number;
+  adjustmentKcal: number;
+  /** TMB. */
+  bmrKcal: number;
+  /** Gasto total (TMB × fator). */
+  teeKcal: number;
+  /** GET + ajuste. Se `kcal` ≠ `suggestedKcal`, a meta foi ajustada à mão. */
+  suggestedKcal: number;
+};
+
+/** Campos da meta, sempre em gramas por dia. Macro `null` = não definido (não vira zero). */
+export type GoalValues = {
+  kcal: number;
+  proteinG: number | null;
+  carbsG: number | null;
+  fatG: number | null;
+  fiberG: number | null;
+  /** Unidade em que os macros foram digitados. */
+  macroInputMode: "g" | "gkg" | "pct";
+  /** % das kcal de cada macro (1 casa, somam 100). Metas antigas não têm: a % vem dos gramas. */
+  macroPct?: { proteinG: number; carbsG: number; fatG: number };
+  /** Peso usado no g/kg. */
+  referenceWeightKg: number | null;
+  source: "manual" | "formula";
+  formula?: GoalFormula;
+};
+
+/** Versão da meta do paciente. Cada "Salvar" cria uma nova; a mais recente é a atual. */
+export type PatientGoal = GoalValues & {
+  id: string;
+  patientId: string;
+  createdAt: string;
+};
+
+/** Cópia da meta guardada no plano (não é referência). */
+export type PlanGoal = GoalValues & {
+  createdAt: string;
+  /** Versão da meta do paciente de onde veio a cópia. */
+  inheritedFromGoalId: string | null;
+  /** Editada dentro do plano (meta própria). */
+  editedInPlan: boolean;
+};
+
+export type Patient = {
+  id: string;
+  name: string;
+  email: string | null;
+  phone: string | null;
+  birthDate: string | null;
+  sex: Sex | null;
+  objective: string;
+  /** Atendimento remoto: o paciente aceita também o TCLE de telenutrição. */
+  remoteCare: boolean;
+  active: boolean;
+  /** Oculta calorias e macros na área do paciente. */
+  hideNumbers: boolean;
+  hasPassword: boolean;
+  createdAt: string;
+  invite: Invite | null;
+  consents: Consent[];
+  anamnesis: Anamnesis | null;
+  assessments: Assessment[];
+  /** Histórico de metas em ordem de criação; a última é a atual. */
+  goals: PatientGoal[];
+};
+
+/** Cópia dos dados do alimento no momento da publicação. */
+export type FoodSnapshot = {
+  name: string;
+  friendlyName?: string;
+  friendlyPlural?: string;
+  source: FoodSource;
+  per100g: Nutrients;
+  measure?: HouseholdMeasure;
+};
+
+/** Substituição de um item: alternativa fora da soma. */
+export type Substitution = {
+  id: string;
+  foodId: string;
+  /** Número digitado: gramas, ou unidades da medida caseira quando `measureId` existe. */
+  quantity: number;
+  measureId: string | null;
+  /** Gramas efetivos: quantity × gramas da medida, ou quantity quando sem medida. */
+  grams: number;
+  /** true = gramas ajustados à mão só neste item (não recalcula pela medida). */
+  gramsOverride?: boolean;
+  snapshot?: FoodSnapshot;
+};
+
+export type PlanItem = Substitution & {
+  substitutions: Substitution[];
+};
+
+/**
+ * Opção de refeição inteira (alternativa fora da soma do dia).
+ * Sem rótulo gravado: com alternativas, `Meal.items` é a "Opção 1" e `options[i]` é a "Opção i+2".
+ */
+export type MealOption = {
+  id: string;
+  items: PlanItem[];
+  notes: string;
+};
+
+export type Meal = {
+  id: string;
+  name: string;
+  /** "HH:MM". */
+  time: string;
+  /** Opção principal: a única que soma no total do dia. */
+  items: PlanItem[];
+  notes: string;
+  options: MealOption[];
+};
+
+export type PlanStatus = "rascunho" | "publicado" | "arquivado";
+
+export type Plan = {
+  id: string;
+  patientId: string;
+  title: string;
+  status: PlanStatus;
+  goal: PlanGoal | null;
+  meals: Meal[];
+  generalNotes: string;
+  createdAt: string;
+  updatedAt: string;
+  publishedAt: string | null;
+  archivedAt: string | null;
+  firstOpenedAt: string | null;
+  basedOn: { kind: "modelo" | "plano"; name: string } | null;
+};
+
+/** Modelo de plano inteiro ou de uma refeição. Sem dados de paciente. */
+export type Template = {
+  id: string;
+  kind: "plano" | "refeicao";
+  name: string;
+  description: string;
+  meals: Meal[];
+  generalNotes: string;
+  createdAt: string;
+};
+
+export type CheckInStatus = "segui" | "parcial" | "nao";
+
+export type CheckIn = {
+  id: string;
+  patientId: string;
+  planId: string;
+  mealId: string;
+  mealName: string;
+  /** "AAAA-MM-DD". */
+  date: string;
+  status: CheckInStatus;
+  note: string;
+  at: string;
+};
+
+export type Nutritionist = {
+  name: string;
+  email: string;
+  phone: string;
+  crnRegion: number;
+  crnNumber: string;
+};
+
+export type Settings = {
+  inactivityDays: number;
+  showNumbersByDefault: boolean;
+};
+
+export type Session = { role: "nutricionista" } | { role: "paciente"; patientId: string } | null;
+
+export type MockDb = {
+  version: 1;
+  session: Session;
+  nutritionist: Nutritionist;
+  settings: Settings;
+  patients: Patient[];
+  foods: Food[];
+  plans: Plan[];
+  templates: Template[];
+  checkIns: CheckIn[];
+  /** Datas ISO das exportações feitas. */
+  exports: string[];
+};

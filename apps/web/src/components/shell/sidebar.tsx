@@ -1,0 +1,77 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { Suspense } from "react";
+import { cn } from "@/lib/cn";
+import { fmtNumber } from "@/lib/format";
+import { useDb } from "@/lib/mock/store";
+import { Logo } from "../domain/logo";
+import { NUTRITIONIST_NAV, SETTINGS_NAV, isNavActive, type NavItem } from "./nav-config";
+import { UserMenu } from "./user-menu";
+
+function NavLink({ item, active, count }: { item: NavItem; active: boolean; count?: number }) {
+  const Icon = item.icon;
+  return (
+    <Link
+      href={item.href}
+      aria-current={active ? "page" : undefined}
+      aria-label={item.label}
+      title={item.label}
+      className={cn(
+        "relative flex h-10 items-center justify-center gap-4 rounded-sm type-button transition-colors duration-150 ease-out lg:justify-start lg:px-4",
+        active ? "bg-primary-subtle text-green-800" : "text-text-secondary hover:bg-surface-muted hover:text-text",
+      )}
+    >
+      {active && <span aria-hidden="true" className="absolute inset-y-2 left-0 w-0.5 rounded-sm bg-primary" />}
+      <Icon aria-hidden="true" className="size-6 shrink-0" strokeWidth={1.5} />
+      <span className="hidden lg:inline">{item.label}</span>
+      {count !== undefined && <span className="ml-auto hidden type-caption tabular-nums text-text-tertiary lg:inline">{fmtNumber(count)}</span>}
+    </Link>
+  );
+}
+
+function NavLinks({ pathname }: { pathname: string | null }) {
+  const db = useDb();
+  const activePatients = db.patients.filter((p) => p.active).length;
+  return (
+    <ul className="flex flex-col gap-2">
+      {NUTRITIONIST_NAV.map((item) => (
+        <li key={item.href}>
+          <NavLink item={item} active={isNavActive(pathname, item)} count={item.href === "/pacientes" ? activePatients : undefined} />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function ActiveNavLinks() {
+  return <NavLinks pathname={usePathname()} />;
+}
+
+function ActiveSettingsLink() {
+  return <NavLink item={SETTINGS_NAV} active={isNavActive(usePathname(), SETTINGS_NAV)} />;
+}
+
+/** Barra lateral: 64px no tablet (só ícones), 256px no desktop. Escondida no celular. */
+export function Sidebar() {
+  return (
+    <nav
+      aria-label="Menu principal"
+      className="sticky top-0 hidden h-dvh w-16 shrink-0 flex-col gap-2 overflow-y-auto border-r border-border bg-surface px-2 py-6 sm:flex lg:w-64 lg:px-4 print:hidden"
+    >
+      <Link href="/inicio" aria-label="Nutrindo, início" className="mb-4 flex h-10 items-center justify-center lg:justify-start lg:px-2">
+        <Logo nameClassName="hidden lg:inline" />
+      </Link>
+      <Suspense fallback={<NavLinks pathname={null} />}>
+        <ActiveNavLinks />
+      </Suspense>
+      <div className="mt-auto flex flex-col gap-2 border-t border-border pt-4">
+        <Suspense fallback={<NavLink item={SETTINGS_NAV} active={false} />}>
+          <ActiveSettingsLink />
+        </Suspense>
+        <UserMenu />
+      </div>
+    </nav>
+  );
+}

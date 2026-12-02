@@ -1,0 +1,15 @@
+import type { Metadata } from "next";
+import { Suspense } from "react";
+import { AuthShell } from "@/components/shell/auth-shell";
+import { AuthSkeleton } from "../../_components/auth-skeleton";
+import { InviteFlow } from "../../_components/invite-flow";
+
+export const metadata: Metadata = { title: "Convite" };
+
+export default function Page({ params }: PageProps<"/convite/[token]">) {
+  return (
+    <AuthShell width="wide">
+      <Suspense fallback={<AuthSkeleton />}>{params.then(({ token }) => <InviteFlow token={token} />)}</Suspense>
+    </AuthShell>
+  );
+}

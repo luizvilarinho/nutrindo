@@ -1,26 +1,235 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
+/* Tokens do DESIGN.md v0.2. O espaçamento usa a escala padrão de 4px do Tailwind
+   com passos pares (2 = 8px, 4 = 16px, 6 = 24px...), o que mantém o grid de 8px. */
+@theme {
+  /* verde */
+  --color-green-50: #f3f7ee;
+  --color-green-100: #e1ecd6;
+  --color-green-200: #c8dab4;
+  --color-green-300: #a6c08a;
+  --color-green-400: #84a266;
+  --color-green-500: #698953;
+  --color-green-600: #557042;
+  --color-green-700: #4a6339;
+  --color-green-800: #3a4e2d;
+  --color-green-900: #2b3a22;
+
+  /* neutro esverdeado */
+  --color-neutral-0: #ffffff;
+  --color-neutral-25: #fafdf7;
+  --color-neutral-50: #f2f6f1;
+  --color-neutral-100: #e6ece7;
+  --color-neutral-200: #d5ddd6;
+  --color-neutral-300: #b4bfba;
+  --color-neutral-400: #879590;
+  --color-neutral-500: #66736e;
+  --color-neutral-600: #5b6763;
+  --color-neutral-700: #465f5f;
+  --color-neutral-800: #2c3c3b;
+  --color-neutral-900: #1e2928;
+
+  /* pêssego e acentos */
+  --color-peach-50: #fff4f2;
+  --color-peach-100: #fee4e1;
+  --color-peach-200: #fdd1cd;
+  --color-peach-300: #fdc0bd;
+  --color-peach-600: #c4705a;
+  --color-peach-700: #a4553f;
+  --color-peach-800: #8c4634;
+  --color-sage: #bcc37f;
+  --color-lime: #e9f493;
+  --color-olive: #8f9b2c;
+
+  /* nutrientes: traço (barras e pontos) e, nos macros, fundo e texto da etiqueta (MacroLabel) */
+  --color-protein: #4a86b5;
+  --color-protein-bg: #d6e8f5;
+  --color-protein-text: #1d4a6b;
+  --color-carbs: #d6705c;
+  --color-carbs-bg: var(--color-peach-300);
+  --color-carbs-text: #7a3328;
+  --color-fat: #b38820;
+  --color-fat-bg: #f2dc9c;
+  --color-fat-text: #5e4307;
+  --color-fiber: #698953;
+
+  /* semânticos */
+  --color-bg: var(--color-neutral-25);
+  --color-surface: var(--color-neutral-0);
+  --color-surface-muted: var(--color-neutral-50);
+  --color-border: var(--color-neutral-200);
+  --color-border-strong: var(--color-neutral-400);
+  --color-heading: #404846;
+  --color-text: var(--color-neutral-800);
+  --color-text-secondary: var(--color-neutral-600);
+  --color-text-tertiary: var(--color-neutral-500);
+  --color-primary: var(--color-green-600);
+  --color-primary-hover: var(--color-green-700);
+  --color-primary-subtle: var(--color-green-50);
+  --color-accent: var(--color-peach-300);
+  --color-accent-subtle: var(--color-peach-50);
+  --color-highlight: var(--color-lime);
+  --color-success: #3e6b3a;
+  --color-success-bg: var(--color-green-100);
+  --color-warning: #9a6a1c;
+  --color-warning-bg: #fdf5e6;
+  --color-warning-text: #7d5512;
+  --color-danger: #a8402f;
+  --color-danger-bg: #fbece8;
+  --color-info: #3f5a63;
+  --color-info-bg: #edf2f2;
+  --color-focus-ring: var(--color-green-600);
+
+  /* raios */
+  --radius-sm: 4px;
+  --radius-md: 8px;
+
+  /* sombras */
+  --shadow-sm: 0 1px 2px rgb(44 60 59 / 0.06);
+  --shadow-md: 0 8px 24px rgb(44 60 59 / 0.08);
+  --shadow-lg: 0 16px 48px rgb(44 60 59 / 0.12);
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-sans: var(--font-inter), system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-serif: var(--font-newsreader), Georgia, serif;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+/* Tipografia (DESIGN §3). No celular display, h1, h2 e h3 descem um degrau. */
+@utility type-display {
+  color: var(--color-heading);
+  font-family: var(--font-serif);
+  font-weight: 400;
+  font-size: 48px;
+  line-height: 56px;
+  letter-spacing: -0.01em;
+  @media (width < 40rem) {
+    font-size: 40px;
+    line-height: 48px;
+  }
+}
+@utility type-h1 {
+  color: var(--color-heading);
+  font-family: var(--font-serif);
+  font-weight: 400;
+  font-size: 40px;
+  line-height: 48px;
+  letter-spacing: -0.01em;
+  @media (width < 40rem) {
+    font-size: 32px;
+    line-height: 40px;
+  }
+}
+@utility type-h2 {
+  color: var(--color-heading);
+  font-family: var(--font-serif);
+  font-weight: 500;
+  font-size: 32px;
+  line-height: 40px;
+  letter-spacing: -0.01em;
+  @media (width < 40rem) {
+    font-size: 24px;
+    line-height: 32px;
+  }
+}
+@utility type-h3 {
+  color: var(--color-heading);
+  font-family: var(--font-sans);
+  font-weight: 600;
+  font-size: 24px;
+  line-height: 32px;
+  letter-spacing: -0.01em;
+  @media (width < 40rem) {
+    font-size: 20px;
+    line-height: 32px;
+  }
+}
+@utility type-h4 {
+  color: var(--color-heading);
+  font-family: var(--font-sans);
+  font-weight: 600;
+  font-size: 20px;
+  line-height: 32px;
+}
+@utility type-body-lg {
+  font-size: 18px;
+  line-height: 32px;
+}
+@utility type-body {
+  font-size: 16px;
+  line-height: 24px;
+}
+@utility type-body-sm {
+  font-size: 14px;
+  line-height: 24px;
+}
+@utility type-button {
+  font-size: 14px;
+  line-height: 24px;
+  font-weight: 500;
+}
+@utility type-caption {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 500;
+}
+@utility type-overline {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+@utility type-stat {
+  font-size: 32px;
+  line-height: 40px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+}
+
+@layer base {
+  html {
+    background: var(--color-bg);
+    color: var(--color-text);
+  }
+  body {
+    font-family: var(--font-sans);
+    font-size: 16px;
+    line-height: 24px;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+  *,
+  ::before,
+  ::after {
+    border-color: var(--color-border);
+  }
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-focus-ring);
+    outline-offset: 2px;
+  }
+  html:has(dialog[open]) {
+    overflow: hidden;
+  }
+  dialog::backdrop {
+    background: rgb(44 60 59 / 0.4);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      transition-duration: 0ms !important;
+      animation-duration: 0ms !important;
+    }
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+@page {
+  size: A4;
+  margin: 16mm;
 }

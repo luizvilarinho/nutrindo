@@ -1,0 +1,208 @@
+import { z } from "zod";
+import { normalize } from "./food-search";
+import { toISODate } from "./format";
+import type { Food } from "./mock/types";
+
+// Os schemas recebem os valores dos formulários como texto e devolvem valores tipados.
+// Mensagens em PT-BR, curtas, com exemplo quando ajuda.
+
+/** Ponto só como separador de milhar: "1.000", "12.500.000" (sem zero à esquerda, para "0.500" seguir decimal). */
+const THOUSANDS_ONLY = /^-?[1-9]\d{0,2}(\.\d{3})+$/;
+
+/** Aceita "1,5", "1.5", "1.000" (mil) e "1.000,5". Vazio → null; texto não numérico → NaN. */
+export function parseDecimal(value: string | number | null | undefined): number | null {
+  if (value == null) return null;
+  if (typeof value === "number") return value;
+  const s = value.trim().replace(/\s/g, "");
+  if (s === "") return null;
+  const normalized = s.includes(",") || THOUSANDS_ONLY.test(s) ? s.replace(/\./g, "").replace(",", ".") : s;
+  if (!/^-?(\d+\.?\d*|\.\d+)$/.test(normalized)) return Number.NaN;
+  return Number(normalized);
+}
+
+/** Primeiro erro de cada campo: { email: "Informe um e-mail válido..." }. */
+export function fieldErrors(error: z.ZodError): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const issue of error.issues) {
+    const key = issue.path.join(".");
+    if (!(key in out)) out[key] = issue.message;
+  }
+  return out;
+}
+
+const MSG = {
+  email: "Informe um e-mail válido, como nome@exemplo.com",
+  phone: "Informe DDD e número, como (11) 98765-4321",
+  crn: "Use o formato do conselho: região e número, como CRN-3 12345",
+  password: "A senha precisa ter pelo menos 8 caracteres",
+};
+
+/** Número decimal em texto, obrigatório, dentro de [min, max]. */
+function decimalField(min: number, max: number, message: string, requiredMessage = message) {
+  return z
+    .string()
+    .transform((v, ctx) => {
+      const n = parseDecimal(v);
+      if (n === null) {
+        ctx.addIssue({ code: "custom", message: requiredMessage });
+        return z.NEVER;
+      }
+      if (Number.isNaN(n) || n < min || n > max) {
+        ctx.addIssue({ code: "custom", message });
+        return z.NEVER;
+      }
+      return n;
+    });
+}
+
+/** Número decimal em texto, opcional (vazio → null), não negativo. */
+function optionalNonNegative(message = "Use um número igual ou maior que zero") {
+  return z.string().transform((v, ctx) => {
+    const n = parseDecimal(v);
+    if (n === null) return null;
+    if (Number.isNaN(n) || n < 0) {
+      ctx.addIssue({ code: "custom", message });
+      return z.NEVER;
+    }
+    return n;
+  });
+}
+
+export const emailSchema = z.string().trim().min(1, "Informe o e-mail").pipe(z.email(MSG.email));
+
+/** E-mail opcional: vazio vira null. */
+export const optionalEmailSchema = z
+  .string()
+  .trim()
+  .transform((v) => (v === "" ? null : v))
+  .pipe(z.email(MSG.email).nullable());
+
+/** Telefone opcional (10 ou 11 dígitos com DDD). Vazio vira null; guarda só os dígitos. */
+export const phoneSchema = z
+  .string()
+  .trim()
+  .transform((v, ctx) => {
+    if (v === "") return null;
+    const digits = v.replace(/\D/g, "");
+    if (digits.length < 10 || digits.length > 11) {
+      ctx.addIssue({ code: "custom", message: MSG.phone });
+      return z.NEVER;
+    }
+    return digits;
+  });
+
+/** Telefone obrigatório. */
+export const requiredPhoneSchema = z
+  .string()
+  .trim()
+  .min(1, "Informe o telefone")
+  .pipe(phoneSchema)
+  .transform((v) => v as string);
+
+export const crnSchema = z.object({
+  crnRegion: z.coerce.number({ error: "Escolha a região do CRN" }).int().min(1, MSG.crn).max(11, MSG.crn),
+  crnNumber: z.string().trim().regex(/^\d{3,6}$/, MSG.crn),
+});
+
+export const passwordSchema = z.string().min(8, MSG.password);
+
+export const signUpSchema = z
+  .object({
+    name: z.string().trim().min(3, "Informe seu nome completo"),
+    email: emailSchema,
+    phone: requiredPhoneSchema,
+    password: passwordSchema,
+    confirmPassword: z.string(),
+    acceptTerms: z.literal(true, { error: "Para criar a conta, aceite os Termos de uso e a Política de privacidade" }),
+  })
+  .extend(crnSchema.shape)
+  .refine((v) => v.password === v.confirmPassword, {
+    path: ["confirmPassword"],
+    error: "As senhas não são iguais",
+  });
+
+export const nutritionistSchema = z
+  .object({
+    name: z.string().trim().min(3, "Informe seu nome completo"),
+    email: emailSchema,
+    phone: requiredPhoneSchema,
+  })
+  .extend(crnSchema.shape);
+
+/** Data "AAAA-MM-DD" opcional que não pode estar no futuro. */
+const pastDateOptional = (message: string) =>
+  z
+    .string()
+    .trim()
+    .transform((v) => (v === "" ? null : v))
+    .refine((v) => v === null || v <= toISODate(), message);
+
+export const patientSchema = z
+  .object({
+    name: z.string().trim().min(2, "Informe o nome do paciente"),
+    email: optionalEmailSchema,
+    phone: phoneSchema,
+    birthDate: pastDateOptional("A data de nascimento não pode estar no futuro"),
+    sex: z.enum(["F", "M", ""]).transform((v) => (v === "" ? null : v)),
+    objective: z.string().trim().max(120, "Use até 120 caracteres"),
+    remoteCare: z.boolean(),
+    inviteMode: z.enum(["email", "link", "nenhum"]),
+  })
+  .refine((v) => v.inviteMode !== "email" || v.email !== null, {
+    path: ["email"],
+    error: "Para enviar o convite por e-mail, informe o e-mail do paciente",
+  });
+
+export type PatientFormValues = z.input<typeof patientSchema>;
+export type PatientInput = z.output<typeof patientSchema>;
+
+export const assessmentSchema = z.object({
+  date: z
+    .string()
+    .min(1, "Informe a data")
+    .refine((v) => v <= toISODate(), "A data não pode estar no futuro"),
+  weightKg: decimalField(2, 400, "Informe um peso entre 2 e 400 kg, como 72,4"),
+  heightM: decimalField(0.4, 2.5, "Informe a altura em metros, entre 0,4 e 2,5, como 1,65"),
+});
+
+/** Valida uma quantidade numérica já convertida (construtor de plano). */
+export function isValidGrams(n: number | null | undefined): boolean {
+  return n != null && !Number.isNaN(n) && n >= 0.1 && n <= 5000 && Math.abs(Math.round(n * 10) - n * 10) < 1e-9;
+}
+
+export const foodSchema = z.object({
+  name: z.string().trim().min(2, "Informe o nome do alimento"),
+  group: z
+    .string()
+    .trim()
+    .transform((v) => (v === "" ? null : v)),
+  referenceGrams: decimalField(0.1, 5000, "Informe a quantidade de referência em gramas, maior que zero"),
+  kcal: optionalNonNegative(),
+  proteinG: optionalNonNegative(),
+  carbsG: optionalNonNegative(),
+  fatG: optionalNonNegative(),
+  fiberG: optionalNonNegative(),
+});
+
+export const measureSchema = z.object({
+  label: z.string().trim().min(1, "Informe o nome da medida, como colher de sopa"),
+  plural: z.string().trim(),
+  grams: decimalField(0.1, 5000, "Informe quantos gramas tem a medida"),
+});
+
+/** Nome já usado por outra medida do alimento (sem acento e sem caixa). */
+export function measureNameTaken(food: Food, label: string, exceptId?: string): boolean {
+  const name = normalize(label);
+  return food.measures.some((m) => m.id !== exceptId && normalize(m.label) === name);
+}
+
+export const MEASURE_NAME_TAKEN = "Já existe uma medida com este nome.";
+
+export const settingsSchema = z.object({
+  inactivityDays: z.coerce
+    .number({ error: "Informe um número de dias entre 1 e 30" })
+    .int("Informe um número inteiro de dias")
+    .min(1, "Informe um número de dias entre 1 e 30")
+    .max(30, "Informe um número de dias entre 1 e 30"),
+  showNumbersByDefault: z.boolean(),
+});

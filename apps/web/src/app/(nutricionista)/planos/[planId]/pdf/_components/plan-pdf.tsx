@@ -1,0 +1,214 @@
+"use client";
+
+import { ArrowLeft, Printer } from "lucide-react";
+import Link from "next/link";
+import { Fragment, useState } from "react";
+import { NotFoundState } from "@/components/domain/not-found-state";
+import { PageContainer } from "@/components/page-container";
+import { Button, buttonClasses } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/input";
+import { cn } from "@/lib/cn";
+import { fmtDateFull, fmtGrams, fmtKcal, fmtNumber, fmtNutrient, fmtPhone } from "@/lib/format";
+import { TACO_CITATION } from "@/lib/mock/seed/foods";
+import { getPatient, getPlan, resolvePlan, type ResolvedItem, type ResolvedPlanItem } from "@/lib/mock/selectors";
+import { useDb } from "@/lib/mock/store";
+import { isPartial, type NutrientSum } from "@/lib/nutrition";
+
+function Estimate({ totals, label }: { totals: NutrientSum; label: string }) {
+  const t = totals.totals;
+  return (
+    <p className="type-caption tabular-nums text-text-secondary">
+      {label}: {fmtKcal(t.kcal)} · Proteína {fmtNumber(t.proteinG, 1)} g · Carboidrato {fmtNumber(t.carbsG, 1)} g · Gordura{" "}
+      {fmtNumber(t.fatG, 1)} g{isPartial(totals.missing) && " · parcial"}
+    </p>
+  );
+}
+
+const TD = "px-2 py-2 align-top";
+
+function Row({ item, sub, numbers }: { item: ResolvedItem; sub?: boolean; numbers: boolean }) {
+  return (
+    <tr className={cn("border-t border-border", sub && "italic text-text-secondary")}>
+      <td className={cn(TD, sub && "pl-6")}>{sub ? `ou ${item.name}` : item.name}</td>
+      <td className={TD}>{item.measureText ?? "—"}</td>
+      <td className={cn(TD, "text-right tabular-nums whitespace-nowrap")}>{fmtGrams(item.grams)}</td>
+      {numbers && <td className={cn(TD, "text-right tabular-nums whitespace-nowrap")}>{item.invalid ? "—" : fmtNutrient(item.nutrients.kcal, 0)}</td>}
+    </tr>
+  );
+}
+
+function OptionBlock({
+  title,
+  items,
+  notes,
+  totals,
+  numbers,
+}: {
+  title: string | null;
+  items: ResolvedPlanItem[];
+  notes: string;
+  totals: NutrientSum;
+  numbers: boolean;
+}) {
+  return (
+    <div className="flex break-inside-avoid flex-col gap-2">
+      {title && <h3 className="type-body-sm font-semibold text-text">{title}</h3>}
+      <table className="w-full border-collapse type-body-sm">
+        <thead>
+          <tr className="text-left type-caption text-text-tertiary">
+            <th scope="col" className={cn(TD, "font-medium")}>
+              Alimento
+            </th>
+            <th scope="col" className={cn(TD, "font-medium")}>
+              Medida caseira
+            </th>
+            <th scope="col" className={cn(TD, "text-right font-medium")}>
+              Gramas
+            </th>
+            {numbers && (
+              <th scope="col" className={cn(TD, "text-right font-medium")}>
+                kcal
+              </th>
+            )}
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((i) => (
+            <Fragment key={i.id}>
+              <Row item={i} numbers={numbers} />
+              {i.substitutions.map((s) => (
+                <Row key={s.id} item={s} sub numbers={numbers} />
+              ))}
+            </Fragment>
+          ))}
+        </tbody>
+      </table>
+      {notes.trim() && <p className="break-words whitespace-pre-line type-body-sm text-text-secondary">Orientação: {notes}</p>}
+      {numbers && <Estimate totals={totals} label="Estimativa" />}
+    </div>
+  );
+}
+
+/** Pré-visualização do plano em folha A4 e impressão pelo navegador (Salvar como PDF). */
+export function PlanPdf({ planId }: { planId: string }) {
+  const db = useDb();
+  const plan = getPlan(db, planId);
+  const patient = plan ? getPatient(db, plan.patientId) : null;
+  const [numbersChoice, setNumbersChoice] = useState<boolean | null>(null);
+
+  if (!plan) {
+    return (
+      <PageContainer>
+        <NotFoundState title="Plano não encontrado" description="Ele pode ter sido excluído." backHref="/pacientes" backLabel="Voltar para Pacientes" />
+      </PageContainer>
+    );
+  }
+
+  const numbers = numbersChoice ?? !(patient?.hideNumbers ?? false);
+  const resolved = resolvePlan(db, plan, { byTime: true });
+  const n = db.nutritionist;
+  const contact = [n.phone ? fmtPhone(n.phone) : null, n.email].filter(Boolean).join(" · ");
+
+  return (
+    <div className="flex flex-col gap-6 px-4 py-4 sm:px-6 sm:py-6 lg:px-8 lg:py-8 print:p-0">
+      <div className="mx-auto flex w-full max-w-[210mm] flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between print:hidden">
+        <Link href={`/planos/${plan.id}`} className={buttonClasses("ghost", "md", "self-start")}>
+          <ArrowLeft aria-hidden="true" className="size-4" />
+          Voltar ao plano
+        </Link>
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+          <Checkbox label="Incluir calorias e macros (estimativas)" checked={numbers} onChange={(e) => setNumbersChoice(e.target.checked)} />
+          <Button variant="primary" onClick={() => window.print()}>
+            <Printer aria-hidden="true" className="size-4" />
+            Imprimir ou salvar em PDF
+          </Button>
+        </div>
+      </div>
+
+      <article className="mx-auto flex w-full max-w-[210mm] flex-col gap-6 rounded-md border border-border bg-surface p-6 text-text shadow-sm sm:p-12 print:max-w-none print:rounded-none print:border-0 print:p-0 print:shadow-none">
+        <header className="flex flex-col gap-4 border-b border-border pb-6 sm:flex-row sm:justify-between print:flex-row print:justify-between">
+          <div className="flex flex-col">
+            <span className="type-h4">{n.name}</span>
+            <span className="type-body-sm text-text-secondary">
+              CRN-{n.crnRegion} {n.crnNumber}
+            </span>
+            {contact && <span className="type-body-sm tabular-nums text-text-secondary">{contact}</span>}
+          </div>
+          <div className="flex flex-col sm:text-right print:text-right">
+            <span className="type-overline text-text-tertiary">Plano alimentar</span>
+            <span className="type-body font-semibold">{patient?.name ?? "Paciente"}</span>
+            <span className="type-body-sm tabular-nums text-text-secondary">
+              {plan.publishedAt ? `Publicado em ${fmtDateFull(plan.publishedAt)}` : `Rascunho de ${fmtDateFull(plan.updatedAt)}`}
+            </span>
+          </div>
+        </header>
+
+        {plan.status === "rascunho" && (
+          <p className="rounded-sm border-l-2 border-warning bg-warning-bg px-4 py-2 type-body-sm font-semibold text-warning-text">
+            Rascunho — não publicado
+          </p>
+        )}
+        {plan.status === "arquivado" && plan.archivedAt && (
+          <p className="rounded-sm border-l-2 border-info bg-info-bg px-4 py-2 type-body-sm text-info">
+            Versão substituída em {fmtDateFull(plan.archivedAt)}.
+          </p>
+        )}
+
+        <h1 className="type-h2">{plan.title}</h1>
+
+        {resolved.meals.length === 0 && <p className="type-body-sm text-text-secondary">Este plano ainda não tem refeições.</p>}
+
+        {resolved.meals.map((m) => (
+          <section key={m.meal.id} className="flex flex-col gap-4 border-t border-border pt-4">
+            <h2 className="flex items-baseline gap-4 type-h4">
+              <span className="type-body-sm tabular-nums text-text-tertiary">{m.meal.time}</span>
+              {m.meal.name}
+            </h2>
+            <OptionBlock title={m.options.length ? "Opção 1" : null} items={m.items} notes={m.meal.notes} totals={m.totals} numbers={numbers} />
+            {m.options.map((o) => (
+              <Fragment key={o.option.id}>
+                <div className="flex items-center gap-4 type-caption text-text-tertiary" aria-hidden="true">
+                  <span className="h-px flex-1 bg-border" />
+                  ou
+                  <span className="h-px flex-1 bg-border" />
+                </div>
+                <OptionBlock title={o.label} items={o.items} notes={o.option.notes} totals={o.totals} numbers={numbers} />
+              </Fragment>
+            ))}
+          </section>
+        ))}
+
+        {numbers && resolved.meals.length > 0 && (
+          <section className="flex break-inside-avoid flex-col gap-2 rounded-sm bg-surface-muted px-4 py-4">
+            <h2 className="type-body font-semibold">Total estimado do dia</h2>
+            <p className="type-body-sm tabular-nums">
+              {fmtKcal(resolved.totals.totals.kcal)} · Proteína {fmtNumber(resolved.totals.totals.proteinG, 1)} g · Carboidrato{" "}
+              {fmtNumber(resolved.totals.totals.carbsG, 1)} g · Gordura {fmtNumber(resolved.totals.totals.fatG, 1)} g · Fibra{" "}
+              {fmtNumber(resolved.totals.totals.fiberG, 1)} g{isPartial(resolved.totals.missing) && " · parcial"}
+            </p>
+            <p className="type-caption text-text-secondary">
+              Valores estimados. Total estimado considerando a Opção 1 de cada refeição. Substituições e demais opções não entram na soma.
+            </p>
+            {isPartial(resolved.totals.missing) && (
+              <p className="type-caption text-text-secondary">
+                Parcial: alguns alimentos não têm todos os nutrientes informados ({Array.from(new Set(Object.values(resolved.totals.missing).flat())).join(", ")}).
+              </p>
+            )}
+          </section>
+        )}
+
+        {plan.generalNotes.trim() && (
+          <section className="flex break-inside-avoid flex-col gap-2 border-t border-border pt-4">
+            <h2 className="type-h4">Orientações gerais</h2>
+            <p className="break-words whitespace-pre-line type-body-sm">{plan.generalNotes}</p>
+          </section>
+        )}
+
+        <footer className="flex flex-col border-t border-border pt-4 type-caption text-text-tertiary">
+          <span>{TACO_CITATION}</span>
+          <span>Gerado pelo Nutrindo em {fmtDateFull(new Date())}</span>
+        </footer>
+      </article>
+    </div>
+  );
+}

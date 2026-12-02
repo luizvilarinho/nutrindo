@@ -1,0 +1,37 @@
+import type { ConsentKind, Nutritionist } from "@/lib/mock/types";
+import { TERMS_VERSION_LABEL, termSections } from "@/lib/terms";
+
+const P = "type-body text-text [overflow-wrap:anywhere]";
+
+/** Texto completo de um termo (LGPD ou TCLE), da fonte única `lib/terms`. */
+export function TermText({ kind, nutritionist }: { kind: ConsentKind; nutritionist: Nutritionist }) {
+  return (
+    <div className="flex flex-col gap-6">
+      {termSections(kind, nutritionist).map((section, i) => (
+        <section key={section.title ?? i} className="flex flex-col gap-2">
+          {section.title && <h3 className="type-body font-semibold text-text">{section.title}</h3>}
+          {section.blocks.map((block, j) =>
+            "text" in block ? (
+              <p key={j} className={P}>
+                {block.text}
+              </p>
+            ) : block.ordered ? (
+              <ol key={j} className="flex list-decimal flex-col gap-2 pl-6 type-body text-text marker:text-text-tertiary marker:tabular-nums">
+                {block.list.map((item) => (
+                  <li key={item}>{item}</li>
+                ))}
+              </ol>
+            ) : (
+              <ul key={j} className="flex list-disc flex-col gap-2 pl-6 type-body text-text">
+                {block.list.map((item) => (
+                  <li key={item}>{item}</li>
+                ))}
+              </ul>
+            ),
+          )}
+        </section>
+      ))}
+      <p className="type-body-sm text-text-tertiary">{TERMS_VERSION_LABEL}</p>
+    </div>
+  );
+}

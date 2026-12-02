@@ -1,0 +1,147 @@
+"use client";
+
+import { Lock } from "lucide-react";
+import { useState, type FormEvent } from "react";
+import { Alert } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Card, CardHeader } from "@/components/ui/card";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Field, Textarea } from "@/components/ui/input";
+import { useToast } from "@/components/ui/toast";
+import { fmtDateFull } from "@/lib/format";
+import { saveAnamnesis } from "@/lib/mock/actions";
+import { getPatient } from "@/lib/mock/selectors";
+import { useDb } from "@/lib/mock/store";
+import type { Anamnesis } from "@/lib/mock/types";
+
+type AnamnesisData = Omit<Anamnesis, "updatedAt">;
+
+const FIELDS: { key: keyof AnamnesisData; label: string; hint?: string }[] = [
+  { key: "objectives", label: "Objetivos relatados" },
+  { key: "routine", label: "Rotina e horários", hint: "Horário de trabalho, refeições fora de casa, sono" },
+  { key: "physicalActivity", label: "Atividade física" },
+  { key: "preferences", label: "Preferências" },
+  { key: "aversions", label: "Aversões" },
+  { key: "restrictions", label: "Restrições e alergias" },
+  { key: "professionalNotes", label: "Observações profissionais" },
+];
+
+const EMPTY: AnamnesisData = {
+  objectives: "",
+  routine: "",
+  physicalActivity: "",
+  preferences: "",
+  aversions: "",
+  restrictions: "",
+  professionalNotes: "",
+};
+
+export function AnamnesisTab({ patientId }: { patientId: string }) {
+  const db = useDb();
+  const patient = getPatient(db, patientId);
+  const [draft, setDraft] = useState<AnamnesisData | null>(null);
+  const toast = useToast();
+  if (!patient) return null;
+  const anamnesis = patient.anamnesis;
+
+  function startEdit() {
+    const { updatedAt: _u, ...data } = anamnesis ?? { ...EMPTY, updatedAt: "" };
+    void _u;
+    setDraft(data);
+  }
+
+  function handleSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!draft || !patient) return;
+    const trimmed = Object.fromEntries(Object.entries(draft).map(([k, v]) => [k, v.trim()])) as AnamnesisData;
+    saveAnamnesis(patient.id, trimmed);
+    setDraft(null);
+    toast("Anamnese salva.");
+  }
+
+  const privacy = (
+    <Alert tone="info">
+      <span className="inline-flex items-center gap-2">
+        <Lock aria-hidden="true" className="size-4 shrink-0" />
+        Só você vê a anamnese. O paciente não tem acesso.
+      </span>
+    </Alert>
+  );
+
+  if (draft) {
+    return (
+      <div className="flex flex-col gap-4">
+        {privacy}
+        <Card as="div">
+          <form onSubmit={handleSubmit} className="flex flex-col gap-6">
+            <h2 className="type-h4">{anamnesis ? "Editar anamnese" : "Preencher anamnese"}</h2>
+            {FIELDS.map((f) => (
+              <Field key={f.key} label={f.label} hint={f.hint}>
+                <Textarea
+                  name={f.key}
+                  rows={3}
+                  value={draft[f.key]}
+                  onChange={(e) => setDraft({ ...draft, [f.key]: e.target.value })}
+                />
+              </Field>
+            ))}
+            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              <Button variant="secondary" onClick={() => setDraft(null)}>
+                Cancelar
+              </Button>
+              <Button variant="primary" type="submit">
+                Salvar anamnese
+              </Button>
+            </div>
+          </form>
+        </Card>
+      </div>
+    );
+  }
+
+  if (!anamnesis) {
+    return (
+      <div className="flex flex-col gap-4">
+        {privacy}
+        <Card>
+          <EmptyState
+            compact
+            title="Anamnese ainda não preenchida"
+            description="Registre objetivos, rotina, preferências e restrições para montar o plano."
+            actions={
+              <Button variant="primary" onClick={startEdit}>
+                Preencher
+              </Button>
+            }
+          />
+        </Card>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-4">
+      {privacy}
+      <Card aria-labelledby="anamnese-titulo">
+        <CardHeader
+          id="anamnese-titulo"
+          title="Anamnese"
+          description={`Atualizada em ${fmtDateFull(anamnesis.updatedAt)}`}
+          action={
+            <Button variant="secondary" onClick={startEdit}>
+              Editar
+            </Button>
+          }
+        />
+        <dl className="flex flex-col gap-4 sm:grid sm:grid-cols-[minmax(0,240px)_minmax(0,1fr)] sm:gap-x-6">
+          {FIELDS.map((f) => (
+            <div key={f.key} className="flex flex-col gap-2 border-t border-border pt-4 sm:contents">
+              <dt className="type-body-sm text-text-tertiary sm:border-t sm:border-border sm:pt-4">{f.label}</dt>
+              <dd className="whitespace-pre-line break-words sm:border-t sm:border-border sm:pt-4">{anamnesis[f.key] || "—"}</dd>
+            </div>
+          ))}
+        </dl>
+      </Card>
+    </div>
+  );
+}

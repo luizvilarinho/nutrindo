@@ -1,0 +1,182 @@
+"use client";
+
+import Link from "next/link";
+import { useId, useState } from "react";
+import { AdherenceCalendar } from "@/components/domain/adherence-calendar";
+import { mondayOf } from "@/components/domain/adherence-days";
+import { CheckInBadge } from "@/components/domain/checkin-badge";
+import { Button, buttonClasses } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { EmptyState } from "@/components/ui/empty-state";
+import { addDays, daysBetween, firstName, fmtDateLong, fmtDateShort, fmtDayMonth, fmtTime, toISODate } from "@/lib/format";
+import { adherence, checkInsFor, checkInsOf } from "@/lib/mock/selectors";
+import { usePatientArea } from "../_lib/patient-area";
+import { CheckInControl } from "./check-in-control";
+import { NoPlanState } from "./plan-blocks";
+
+/** Dias anteriores que ainda podem ser registrados (ontem e mais dois). */
+const RETRO_DAYS = 3;
+
+/** `/p/progresso`: resumo sem julgamento, calendário do mês e os registros do dia escolhido. */
+export function ProgressView() {
+  const { db, patient, current } = usePatientArea();
+  const calendarId = useId();
+  const dayId = useId();
+  const today = toISODate();
+  const [selected, setSelected] = useState(today);
+  /** Dia anterior aberto para registro. */
+  const [registering, setRegistering] = useState<string | null>(null);
+  if (!patient) return null;
+
+  const title = <h1 className="type-h1">Seu progresso</h1>;
+  const hasCheckIns = checkInsOf(db, patient.id).length > 0;
+  // Sem registros, o calendário ainda aparece se algum dia anterior puder ser registrado (plano publicado antes de hoje).
+  const canRegisterPast = current?.publishedAt != null && toISODate(current.publishedAt) < today;
+
+  if (!hasCheckIns && !canRegisterPast) {
+    return (
+      <>
+        {title}
+        {current ? (
+          <EmptyState
+            title="Seus registros aparecem aqui"
+            description="Cada vez que você contar como foi uma refeição, o dia ganha uma cor no calendário."
+            actions={
+              <Link href="/p/hoje" className={buttonClasses("primary")}>
+                Ir para Hoje
+              </Link>
+            }
+          />
+        ) : (
+          <NoPlanState nutritionistFirstName={firstName(db.nutritionist.name)} />
+        )}
+      </>
+    );
+  }
+
+  const month = adherence(db, patient.id, 30);
+  const monday = mondayOf(today);
+  const weekDays = Array.from({ length: 7 }, (_, i) => addDays(monday, i)).filter((d) => d <= today);
+  const weekCount = weekDays.filter((d) => checkInsFor(db, patient.id, d).length > 0).length;
+  const dayList = checkInsFor(db, patient.id, selected);
+  const daysAgo = daysBetween(selected, today);
+  const canRegister =
+    current !== null &&
+    current.publishedAt !== null &&
+    daysAgo >= 1 &&
+    daysAgo <= RETRO_DAYS &&
+    selected >= toISODate(current.publishedAt);
+  const editing = canRegister && registering === selected;
+  const nutriFirst = firstName(db.nutritionist.name);
+
+  return (
+    <>
+      {title}
+
+      <Card as="div">
+        <dl className="grid grid-cols-2 gap-4">
+          <div className="flex flex-col gap-2">
+            <dt className="type-body-sm text-text-secondary">Dias com registro</dt>
+            <dd className="type-stat text-text">
+              {month.daysWithCheckIn} <span className="type-body text-text-secondary">de {month.totalDays}</span>
+            </dd>
+            <dd className="type-caption text-text-tertiary">
+              {month.totalDays < 30 ? `desde ${fmtDayMonth(month.since)}` : "nos últimos 30 dias"}
+            </dd>
+          </div>
+          <div className="flex flex-col gap-2">
+            <dt className="type-body-sm text-text-secondary">Esta semana</dt>
+            <dd className="type-stat text-text">
+              {weekCount} <span className="type-body text-text-secondary">{weekCount === 1 ? "dia" : "dias"}</span>
+            </dd>
+            <dd className="type-caption text-text-tertiary">com algum registro</dd>
+          </div>
+        </dl>
+      </Card>
+
+      <Card aria-labelledby={calendarId}>
+        <div className="flex flex-col">
+          <h2 id={calendarId} className="type-h4">
+            Calendário
+          </h2>
+          <p className="type-body-sm text-text-secondary">Toque em um dia para ver o que você registrou.</p>
+        </div>
+        <AdherenceCalendar patientId={patient.id} onSelectDay={setSelected} selectedDate={selected} />
+      </Card>
+
+      <Card aria-labelledby={dayId}>
+        <h2 id={dayId} className="type-h4">
+          {selected === today ? "Hoje" : fmtDateLong(selected)}
+        </h2>
+        {editing && current ? (
+          <>
+            <p className="type-body text-text-secondary">Conte como foi cada refeição deste dia. Dá para registrar até {RETRO_DAYS} dias atrás.</p>
+            <ul className="flex flex-col">
+              {[...current.meals]
+                .sort((a, b) => a.time.localeCompare(b.time))
+                .map((m) => (
+                  <li key={m.id} className="flex flex-col gap-4 border-t border-border py-4 first:border-t-0 first:pt-0 last:pb-0">
+                    <span className="type-caption text-text-tertiary tabular-nums">{m.time}</span>
+                    <CheckInControl
+                      patientId={patient.id}
+                      planId={current.id}
+                      mealId={m.id}
+                      mealName={m.name}
+                      checkIn={dayList.find((c) => c.mealId === m.id)}
+                      nutritionistFirstName={nutriFirst}
+                      date={selected}
+                    />
+                  </li>
+                ))}
+            </ul>
+            <Button variant="secondary" className="self-start" onClick={() => setRegistering(null)}>
+              Concluir
+            </Button>
+          </>
+        ) : dayList.length === 0 ? (
+          <div className="flex flex-col items-start gap-2">
+            <p className="type-body text-text-secondary">Nenhum registro neste dia.</p>
+            {selected === today && current && (
+              <Link href="/p/hoje" className={buttonClasses("ghost")}>
+                Registrar em Hoje
+              </Link>
+            )}
+            {canRegister && (
+              <Button variant="secondary" onClick={() => setRegistering(selected)}>
+                Registrar este dia
+              </Button>
+            )}
+          </div>
+        ) : (
+          <ul className="flex flex-col">
+            {dayList.map((c) => (
+              <li key={c.id} className="flex flex-col gap-2 border-t border-border py-4 first:border-t-0 first:pt-0 last:pb-0">
+                <div className="flex items-start justify-between gap-4">
+                  <div className="flex min-w-0 flex-col">
+                    <span className="type-body font-medium break-words text-text">{c.mealName || "Refeição"}</span>
+                    <span className="type-caption text-text-tertiary tabular-nums">
+                      {toISODate(c.at) === c.date
+                        ? `Registrado às ${fmtTime(c.at)}`
+                        : `Registrado depois, em ${fmtDateShort(c.at)} às ${fmtTime(c.at)}`}
+                    </span>
+                  </div>
+                  <CheckInBadge status={c.status} />
+                </div>
+                {c.note && (
+                  <p className="rounded-sm bg-surface-muted px-4 py-2 type-body-sm break-words whitespace-pre-line text-text-secondary">
+                    Você anotou: “{c.note}”
+                  </p>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        {!editing && dayList.length > 0 && canRegister && (
+          <Button variant="secondary" className="self-start" onClick={() => setRegistering(selected)}>
+            Registrar este dia
+          </Button>
+        )}
+      </Card>
+    </>
+  );
+}
