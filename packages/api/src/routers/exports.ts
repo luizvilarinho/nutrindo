@@ -35,7 +35,8 @@ function csv<T>(path: string, rows: T[], columns: [string, CsvColumn<T>["value"]
 
 export const exportsRouter = createTRPCRouter({
   full: nutritionistProcedure.mutation(async ({ ctx }) => {
-    const signedInAt = ctx.user.lastSignInAt?.getTime() ?? 0;
+    // A entrada recente é a desta sessão (não a última da conta, que pode ter sido em outro aparelho).
+    const signedInAt = ctx.user.sessionSignedInAt?.getTime() ?? 0;
     if (Date.now() - signedInAt > RECENT_SIGN_IN_MS) {
       throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Para exportar, entre de novo." });
     }

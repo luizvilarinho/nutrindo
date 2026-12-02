@@ -15,7 +15,7 @@ import { Button, buttonClasses } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { ErrorState } from "@/components/ui/error-state";
 import { Menu, type MenuItem } from "@/components/ui/menu";
-import { PageSkeleton } from "@/components/ui/skeleton";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/components/ui/toast";
 import { TabsNav, TabsNavView, type TabItem } from "@/components/ui/tabs-nav";
 import { isNotFound } from "@/lib/api/errors";
@@ -68,7 +68,19 @@ export function PatientLayout({ patientId, children }: { patientId: string; chil
 
   useEffect(clearInviteParam, []);
 
-  if (query.isPending) return <PageSkeleton />;
+  // A aba já monta enquanto o cabeçalho carrega: as consultas dela saem junto com a do paciente.
+  if (query.isPending) {
+    return (
+      <PageContainer>
+        <div className="flex flex-col gap-2" aria-busy="true">
+          <span className="sr-only">Carregando</span>
+          <Skeleton className="h-4 w-40" />
+          <Skeleton className="h-10 w-64" />
+        </div>
+        {children}
+      </PageContainer>
+    );
+  }
 
   if (query.isError && !isNotFound(query.error)) {
     return (

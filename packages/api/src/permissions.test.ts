@@ -365,4 +365,40 @@ describe.skipIf(!hasDb)("permissões de todas as procedures", () => {
         }
       }
     }));
+
+  it("nutricionista A com o próprio recurso e o de B no mesmo pedido: NOT_FOUND", () =>
+    withRollback(async (tx) => {
+      const { a, ids } = await setup(tx);
+      const caller = callerFor(tx, a);
+      const ownPlan = await createPlan(tx, { id: ids.patientA }, a.id);
+      const ownDraft = await createPlan(tx, { id: ids.patientA }, a.id, { status: "draft" });
+      await expect(caller.plans.duplicateToPatient({ planId: ownPlan.id, patientId: ids.patientB })).rejects.toMatchObject({ code: "NOT_FOUND" });
+      await expect(caller.plans.applyMealTemplate({ id: ownDraft.id, revision: 0, templateId: ids.templateB })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    }));
+
+  it("plano duplicado de outro paciente não leva o nome dele ao paciente nem ao PDF", () =>
+    withRollback(async (tx) => {
+      const a = await createNutritionist(tx);
+      const origin = await createPatient(tx, a.id, { name: "Ana Origem Sigilosa" });
+      const target = await linkedPatient(tx, a.id, { name: "Bruno Destino" });
+      const source = await createPlan(tx, origin, a.id);
+      const nutri = callerFor(tx, a);
+
+      const { id } = await nutri.plans.duplicateToPatient({ planId: source.id, patientId: target.patient.id });
+      // A nutricionista continua vendo de onde veio a cópia.
+      expect((await nutri.plans.get({ id })).plan.basedOn).toEqual({ kind: "plano", name: "Plano (Ana Origem Sigilosa)" });
+      // O nome não fica gravado no plano.
+      const [row] = await tx.select({ basedOn: schema.plans.basedOn }).from(schema.plans).where(eq(schema.plans.id, id));
+      expect(JSON.stringify(row)).not.toContain("Ana Origem");
+
+      // A cópia vira o plano vigente do paciente de destino.
+      await tx.update(schema.plans).set({ status: "archived", archivedAt: new Date() }).where(eq(schema.plans.id, target.plan.id));
+      await tx.update(schema.plans).set({ status: "published", publishedAt: new Date() }).where(eq(schema.plans.id, id));
+
+      const home = await callerFor(tx, target.user).patientArea.home();
+      expect(home.plan?.id).toBe(id);
+      expect(home.plan?.basedOn).toBeNull();
+      expect(JSON.stringify(home)).not.toContain("Ana Origem");
+      expect(JSON.stringify(await nutri.plans.pdfData({ id }))).not.toContain("Ana Origem");
+    }));
 });

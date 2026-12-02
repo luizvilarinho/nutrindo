@@ -16,11 +16,16 @@ type Result = { id: string; href: string; label: string; detail: string; kind: "
 
 type Status = "ok" | "buscando" | "erro";
 
-/** Resultados da busca no servidor, 250 ms depois da última tecla. */
-function useResults(query: string): { results: Result[]; status: Status } {
-  const search = useGlobalSearch(useDebounced(query.trim(), 250));
-  if (!query.trim()) return { results: [], status: "ok" };
-  if (!search.data) return { results: [], status: search.isError ? "erro" : "buscando" };
+/**
+ * Resultados da busca no servidor, 250 ms depois da última tecla. `stale`: os resultados na tela
+ * ainda são do texto anterior (o Enter espera os novos).
+ */
+function useResults(query: string): { results: Result[]; status: Status; stale: boolean } {
+  const debounced = useDebounced(query.trim(), 250);
+  const search = useGlobalSearch(debounced);
+  const stale = search.isPlaceholderData || debounced !== query.trim();
+  if (!query.trim()) return { results: [], status: "ok", stale: false };
+  if (!search.data) return { results: [], status: search.isError ? "erro" : "buscando", stale };
   const patients = search.data.patients.map<Result>((p) => ({
     id: `p-${p.id}`,
     href: `/pacientes/${p.id}`,
@@ -35,7 +40,7 @@ function useResults(query: string): { results: Result[]; status: Status } {
     detail: `${f.source === "taco" ? "TACO" : "Próprio"} · ${fmtKcal(f.kcal)} em 100 g`,
     kind: "alimento",
   }));
-  return { results: [...patients, ...foods], status: "ok" };
+  return { results: [...patients, ...foods], status: "ok", stale };
 }
 
 function ResultList({
@@ -111,7 +116,7 @@ function SearchBox({ autoFocus = false, onNavigate, inputRef }: { autoFocus?: bo
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const listId = useId();
-  const { results, status } = useResults(query);
+  const { results, status, stale } = useResults(query);
 
   useLayoutEffect(() => () => setOpen(false), []);
 
@@ -152,7 +157,7 @@ function SearchBox({ autoFocus = false, onNavigate, inputRef }: { autoFocus?: bo
             } else if (e.key === "ArrowUp") {
               e.preventDefault();
               setActive((a) => Math.max(a - 1, 0));
-            } else if (e.key === "Enter" && results[active]) {
+            } else if (e.key === "Enter" && results[active] && !stale) {
               e.preventDefault();
               pick(results[active]);
             } else if (e.key === "Escape") {

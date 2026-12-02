@@ -19,6 +19,22 @@ function appUrlFrom(headers: Headers): string {
 }
 
 /**
+ * Quando esta sessão entrou. A claim `amr` do token guarda a hora de cada método de entrada e não
+ * muda ao renovar o token (ao contrário de `last_sign_in_at`, que vale para a conta toda).
+ */
+function sessionSignedInAt(accessToken: string): Date | null {
+  try {
+    const payload = JSON.parse(Buffer.from(accessToken.split(".")[1] ?? "", "base64url").toString("utf8")) as { amr?: unknown };
+    const times = (Array.isArray(payload.amr) ? payload.amr : []).flatMap((entry: { timestamp?: unknown }) =>
+      typeof entry?.timestamp === "number" ? [entry.timestamp] : [],
+    );
+    return times.length ? new Date(Math.max(...times) * 1000) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Identifica o usuário de duas formas:
  * - Header `Authorization: Bearer <jwt>`: usado pelo app mobile no futuro.
  * - Cookies da sessão: usado pelo web.
@@ -27,8 +43,9 @@ export async function createContext(headers: Headers): Promise<TRPCContext> {
   const supabase = await createClient();
   const bearer = headers.get("authorization")?.match(/^Bearer (.+)$/i)?.[1];
 
-  const { data } = bearer ? await supabase.auth.getUser(bearer) : await supabase.auth.getUser();
-  const user = data.user;
+  // O token é conferido no Auth (`getUser`) antes de qualquer leitura das claims dele.
+  const token = bearer ?? (await supabase.auth.getSession()).data.session?.access_token ?? null;
+  const user = token ? (await supabase.auth.getUser(token)).data.user : null;
 
   return {
     db: getDb(),
@@ -36,7 +53,7 @@ export async function createContext(headers: Headers): Promise<TRPCContext> {
       ? {
           id: user.id,
           email: (user.email ?? "").toLowerCase(),
-          lastSignInAt: user.last_sign_in_at ? new Date(user.last_sign_in_at) : null,
+          sessionSignedInAt: token ? sessionSignedInAt(token) : null,
           // O link de acesso só entra em contas que já existem (criadas com senha), então o provedor "email"
           // indica senha; `password_set` cobre quem entrou pelo Google e depois criou uma senha.
           hasPassword:

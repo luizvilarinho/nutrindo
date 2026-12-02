@@ -187,6 +187,7 @@ export const assessmentSchema = z.object({
   date: z
     .string()
     .min(1, "Informe a data")
+    .pipe(z.iso.date("Data inválida"))
     .refine((v) => v <= today(), "A data não pode estar no futuro"),
   weightKg: decimalField(2, 400, "Informe um peso entre 2 e 400 kg, como 72,4"),
   heightM: decimalField(0.4, 2.5, "Informe a altura em metros, entre 0,4 e 2,5, como 1,65"),

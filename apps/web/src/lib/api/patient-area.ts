@@ -22,9 +22,18 @@ export function usePatientProfile() {
   return useQuery(trpc.patientArea.profile.queryOptions());
 }
 
+/** Primeira leitura do plano. Marca o plano em cache como lido, para Hoje e Plano não chamarem de novo. */
 export function useMarkPlanRead() {
   const trpc = useTRPC();
-  return useMutation(trpc.patientArea.markPlanRead.mutationOptions());
+  const queryClient = useQueryClient();
+  return useMutation(
+    trpc.patientArea.markPlanRead.mutationOptions({
+      onSuccess: (_data, { planId }) =>
+        queryClient.setQueryData<PatientHome>(trpc.patientArea.home.queryKey(), (home) =>
+          home?.plan?.id === planId && !home.plan.firstOpenedAt ? { ...home, plan: { ...home.plan, firstOpenedAt: new Date().toISOString() } } : home,
+        ),
+    }),
+  );
 }
 
 type CheckInInput = { planId: string; mealId: string; status: CheckInStatus; date?: string };
@@ -39,9 +48,15 @@ function upsertLocal(list: CheckIn[], input: CheckInInput & { date: string }): C
   return [...list, local];
 }
 
+/** Na lista atual, volta só os registros de `match` ao que eram antes (os outros ficam como estão). */
+function restoreItems(current: CheckIn[], before: CheckIn[], match: (c: CheckIn) => boolean): CheckIn[] {
+  return [...current.filter((c) => !match(c)), ...before.filter(match)];
+}
+
 /**
  * Atualiza os check-ins em cache (início e progresso) na hora e devolve como desfazer.
- * Em erro, a tela volta ao que era; no fim, as consultas da área do paciente são refeitas.
+ * Em erro, só o registro daquela refeição e data volta ao que era (outro toque em voo continua na
+ * tela). As consultas da área do paciente são refeitas quando o último registro em voo termina.
  */
 function useCheckInCache() {
   const trpc = useTRPC();
@@ -49,18 +64,27 @@ function useCheckInCache() {
   const homeKey = trpc.patientArea.home.queryKey();
   const progressKey = trpc.patientArea.progress.pathKey();
 
-  const apply = async (edit: (list: CheckIn[]) => CheckIn[], today: boolean) => {
+  const apply = async (edit: (list: CheckIn[]) => CheckIn[], today: boolean, match: (c: CheckIn) => boolean) => {
     await queryClient.cancelQueries({ queryKey: trpc.patientArea.pathKey() });
     const home = queryClient.getQueryData<PatientHome>(homeKey);
     const progress = queryClient.getQueriesData<PatientProgress>({ queryKey: progressKey });
     if (home && today) queryClient.setQueryData<PatientHome>(homeKey, { ...home, checkInsToday: edit(home.checkInsToday) });
     queryClient.setQueriesData<PatientProgress>({ queryKey: progressKey }, (p) => (p ? { ...p, checkIns: edit(p.checkIns) } : p));
     return () => {
-      queryClient.setQueryData(homeKey, home);
-      for (const [key, data] of progress) queryClient.setQueryData(key, data);
+      if (home && today) {
+        queryClient.setQueryData<PatientHome>(homeKey, (h) => (h ? { ...h, checkInsToday: restoreItems(h.checkInsToday, home.checkInsToday, match) } : h));
+      }
+      for (const [key, data] of progress) {
+        if (!data) continue;
+        queryClient.setQueryData<PatientProgress>(key, (p) => (p ? { ...p, checkIns: restoreItems(p.checkIns, data.checkIns, match) } : p));
+      }
     };
   };
-  const settle = () => queryClient.invalidateQueries({ queryKey: trpc.patientArea.pathKey() });
+  // Durante o `onSettled`, a própria mutação ainda conta como em voo.
+  const settle = () => {
+    if (queryClient.isMutating({ mutationKey: trpc.patientArea.checkIn.pathKey() }) > 1) return;
+    return queryClient.invalidateQueries({ queryKey: trpc.patientArea.pathKey() });
+  };
   return { apply, settle };
 }
 
@@ -72,7 +96,11 @@ export function useUpsertCheckIn() {
     trpc.patientArea.checkIn.upsert.mutationOptions({
       onMutate: async (input) => {
         const date = input.date ?? toISODate();
-        const undo = await cache.apply((list) => upsertLocal(list, { ...input, date }), date === toISODate());
+        const undo = await cache.apply(
+          (list) => upsertLocal(list, { ...input, date }),
+          date === toISODate(),
+          (c) => c.mealId === input.mealId && c.date === date,
+        );
         return { undo };
       },
       onError: (_error, _input, context) => context?.undo(),
@@ -88,7 +116,11 @@ export function useSetCheckInNote() {
   return useMutation(
     trpc.patientArea.checkIn.setNote.mutationOptions({
       onMutate: async (input) => {
-        const undo = await cache.apply((list) => list.map((c) => (c.id === input.id ? { ...c, note: input.note.trim() } : c)), true);
+        const undo = await cache.apply(
+          (list) => list.map((c) => (c.id === input.id ? { ...c, note: input.note.trim() } : c)),
+          true,
+          (c) => c.id === input.id,
+        );
         return { undo };
       },
       onError: (_error, _input, context) => context?.undo(),

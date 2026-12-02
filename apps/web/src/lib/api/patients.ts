@@ -27,11 +27,19 @@ export function usePatientCount() {
   return { total: q.data?.total ?? 0, active: q.data?.active ?? 0, isPending: q.isPending };
 }
 
-/** Invalida tudo de `patients` (lista, página, contagem). */
+/**
+ * Invalida tudo de `patients` (lista, página, contagem), o Início e a busca (`followUp`) e os dados
+ * do PDF (nome e "ocultar números" do paciente).
+ */
 function useInvalidatePatients() {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
-  return () => queryClient.invalidateQueries({ queryKey: trpc.patients.pathKey() });
+  return () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: trpc.patients.pathKey() }),
+      queryClient.invalidateQueries({ queryKey: trpc.followUp.pathKey() }),
+      queryClient.invalidateQueries({ queryKey: trpc.plans.pdfData.pathKey() }),
+    ]);
 }
 
 export function useCreatePatient() {

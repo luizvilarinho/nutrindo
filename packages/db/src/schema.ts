@@ -203,6 +203,8 @@ export const invites = pgTable(
     uniqueIndex("invites_patient_pending_key")
       .on(t.patientId)
       .where(sql`${t.status} = 'pending'`),
+    // Convite mais recente de cada paciente (viewer em toda requisição, lista e Início).
+    index("invites_patient_created_idx").on(t.patientId, t.createdAt.desc()),
   ],
 ).enableRLS();
 
@@ -223,6 +225,13 @@ export const consents = pgTable(
   (t) => [
     index("consents_user_kind_idx").on(t.userId, t.kind),
     index("consents_patient_kind_idx").on(t.patientId, t.kind),
+    // Um aceite vigente por termo: do vínculo e do cadastro (sem paciente).
+    uniqueIndex("consents_link_active_key")
+      .on(t.userId, t.patientId, t.kind)
+      .where(sql`${t.patientId} is not null and ${t.revokedAt} is null`),
+    uniqueIndex("consents_signup_active_key")
+      .on(t.userId, t.kind)
+      .where(sql`${t.patientId} is null and ${t.revokedAt} is null`),
   ],
 ).enableRLS();
 
@@ -319,7 +328,8 @@ export const plans = pgTable(
     status: planStatus("status").notNull().default("draft"),
     goal: jsonb("goal").$type<PlanGoal>(),
     content: jsonb("content").$type<PlanContent>().notNull(),
-    basedOn: jsonb("based_on").$type<NonNullable<Plan["basedOn"]>>(),
+    /** Origem do rascunho. `planId` (cópia de plano) nunca vai para o paciente; o nome do paciente de origem não é gravado. */
+    basedOn: jsonb("based_on").$type<NonNullable<Plan["basedOn"]> & { planId?: string }>(),
     /** Trava otimista do autosave. */
     revision: integer("revision").notNull().default(0),
     publishedAt: timestamp("published_at", { withTimezone: true }),
@@ -332,6 +342,8 @@ export const plans = pgTable(
       .on(t.patientId)
       .where(sql`${t.status} = 'published'`),
     index("plans_patient_status_idx").on(t.patientId, t.status),
+    // Rascunhos, alimentos recentes e uso de alimento, por nutricionista.
+    index("plans_nutritionist_status_updated_idx").on(t.nutritionistId, t.status, t.updatedAt.desc()),
   ],
 ).enableRLS();
 
@@ -391,6 +403,10 @@ export const checkIns = pgTable(
   (t) => [
     uniqueIndex("check_ins_patient_date_meal_key").on(t.patientId, t.date, t.mealId),
     index("check_ins_patient_date_idx").on(t.patientId, t.date),
+    // Último check-in de cada paciente (lista e Início).
+    index("check_ins_patient_updated_idx").on(t.patientId, t.updatedAt.desc()),
+    // Cascata ao excluir rascunho.
+    index("check_ins_plan_idx").on(t.planId),
   ],
 ).enableRLS();
 

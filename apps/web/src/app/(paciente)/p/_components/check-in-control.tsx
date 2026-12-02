@@ -90,7 +90,8 @@ export function CheckInControl({ planId, mealId, mealName, checkIn, nutritionist
         <p id={questionId} className="type-body font-medium text-text">
           {mealQuestion(mealName)}
         </p>
-        <div role="group" aria-labelledby={questionId} className="grid grid-cols-3 gap-2">
+        {/* Grupo estreito (celular de 375 px): ícone acima do texto, para "Em parte" e "Não segui" caberem inteiros. */}
+        <div role="group" aria-labelledby={questionId} className="@container grid grid-cols-3 gap-2">
           {OPTIONS.map(({ status, icon: Icon }) => {
             const on = checkIn?.status === status;
             return (
@@ -100,14 +101,14 @@ export function CheckInControl({ planId, mealId, mealName, checkIn, nutritionist
                 aria-pressed={on}
                 onClick={() => choose(status)}
                 className={cn(
-                  "flex h-12 min-w-0 items-center justify-center gap-2 rounded-sm border px-2 type-button transition-colors duration-150 ease-out",
+                  "flex h-14 min-w-0 flex-col items-center justify-center gap-1 rounded-sm border px-2 type-button transition-colors duration-150 ease-out @min-[22rem]:h-12 @min-[22rem]:flex-row @min-[22rem]:gap-2",
                   on
                     ? "border-primary bg-green-100 text-green-800"
                     : "border-border-strong bg-surface text-text hover:bg-surface-muted",
                 )}
               >
                 <Icon aria-hidden="true" className="size-4 shrink-0" />
-                <span className="truncate">{CHECKIN_LABELS[status]}</span>
+                <span className="max-w-full truncate">{CHECKIN_LABELS[status]}</span>
               </button>
             );
           })}

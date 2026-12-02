@@ -51,7 +51,7 @@ export async function createUser(tx: Database, opts: { email?: string } = {}): P
   const id = randomUUID();
   const email = opts.email ?? `teste-${id.slice(0, 8)}@harness.test`;
   await tx.execute(sql`insert into auth.users (id, email, aud, role) values (${id}, ${email}, 'authenticated', 'authenticated')`);
-  return { id, email, lastSignInAt: new Date(), hasPassword: true };
+  return { id, email, sessionSignedInAt: new Date(), hasPassword: true };
 }
 
 export async function createProfile(

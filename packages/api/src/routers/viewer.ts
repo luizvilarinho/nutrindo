@@ -44,15 +44,17 @@ export const viewerRouter = createTRPCRouter({
         .where(and(eq(consents.userId, userId), isNull(consents.patientId), eq(consents.kind, "lgpd"), isNull(consents.revokedAt)))
         .limit(1);
       if (!lgpd) {
+        // Dois envios ao mesmo tempo: o índice único deixa entrar só um aceite (e um evento).
         const [created] = await tx
           .insert(consents)
           .values({ userId, patientId: null, kind: "lgpd", termsVersion: input.termsVersion })
+          .onConflictDoNothing()
           .returning({ id: consents.id });
-        await audit(tx, {
+        if (created) await audit(tx, {
           actor: { userId, area: input.area },
           action: "consent.granted",
           resourceType: "consent",
-          resourceId: created!.id,
+          resourceId: created.id,
           metadata: { kind: "lgpd", termsVersion: input.termsVersion },
         });
       }

@@ -20,11 +20,17 @@ export function toDomainPlanHeader(row: Omit<PlanRow, "content" | "nutritionistI
     publishedAt: row.publishedAt?.toISOString() ?? null,
     archivedAt: row.archivedAt?.toISOString() ?? null,
     firstOpenedAt: firstOpenedAt?.toISOString() ?? null,
-    basedOn: row.basedOn,
+    // O id do plano de origem fica só no banco.
+    basedOn: row.basedOn ? { kind: row.basedOn.kind, name: row.basedOn.name } : null,
   };
 }
 
 /** Plano com o documento (`meals` e `generalNotes` vêm do `content`). */
 export function toDomainPlan(row: PlanRow, firstOpenedAt: Date | null): Plan {
   return { ...toDomainPlanHeader(row, firstOpenedAt), meals: row.content.meals, generalNotes: row.content.generalNotes };
+}
+
+/** Plano que sai para o paciente (área do paciente e PDF): sem a origem, que pode citar outro paciente. */
+export function toSharedPlan(row: PlanRow, firstOpenedAt: Date | null): Plan {
+  return { ...toDomainPlan(row, firstOpenedAt), basedOn: null };
 }

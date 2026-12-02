@@ -58,6 +58,12 @@ describe.skipIf(!hasDb)("clinical", () => {
       await expect(caller.clinical.addAssessment({ patientId: patient.id, date: "2026-01-10", weightKg: "0", heightM: "1,65" })).rejects.toMatchObject({
         code: "BAD_REQUEST",
       });
+      // Data que não existe responde BAD_REQUEST (antes passava no zod e falhava no banco).
+      for (const date of ["2026-02-30", "1999-99-99", "10/01/2026"]) {
+        await expect(caller.clinical.addAssessment({ patientId: patient.id, date, weightKg: "72", heightM: "1,65" })).rejects.toMatchObject({
+          code: "BAD_REQUEST",
+        });
+      }
       const first = await caller.clinical.saveGoal({ patientId: patient.id, values: GOAL });
       const second = await caller.clinical.saveGoal({ patientId: patient.id, values: { ...GOAL, kcal: 1600 } });
 

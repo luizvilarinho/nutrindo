@@ -133,7 +133,8 @@ describe.skipIf(!hasDb)("plans", () => {
       expect(pdf.plan.meals).toEqual(published.meals);
       expect(pdf.patient).toEqual({ name: expect.any(String), hideNumbers: expect.any(Boolean) });
 
-      // A versão publicada é imutável no banco (trigger), mesmo fora da API.
+      // A versão publicada é imutável no banco (trigger), mesmo fora da API, e não volta a rascunho.
+      await expect(tx.transaction((sp) => sp.update(plans).set({ status: "draft" }).where(eq(plans.id, first)))).rejects.toThrow();
       await expect(tx.update(plans).set({ content: doc([]) }).where(eq(plans.id, first))).rejects.toThrow();
     }));
 

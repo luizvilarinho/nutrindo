@@ -25,7 +25,7 @@ import { audit } from "../audit";
 import type { DbExecutor } from "../db";
 import { contentFoodIds, foodsMap } from "../food-data";
 import { toDomainGoal } from "../mappers/goal";
-import { toDomainPlan } from "../mappers/plan";
+import { toDomainPlan, toSharedPlan } from "../mappers/plan";
 import { assertOwnPatient, assertOwnPlan, assertOwnTemplate } from "../ownership";
 import { createTRPCRouter, nutritionistProcedure } from "../trpc";
 
@@ -72,6 +72,20 @@ async function firstOpenedAt(db: DbExecutor, plan: Pick<PlanRow, "id" | "patient
   return row?.at ?? null;
 }
 
+/** Origem para a nutricionista: cópia do plano de outro paciente leva o nome dele (montado aqui, nunca gravado). */
+async function originLabel(db: DbExecutor, nutritionistId: string, row: PlanRow): Promise<Plan["basedOn"]> {
+  const origin = row.basedOn;
+  if (!origin) return null;
+  if (origin.kind !== "plano" || !origin.planId) return { kind: origin.kind, name: origin.name };
+  const [src] = await db
+    .select({ patientId: plans.patientId, patientName: patients.name })
+    .from(plans)
+    .innerJoin(patients, eq(patients.id, plans.patientId))
+    .where(and(eq(plans.id, origin.planId), eq(plans.nutritionistId, nutritionistId)))
+    .limit(1);
+  return { kind: "plano", name: src && src.patientId !== row.patientId ? `${origin.name} (${src.patientName})` : origin.name };
+}
+
 /** Rascunho do nutricionista na revisão informada (senão CONFLICT). */
 async function assertDraft(db: DbExecutor, nutritionistId: string, id: string, revision: number): Promise<PlanRow> {
   const plan = await assertOwnPlan(db, nutritionistId, id);
@@ -116,7 +130,7 @@ async function createDraft(
   let meals: Plan["meals"] = [];
   let generalNotes = "";
   let title = "Novo plano";
-  let basedOn: Plan["basedOn"] = null;
+  let basedOn: PlanRow["basedOn"] = null;
   if (input.source.kind === "modelo") {
     const tpl = await assertOwnTemplate(db, nutritionistId, input.source.templateId);
     meals = cloneMeals(tpl.content.meals);
@@ -128,12 +142,8 @@ async function createDraft(
     meals = cloneMeals(src.content.meals);
     generalNotes = src.content.generalNotes;
     title = src.title;
-    let name = src.title;
-    if (src.patientId !== input.patientId) {
-      const [owner] = await db.select({ name: patients.name }).from(patients).where(eq(patients.id, src.patientId)).limit(1);
-      if (owner) name = `${src.title} (${owner.name})`;
-    }
-    basedOn = { kind: "plano", name };
+    // Sem o nome do paciente de origem: ele é montado só para a nutricionista (`originLabel`).
+    basedOn = { kind: "plano", name: src.title, planId: src.id };
   }
   const [row] = await db
     .insert(plans)
@@ -235,7 +245,8 @@ export const plansRouter = createTRPCRouter({
   /** Rascunho, vigente ou versão arquivada, com a revisão (trava do autosave). */
   get: nutritionistProcedure.input(z.object({ id: z.uuid() })).query(async ({ ctx, input }) => {
     const row = await assertOwnPlan(ctx.db, ctx.nutritionistId, input.id);
-    return { plan: toDomainPlan(row, await firstOpenedAt(ctx.db, row)), revision: row.revision };
+    const [opened, basedOn] = await Promise.all([firstOpenedAt(ctx.db, row), originLabel(ctx.db, ctx.nutritionistId, row)]);
+    return { plan: { ...toDomainPlan(row, opened), basedOn }, revision: row.revision };
   }),
 
   /** Rascunhos do nutricionista (todos os pacientes), editados por último primeiro. */
@@ -342,6 +353,8 @@ export const plansRouter = createTRPCRouter({
         .for("update")
         .limit(1);
       if (!plan) throw new TRPCError({ code: "NOT_FOUND", message: "Plano não encontrado." });
+      // Trava o paciente: dois rascunhos dele publicados ao mesmo tempo entram um depois do outro.
+      await tx.select({ id: patients.id }).from(patients).where(eq(patients.id, plan.patientId)).for("update");
       if (plan.status !== "draft") return { ok: false as const, errors: ["Só rascunhos podem ser publicados."] };
       if (plan.revision !== input.revision) throw new TRPCError({ code: "CONFLICT", message: CONFLICT_MESSAGE });
 
@@ -384,7 +397,8 @@ export const plansRouter = createTRPCRouter({
         .limit(1),
     ]);
     return {
-      plan: toDomainPlan(row, await firstOpenedAt(ctx.db, row)),
+      // O PDF vai para o paciente: sem a origem do plano.
+      plan: toSharedPlan(row, await firstOpenedAt(ctx.db, row)),
       // `hideNumbers` nulo segue a configuração do nutricionista (como em `patients.get`).
       patient: { name: patient?.name ?? "", hideNumbers: patient?.hideNumbers ?? !(settings?.showNumbersByDefault ?? true) },
       nutritionist: ctx.viewer.nutritionist!,

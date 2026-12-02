@@ -1,6 +1,6 @@
 "use client";
 
-import { CircleCheck, Download, FileText, RefreshCw, Send, TriangleAlert, Upload } from "lucide-react";
+import { CircleCheck, Download, RefreshCw, Send, TriangleAlert, Upload } from "lucide-react";
 import Link from "next/link";
 import { useState, type ChangeEvent } from "react";
 import { PageContainer } from "@/components/page-container";
@@ -18,7 +18,7 @@ import { useImportPatients, usePatientList } from "@/lib/api/patients";
 import { cn } from "@/lib/cn";
 import { plural } from "@/lib/format";
 import { APP_TIME_ZONE, CSV_COLUMNS, readPatientsCsv, todayIn, type ImportRow } from "@nutrindo/core";
-import { EXAMPLE_CSV, TEMPLATE_CSV, downloadCsv, errorReportCsv } from "../_lib/csv";
+import { TEMPLATE_CSV, downloadCsv, errorReportCsv } from "../_lib/csv";
 
 type Step = "arquivo" | "conferir" | "pronto";
 
@@ -136,13 +136,6 @@ function FileStep({ onRead }: { onRead: (fileName: string, rows: ImportRow[]) =>
           <input type="file" accept=".csv,text/csv" onChange={handleFile} className="sr-only" />
         </label>
         {error && <Alert tone="danger">{error}</Alert>}
-        <div className="flex flex-col gap-2 border-t border-border pt-4 sm:flex-row sm:items-center sm:justify-between">
-          <p className="type-body-sm text-text-secondary">Quer ver como funciona? Use um arquivo pronto com 15 pacientes fictícios.</p>
-          <Button variant="ghost" onClick={() => read("exemplo-pacientes.csv", EXAMPLE_CSV)}>
-            <FileText aria-hidden="true" className="size-4" />
-            Usar arquivo de exemplo
-          </Button>
-        </div>
       </Card>
     </div>
   );

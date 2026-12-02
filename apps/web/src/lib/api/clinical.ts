@@ -23,8 +23,18 @@ export function useAddAssessment() {
   return useMutation(trpc.clinical.addAssessment.mutationOptions({ onSuccess }));
 }
 
+/** A meta nova também muda a situação da meta de cada plano (aba Planos). */
 export function useSaveGoal() {
   const trpc = useTRPC();
-  const onSuccess = useInvalidatePatient();
-  return useMutation(trpc.clinical.saveGoal.mutationOptions({ onSuccess }));
+  const queryClient = useQueryClient();
+  const invalidatePatient = useInvalidatePatient();
+  return useMutation(
+    trpc.clinical.saveGoal.mutationOptions({
+      onSuccess: (data, variables) =>
+        Promise.all([
+          invalidatePatient(data, variables),
+          queryClient.invalidateQueries({ queryKey: trpc.plans.listByPatient.queryKey({ patientId: variables.patientId }) }),
+        ]),
+    }),
+  );
 }

@@ -11,9 +11,9 @@ describe.skipIf(!hasDb)("exports", () => {
   it("login antigo responde PRECONDITION_FAILED e não registra", () =>
     withRollback(async (tx) => {
       const nutri = await createNutritionist(tx);
-      const old = { ...nutri, lastSignInAt: new Date(Date.now() - 20 * 60_000) };
+      const old = { ...nutri, sessionSignedInAt: new Date(Date.now() - 20 * 60_000) };
       await expect(callerFor(tx, old).exports.full()).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
-      await expect(callerFor(tx, { ...nutri, lastSignInAt: null }).exports.full()).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+      await expect(callerFor(tx, { ...nutri, sessionSignedInAt: null }).exports.full()).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
       expect(await callerFor(tx, nutri).exports.recent()).toEqual([]);
     }));
 

@@ -5,6 +5,7 @@ import { schema, type Database } from "@nutrindo/db";
 import { and, eq } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import type { EmailSender } from "../email";
+import { EMAIL_INVITES_PER_HOUR, INVITE_EMAIL_SUBJECT, OPEN_INVITE_TTL_DAYS } from "./invites";
 import { callerFor, closeTestDb, createNutritionist, createPatient, createProfile, createUser, hasDb, withRollback } from "../test/harness";
 
 const ACCEPT = { termsVersion: TERMS_VERSION, acceptTcle: false };
@@ -43,7 +44,7 @@ describe.skipIf(!hasDb)("invites", () => {
     withRollback(async (tx) => {
       const nutri = await createNutritionist(tx, { fullName: "Ana Souza" });
       const patient = await createPatient(tx, nutri.id, { name: "Marina Lopes", email: "marina@exemplo.test" });
-      const sent: { to: string; text: string }[] = [];
+      const sent: { to: string; subject: string; text: string }[] = [];
       const ok: EmailSender = { send: async (m) => void sent.push(m) };
       const caller = (email: EmailSender) =>
         createCallerFactory(appRouter)({ db: tx, user: nutri, appUrl: "http://127.0.0.1:3200", email });
@@ -59,6 +60,35 @@ describe.skipIf(!hasDb)("invites", () => {
       expect(again.emailSent).toBe(false);
       const [row] = await tx.select().from(schema.invites).where(eq(schema.invites.token, again.token));
       expect(row?.status).toBe("pending");
+      // O assunto é fixo: o nome digitado pela nutricionista fica só no corpo.
+      expect(new Set(sent.map((m) => m.subject))).toEqual(new Set([INVITE_EMAIL_SUBJECT]));
+    }));
+
+  it("convite por e-mail acima do limite da hora responde BAD_REQUEST; pelo link continua", () =>
+    withRollback(async (tx) => {
+      const nutri = await createNutritionist(tx);
+      const patient = await createPatient(tx, nutri.id, { email: "limite@exemplo.test" });
+      await tx.insert(schema.auditEvents).values(
+        Array.from({ length: EMAIL_INVITES_PER_HOUR }, (_, i) => ({
+          actorUserId: nutri.id,
+          actorArea: "nutritionist" as const,
+          action: "invite.created",
+          resourceType: "invite",
+          resourceId: `antigo-${i}`,
+          metadata: { channel: "email" },
+        })),
+      );
+      const caller = callerFor(tx, nutri);
+      await expect(caller.invites.create({ patientId: patient.id, channel: "email" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      await expect(caller.invites.create({ patientId: patient.id, channel: "link" })).resolves.toMatchObject({ status: "pendente" });
+    }));
+
+  it("convite de paciente sem e-mail vale por menos tempo", () =>
+    withRollback(async (tx) => {
+      const { token } = await invite(tx, { email: null });
+      const [row] = await tx.select().from(schema.invites).where(eq(schema.invites.token, token));
+      const days = (row!.expiresAt.getTime() - row!.createdAt.getTime()) / 86_400_000;
+      expect(days).toBeCloseTo(OPEN_INVITE_TTL_DAYS);
     }));
 
   it("create, revoke e queue de paciente de outra nutricionista respondem NOT_FOUND", () =>

@@ -3,25 +3,28 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTRPC } from "@/trpc/client";
 
-/** Convite novo (revoga o pendente). Atualiza a lista e a página do paciente. */
-export function useCreateInvite() {
+/** O convite muda a lista, a página do paciente e o Início ("Precisam de atenção"). */
+function useInvalidateInvites() {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
-  return useMutation(
-    trpc.invites.create.mutationOptions({
-      onSuccess: () => queryClient.invalidateQueries({ queryKey: trpc.patients.pathKey() }),
-    }),
-  );
+  return () =>
+    Promise.all([
+      queryClient.invalidateQueries({ queryKey: trpc.patients.pathKey() }),
+      queryClient.invalidateQueries({ queryKey: trpc.followUp.pathKey() }),
+    ]);
+}
+
+/** Convite novo (revoga o pendente). */
+export function useCreateInvite() {
+  const trpc = useTRPC();
+  const onSuccess = useInvalidateInvites();
+  return useMutation(trpc.invites.create.mutationOptions({ onSuccess }));
 }
 
 export function useRevokeInvite() {
   const trpc = useTRPC();
-  const queryClient = useQueryClient();
-  return useMutation(
-    trpc.invites.revoke.mutationOptions({
-      onSuccess: () => queryClient.invalidateQueries({ queryKey: trpc.patients.pathKey() }),
-    }),
-  );
+  const onSuccess = useInvalidateInvites();
+  return useMutation(trpc.invites.revoke.mutationOptions({ onSuccess }));
 }
 
 /** Convites pendentes dos pacientes da fila (desligada sem pacientes). */

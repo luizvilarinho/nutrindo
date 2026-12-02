@@ -9,10 +9,13 @@ export function usePlanList(patientId: string | null) {
   return useQuery(trpc.plans.listByPatient.queryOptions({ patientId: patientId ?? "" }, { enabled: Boolean(patientId) }));
 }
 
-/** Plano com o documento e a revisão (trava do autosave). */
+/**
+ * Plano com o documento e a revisão (trava do autosave). Busca de novo a cada abertura: outra aba
+ * pode ter gravado; a versão nova entra no construtor se não houver edição local.
+ */
 export function usePlan(id: string | null) {
   const trpc = useTRPC();
-  return useQuery(trpc.plans.get.queryOptions({ id: id ?? "" }, { enabled: Boolean(id) }));
+  return useQuery(trpc.plans.get.queryOptions({ id: id ?? "" }, { enabled: Boolean(id), refetchOnMount: "always" }));
 }
 
 /** Rascunhos do nutricionista, de todos os pacientes. */
@@ -21,18 +24,12 @@ export function useDrafts(enabled = true) {
   return useQuery(trpc.plans.drafts.queryOptions(undefined, { enabled }));
 }
 
-/** Bloqueios e avisos antes de publicar (consulta só com o diálogo aberto). */
-export function usePublishChecks(id: string, enabled: boolean) {
-  const trpc = useTRPC();
-  return useQuery(trpc.plans.publishChecks.queryOptions({ id }, { enabled, staleTime: 0 }));
-}
-
 export function usePdfData(id: string) {
   const trpc = useTRPC();
   return useQuery(trpc.plans.pdfData.queryOptions({ id }));
 }
 
-/** Criar, excluir ou publicar muda as listas de planos e o resumo dos pacientes. */
+/** Criar, excluir ou publicar muda as listas de planos, o resumo dos pacientes e o Início. */
 function useInvalidatePlans() {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
@@ -40,6 +37,7 @@ function useInvalidatePlans() {
     Promise.all([
       queryClient.invalidateQueries({ queryKey: trpc.plans.pathKey() }),
       queryClient.invalidateQueries({ queryKey: trpc.patients.pathKey() }),
+      queryClient.invalidateQueries({ queryKey: trpc.followUp.pathKey() }),
     ]);
 }
 
@@ -82,7 +80,8 @@ export function useApplyMealTemplate() {
 
 /**
  * Autosave do construtor. A sessão expirada é tratada pelo construtor (guarda o rascunho e pede
- * para entrar de novo). As listas ficam marcadas como desatualizadas sem buscar de novo agora.
+ * para entrar de novo). O plano em cache passa a ser o que foi gravado (com a revisão nova), para o
+ * construtor reabrir com ele; as listas ficam marcadas como desatualizadas sem buscar de novo agora.
  */
 export function useSaveDraft() {
   const trpc = useTRPC();
@@ -90,7 +89,21 @@ export function useSaveDraft() {
   return useMutation(
     trpc.plans.saveDraft.mutationOptions({
       meta: { handlesAuth: true },
-      onSuccess: () => {
+      onSuccess: (saved, input) => {
+        queryClient.setQueryData(trpc.plans.get.queryKey({ id: input.id }), (old) =>
+          old
+            ? {
+                revision: saved.revision,
+                plan: {
+                  ...old.plan,
+                  title: input.title.trim() || "Novo plano",
+                  meals: input.content.meals,
+                  generalNotes: input.content.generalNotes,
+                  updatedAt: saved.updatedAt.toISOString(),
+                },
+              }
+            : old,
+        );
         void queryClient.invalidateQueries({ queryKey: trpc.plans.listByPatient.pathKey(), refetchType: "none" });
         void queryClient.invalidateQueries({ queryKey: trpc.plans.drafts.pathKey(), refetchType: "none" });
         void queryClient.invalidateQueries({ queryKey: trpc.patients.pathKey(), refetchType: "none" });

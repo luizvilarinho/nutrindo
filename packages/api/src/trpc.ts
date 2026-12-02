@@ -10,7 +10,8 @@ import { loadViewer } from "./load-viewer";
 export type AuthUser = {
   id: string;
   email: string;
-  lastSignInAt: Date | null;
+  /** Quando esta sessão entrou (senha, link, código ou Google); não muda ao renovar o token. */
+  sessionSignedInAt: Date | null;
   hasPassword: boolean;
 };
 
@@ -28,11 +29,16 @@ export type TRPCContext = {
   email: EmailSender | null;
 };
 
+export const INTERNAL_MESSAGE = "Algo deu errado. Tente de novo.";
+
 const t = initTRPC.context<TRPCContext>().create({
   transformer: superjson,
   errorFormatter({ shape, error }) {
     return {
       ...shape,
+      // Erro inesperado (do banco, por exemplo) pode trazer SQL e valores: o cliente recebe só um texto
+      // genérico, e quem monta o handler registra o erro no servidor.
+      message: error.code === "INTERNAL_SERVER_ERROR" ? INTERNAL_MESSAGE : shape.message,
       data: {
         ...shape.data,
         zodError: error.cause instanceof ZodError ? error.cause.issues : null,

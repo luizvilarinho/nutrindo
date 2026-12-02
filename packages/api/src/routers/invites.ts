@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { TRPCError } from "@trpc/server";
 import { maskEmail, TERMS_VERSION, type InvitePreview, type InviteResult } from "@nutrindo/core";
 import { schema, type InviteRow, type PatientRow } from "@nutrindo/db";
-import { and, eq, gt, inArray, isNull } from "drizzle-orm";
+import { and, count, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import { authUsers } from "drizzle-orm/supabase";
 import { z } from "zod";
 import { audit } from "../audit";
@@ -13,11 +13,25 @@ import { toDomainInviteStatus } from "../mappers/invite";
 import { assertOwnPatient } from "../ownership";
 import { authedProcedure, createTRPCRouter, nutritionistProcedure, publicProcedure } from "../trpc";
 
-const { consents, invites, nutritionists, patients, profiles } = schema;
+const { auditEvents, consents, invites, nutritionists, patients, profiles } = schema;
 
 /** Validade do convite. */
 export const INVITE_TTL_DAYS = 30;
+/**
+ * Validade do convite de paciente sem e-mail: qualquer conta com o link aceita (não há e-mail para
+ * conferir), então o link encaminhado vale por menos tempo.
+ */
+export const OPEN_INVITE_TTL_DAYS = 7;
 const DAY_MS = 24 * 60 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
+
+/** Convites por e-mail de cada nutricionista (o envio usa o e-mail do app; evita uso para spam). */
+export const EMAIL_INVITES_PER_HOUR = 20;
+export const EMAIL_INVITES_PER_DAY = 100;
+const EMAIL_LIMIT_MESSAGE = "Você chegou ao limite de convites por e-mail por agora. Tente mais tarde ou envie o convite pelo link.";
+
+/** Assunto fixo: o nome digitado pela nutricionista não vai no assunto. */
+export const INVITE_EMAIL_SUBJECT = "Seu convite para o Nutrindo";
 
 const channelSchema = z.enum(["email", "link"]);
 
@@ -28,6 +42,26 @@ function firstName(name: string): string {
 
 function badRequest(message: string): never {
   throw new TRPCError({ code: "BAD_REQUEST", message });
+}
+
+/** Recusa o convite por e-mail acima do limite da última hora ou do último dia (conta pela auditoria). */
+async function assertEmailQuota(tx: DbExecutor, nutritionistId: string, now: Date): Promise<void> {
+  const hourAgo = new Date(now.getTime() - HOUR_MS).toISOString();
+  const [row] = await tx
+    .select({
+      day: count(),
+      hour: sql<number>`count(*) filter (where ${auditEvents.createdAt} > ${hourAgo}::timestamptz)`.mapWith(Number),
+    })
+    .from(auditEvents)
+    .where(
+      and(
+        eq(auditEvents.actorUserId, nutritionistId),
+        eq(auditEvents.action, "invite.created"),
+        sql`${auditEvents.metadata}->>'channel' = 'email'`,
+        gt(auditEvents.createdAt, new Date(now.getTime() - DAY_MS)),
+      ),
+    );
+  if ((row?.hour ?? 0) >= EMAIL_INVITES_PER_HOUR || (row?.day ?? 0) >= EMAIL_INVITES_PER_DAY) badRequest(EMAIL_LIMIT_MESSAGE);
 }
 
 /**
@@ -42,6 +76,7 @@ export async function issueInvite(
   if (!patient.active) badRequest("Reative o paciente para enviar o convite.");
   if (patient.userId) badRequest("Este paciente já tem acesso ativo.");
   if (channel === "email" && !patient.email) badRequest("Para enviar o convite por e-mail, informe o e-mail do paciente.");
+  if (channel === "email") await assertEmailQuota(tx, nutritionistId, now);
 
   await tx
     .update(invites)
@@ -55,7 +90,7 @@ export async function issueInvite(
       token: randomBytes(32).toString("base64url"),
       channel,
       status: "pending",
-      expiresAt: new Date(now.getTime() + INVITE_TTL_DAYS * DAY_MS),
+      expiresAt: new Date(now.getTime() + (patient.email ? INVITE_TTL_DAYS : OPEN_INVITE_TTL_DAYS) * DAY_MS),
       sentAt: now,
       createdAt: now,
     })
@@ -91,7 +126,7 @@ export async function sendInviteEmail(
   try {
     await sender.send({
       to: msg.to,
-      subject: `${msg.nutritionistName} convidou você para o Nutrindo`,
+      subject: INVITE_EMAIL_SUBJECT,
       text: `${greeting}\n\n${intro}\n\nPara aceitar, abra o link:\n${msg.url}\n\n${validity}`,
       html: [
         `<p>${escapeHtml(greeting)}</p>`,
@@ -281,12 +316,15 @@ export const invitesRouter = createTRPCRouter({
           const [created] = await tx
             .insert(consents)
             .values({ userId: user.id, patientId: c.patientId, kind: c.kind, termsVersion: TERMS_VERSION, acceptedAt: now })
+            .onConflictDoNothing()
             .returning({ id: consents.id });
+          // Aceite do cadastro gravado ao mesmo tempo pelo onboarding: o índice único deixa só um.
+          if (!created) continue;
           await audit(tx, {
             actor,
             action: "consent.granted",
             resourceType: "consent",
-            resourceId: created!.id,
+            resourceId: created.id,
             patientId: c.patientId,
             metadata: { kind: c.kind, termsVersion: TERMS_VERSION },
           });

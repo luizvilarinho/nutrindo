@@ -75,6 +75,9 @@ function scrollToMeal(mealId: string | undefined, focusName = false) {
 export function PlanBuilder({ planId }: { planId: string }) {
   const query = usePlan(planId);
   const patientQuery = usePatient(query.data?.plan.patientId ?? null);
+  // Alimentos e recentes já saem junto com o paciente (o construtor usa as mesmas consultas).
+  useFoodsMap(mealFoodIds(query.data?.plan.meals ?? []));
+  useRecentFoods();
 
   if (isNotFound(query.error)) {
     return (
@@ -89,11 +92,11 @@ export function PlanBuilder({ planId }: { planId: string }) {
     );
   }
   if (query.isPending || (query.data && patientQuery.isPending)) return <PageSkeleton />;
-  if (query.isError) {
+  if (query.isError || patientQuery.isError) {
     return (
       <PageContainer>
         <Card>
-          <ErrorState onRetry={() => query.refetch()} />
+          <ErrorState onRetry={() => void (query.isError ? query.refetch() : patientQuery.refetch())} />
         </Card>
       </PageContainer>
     );
@@ -273,6 +276,17 @@ function LoadedBuilder({ server, patient, reload }: LoadedProps) {
   }
 
   if (fetched.isPending && fetched.map.size === 0 && extraFoods.size === 0) return <PageSkeleton />;
+  // Sem os alimentos, os itens apareceriam como removidos e os totais sairiam parciais.
+  const foodsFailed = fetched.isError && foodIds.some((id) => !foods.has(id));
+  if (foodsFailed && foods.size === 0) {
+    return (
+      <PageContainer>
+        <Card>
+          <ErrorState onRetry={() => void fetched.refetch()} />
+        </Card>
+      </PageContainer>
+    );
+  }
 
   const goal = plan.goal;
   const goalLine = goal ? (
@@ -425,6 +439,19 @@ function LoadedBuilder({ server, patient, reload }: LoadedProps) {
             }
           >
             {draft.errorText ?? SAVE_ERROR} As alterações estão guardadas nesta aba.
+          </Alert>
+        )}
+
+        {foodsFailed && (
+          <Alert
+            tone="danger"
+            action={
+              <Button size="sm" onClick={() => void fetched.refetch()}>
+                Tentar de novo
+              </Button>
+            }
+          >
+            Não foi possível carregar alguns alimentos. Os totais podem estar incompletos.
           </Alert>
         )}
 

@@ -1,5 +1,6 @@
 import { schema } from "@nutrindo/db";
 import { TRPCError } from "@trpc/server";
+import { fetchRequestHandler } from "@trpc/server/adapters/fetch";
 import { eq } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { audit } from "./audit";
@@ -14,7 +15,15 @@ import {
   linkPatient,
   withRollback,
 } from "./test/harness";
-import { createCallerFactory, createTRPCRouter, nutritionistProcedure, patientProcedure, type AuthUser } from "./trpc";
+import {
+  createCallerFactory,
+  createTRPCRouter,
+  INTERNAL_MESSAGE,
+  nutritionistProcedure,
+  patientProcedure,
+  publicProcedure,
+  type AuthUser,
+} from "./trpc";
 import type { Database } from "@nutrindo/db";
 
 // Router só de teste, para exercitar as procedures base sem depender dos routers de tela.
@@ -119,5 +128,24 @@ describe.skipIf(!hasDb)("procedures base", () => {
       tx.select().from(schema.auditEvents).where(eq(schema.auditEvents.actorUserId, actorId)),
     );
     expect(after).toHaveLength(0);
+  });
+});
+
+describe("formato do erro", () => {
+  it("erro interno chega ao cliente sem a mensagem original (SQL e valores)", async () => {
+    const router = createTRPCRouter({
+      fail: publicProcedure.query(() => {
+        throw new Error("Failed query: select * from anamneses params: segredo-clinico");
+      }),
+    });
+    const res = await fetchRequestHandler({
+      endpoint: "/trpc",
+      req: new Request("http://127.0.0.1/trpc/fail"),
+      router,
+      createContext: () => ({ db: null as never, user: null, appUrl: "", email: null }),
+    });
+    const body = (await res.json()) as { error: { json: { message: string } } };
+    expect(res.status).toBe(500);
+    expect(body.error.json.message).toBe(INTERNAL_MESSAGE);
   });
 });

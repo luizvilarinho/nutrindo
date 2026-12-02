@@ -21,7 +21,7 @@ import { toDomainPlanHeader } from "./mappers/plan";
 // Leituras em lote dos dados de acompanhamento de vários pacientes (lista, página do paciente e
 // followUp). Uma consulta por tipo de dado, nunca uma por paciente.
 
-const { checkIns, invites, planReads, plans } = schema;
+const { checkIns, invites, patients, planReads, plans } = schema;
 
 type MealHead = Pick<Meal, "id" | "name" | "time">;
 
@@ -73,15 +73,22 @@ export async function loadLatestInvites(db: DbExecutor, patientIds: string[]): P
   return new Map(rows.map((r) => [r.patientId, r]));
 }
 
-/** Último check-in de cada paciente. */
+/** Último check-in de cada paciente: uma linha por paciente pelo índice (sem ler o histórico todo). */
 export async function loadLastCheckIns(db: DbExecutor, patientIds: string[]): Promise<Map<string, CheckIn>> {
   if (patientIds.length === 0) return new Map();
-  const rows = await db
-    .selectDistinctOn([checkIns.patientId])
+  const last = db
+    .select()
     .from(checkIns)
-    .where(inArray(checkIns.patientId, patientIds))
-    .orderBy(checkIns.patientId, desc(checkIns.updatedAt));
-  return new Map(rows.map((r) => [r.patientId, toDomainCheckIn(r)]));
+    .where(eq(checkIns.patientId, patients.id))
+    .orderBy(desc(checkIns.updatedAt))
+    .limit(1)
+    .as("last_check_in");
+  const rows = await db
+    .select()
+    .from(patients)
+    .innerJoinLateral(last, sql`true`)
+    .where(inArray(patients.id, patientIds));
+  return new Map(rows.map(({ last_check_in: c }) => [c.patientId, toDomainCheckIn(c)]));
 }
 
 /** Check-ins dos pacientes a partir de uma data ("AAAA-MM-DD", inclusive). */

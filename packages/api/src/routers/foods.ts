@@ -1,6 +1,6 @@
 import { TRPCError } from "@trpc/server";
 import { type Food, foodSearchInputSchema, MEASURE_NAME_TAKEN, normalize, recentFoodIds, TACO_GROUPS, type Substitution } from "@nutrindo/core";
-import { schema } from "@nutrindo/db";
+import { schema, type Database } from "@nutrindo/db";
 import { and, asc, count, desc, eq, isNotNull, isNull, ne, or, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import type { DbExecutor } from "../db";
@@ -26,15 +26,29 @@ function termsOf(query: string | undefined): string[] {
     .slice(0, 8);
 }
 
-/** Todos os termos aparecem; a partir de 4 letras, aceita um erro de digitação ("frango grelado"). */
+/** Semelhança mínima de palavra para aceitar um erro de digitação (operador `<%` do pg_trgm). */
+const WORD_SIMILARITY_THRESHOLD = "0.4";
+
+/**
+ * Todos os termos aparecem; a partir de 4 letras, aceita um erro de digitação ("frango grelado").
+ * `like` e `<%` usam o índice trigram de `searchText` (0007); rode com `withWordSimilarity`.
+ */
 function matchTerms(terms: string[]): SQL | undefined {
   if (terms.length === 0) return undefined;
   return and(
     ...terms.map((t) => {
       const like = sql`${searchText} like ${`%${escapeLike(t)}%`}`;
-      return t.length >= 4 ? or(like, sql`extensions.word_similarity(${t}, ${searchText}) > 0.4`) : like;
+      return t.length >= 4 ? or(like, sql`${t} operator(extensions.<%) ${searchText}`) : like;
     }),
   );
+}
+
+/** Roda a busca numa transação com o limite de semelhança do `<%` valendo só para ela. */
+function withWordSimilarity<T>(db: Database, run: (tx: DbExecutor) => Promise<T>): Promise<T> {
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`select set_config('pg_trgm.word_similarity_threshold', ${WORD_SIMILARITY_THRESHOLD}, true)`);
+    return run(tx);
+  });
 }
 
 /** Nome que começa pelo primeiro termo, depois os mais parecidos e os nomes mais curtos. */
@@ -49,15 +63,17 @@ function byRelevance(terms: string[]): SQL[] {
 }
 
 /** Alimentos visíveis que batem com a busca, por relevância (a busca do construtor e a global). */
-export async function searchFoodRows(db: DbExecutor, nutritionistId: string, query: string, limit: number) {
+export async function searchFoodRows(db: Database, nutritionistId: string, query: string, limit: number) {
   const terms = termsOf(query);
   if (terms.length === 0) return [];
-  return db
-    .select()
-    .from(foods)
-    .where(and(visibleFood(nutritionistId), matchTerms(terms)))
-    .orderBy(...byRelevance(terms))
-    .limit(limit);
+  return withWordSimilarity(db, (tx) =>
+    tx
+      .select()
+      .from(foods)
+      .where(and(visibleFood(nutritionistId), matchTerms(terms)))
+      .orderBy(...byRelevance(terms))
+      .limit(limit),
+  );
 }
 
 const byName = [asc(sql`app_private.f_unaccent(lower(${foods.name}))`), asc(foods.id)];
@@ -163,16 +179,18 @@ export const foodsRouter = createTRPCRouter({
         matchTerms(terms),
       );
       const offset = input.cursor ?? 0;
-      const [rows, [total]] = await Promise.all([
-        ctx.db
-          .select()
-          .from(foods)
-          .where(where)
-          .orderBy(...(terms.length ? byRelevance(terms) : byName))
-          .limit(input.limit + 1)
-          .offset(offset),
-        ctx.db.select({ n: count() }).from(foods).where(where),
-      ]);
+      const read = (db: DbExecutor) =>
+        Promise.all([
+          db
+            .select()
+            .from(foods)
+            .where(where)
+            .orderBy(...(terms.length ? byRelevance(terms) : byName))
+            .limit(input.limit + 1)
+            .offset(offset),
+          db.select({ n: count() }).from(foods).where(where),
+        ]);
+      const [rows, [total]] = terms.length ? await withWordSimilarity(ctx.db, read) : await read(ctx.db);
       const page = rows.slice(0, input.limit);
       return {
         items: await withMeasures(ctx.db, ctx.nutritionistId, page),

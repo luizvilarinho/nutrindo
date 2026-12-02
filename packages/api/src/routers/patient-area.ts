@@ -19,7 +19,7 @@ import type { DbExecutor } from "../db";
 import { toDbCheckInStatus, toDomainCheckIn } from "../mappers/check-in";
 import { toDomainConsent } from "../mappers/consent";
 import { toDomainNutritionist } from "../mappers/nutritionist";
-import { toDomainPlan } from "../mappers/plan";
+import { toSharedPlan } from "../mappers/plan";
 import { adherenceOf, loadPlanHeads } from "../patient-data";
 import { authedProcedure, createTRPCRouter, patientProcedure } from "../trpc";
 import { calendarGrid, weekOf } from "./follow-up";
@@ -91,7 +91,7 @@ export const patientAreaRouter = createTRPCRouter({
       patientName: patient!.name,
       nutritionistName: link.nutritionistName,
       hideNumbers: patient!.hideNumbers ?? !patient!.showNumbersByDefault,
-      plan: current ? toDomainPlan(current.plan, current.firstOpenedAt) : null,
+      plan: current ? toSharedPlan(current.plan, current.firstOpenedAt) : null,
       checkInsToday: todayRows.map(toDomainCheckIn),
     };
   }),
