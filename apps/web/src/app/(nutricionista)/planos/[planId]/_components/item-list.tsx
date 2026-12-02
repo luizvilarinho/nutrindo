@@ -19,7 +19,7 @@ import {
   removeItem,
   removeSubstitution,
   type RowPath,
-} from "../_lib/plan-edit";
+} from "@nutrindo/core";
 import { useBuilder } from "./builder-context";
 import { FoodCombobox } from "./food-combobox";
 import { ItemHeader, ItemRow, SubRow } from "./item-row";

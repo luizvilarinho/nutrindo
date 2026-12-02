@@ -7,11 +7,10 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Checkbox, Field, Input, Select, Textarea } from "@/components/ui/input";
 import { Segmented } from "@/components/ui/segmented";
-import { normalize } from "@/lib/food-search";
+import { normalize, countFoods } from "@nutrindo/core";
 import { saveTemplateFromMeal, saveTemplateFromPlan } from "@/lib/mock/actions";
 import { useDb } from "@/lib/mock/store";
 import type { Meal, Patient, Plan } from "@/lib/mock/types";
-import { countFoods } from "../_lib/plan-edit";
 
 type Props = {
   open: boolean;

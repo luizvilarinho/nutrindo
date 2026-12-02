@@ -1,16 +1,49 @@
-// Formatação em pt-BR. Datas "AAAA-MM-DD" são lidas como data local (sem fuso).
+// Formatação em pt-BR, com datas e horas no fuso do app (America/Sao_Paulo).
+// Datas "AAAA-MM-DD" são datas de calendário (sem hora); as contas de dias ficam em @nutrindo/core.
+import {
+  APP_TIME_ZONE,
+  addDays as addDaysIso,
+  ageFromBirth as ageFromBirthIn,
+  daysBetween as daysBetweenIso,
+  toISODateIn,
+} from "@nutrindo/core";
 
 const DASH = "—";
-const DAY_MS = 24 * 60 * 60 * 1000;
+const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 export type DateInput = string | Date;
 
-/** Converte ISO ou "AAAA-MM-DD" em Date local. */
+/** Converte ISO ou "AAAA-MM-DD" em Date local. Use só para ler o dia da semana e o dia do mês de uma data "AAAA-MM-DD". */
 export function parseDate(value: DateInput): Date {
   if (value instanceof Date) return value;
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  const m = ISO_DATE.exec(value);
   if (m) return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
   return new Date(value);
+}
+
+/** Instante a exibir: "AAAA-MM-DD" vira o meio-dia UTC do dia, que é o mesmo dia em São Paulo. */
+function instant(value: DateInput): Date {
+  if (value instanceof Date) return value;
+  return ISO_DATE.test(value) ? new Date(`${value}T12:00:00Z`) : new Date(value);
+}
+
+function fmtDate(value: DateInput, options: Intl.DateTimeFormatOptions): string {
+  return new Intl.DateTimeFormat("pt-BR", { timeZone: APP_TIME_ZONE, ...options }).format(instant(value));
+}
+
+/** Partes da data e da hora em São Paulo. */
+function zoned(value: DateInput): { y: string; m: string; d: string; hh: string; mm: string } {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: APP_TIME_ZONE,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(instant(value));
+  const get = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value ?? "00";
+  return { y: get("year"), m: get("month"), d: get("day"), hh: get("hour"), mm: get("minute") };
 }
 
 export function fmtNumber(n: number, decimals = 0): string {
@@ -55,57 +88,47 @@ function capitalize(s: string): string {
 
 /** "Terça-feira, 1 de dezembro". */
 export function fmtDateLong(value: DateInput = new Date()): string {
-  const d = parseDate(value);
-  const weekday = new Intl.DateTimeFormat("pt-BR", { weekday: "long" }).format(d);
-  return `${capitalize(weekday)}, ${fmtDayMonth(d)}`;
+  return `${capitalize(fmtDate(value, { weekday: "long" }))}, ${fmtDayMonth(value)}`;
 }
 
 /** "1 de dezembro". */
 export function fmtDayMonth(value: DateInput): string {
-  const d = parseDate(value);
-  const month = new Intl.DateTimeFormat("pt-BR", { month: "long" }).format(d);
-  return `${d.getDate()} de ${month}`;
+  return `${Number(zoned(value).d)} de ${fmtDate(value, { month: "long" })}`;
 }
 
 /** "março de 2026". */
 export function fmtMonthYear(value: DateInput): string {
-  const d = parseDate(value);
-  return new Intl.DateTimeFormat("pt-BR", { month: "long", year: "numeric" }).format(d);
+  return fmtDate(value, { month: "long", year: "numeric" });
 }
 
 /** "18/11". */
 export function fmtDateShort(value: DateInput): string {
-  const d = parseDate(value);
-  return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}`;
+  const { d, m } = zoned(value);
+  return `${d}/${m}`;
 }
 
 /** "25/11/2026". */
 export function fmtDateFull(value: DateInput): string {
-  const d = parseDate(value);
-  return `${fmtDateShort(d)}/${d.getFullYear()}`;
+  return `${fmtDateShort(value)}/${zoned(value).y}`;
 }
 
 /** "12:48". */
 export function fmtTime(value: DateInput): string {
-  const d = parseDate(value);
-  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  const { hh, mm } = zoned(value);
+  return `${hh}:${mm}`;
 }
 
 /** "Hoje, 12:48", "Ontem, 21:05" ou "29/11". */
 export function fmtRelative(value: DateInput, now: Date = new Date()): string {
-  const days = daysBetween(parseDate(value), now);
+  const days = daysBetween(value, now);
   if (days === 0) return `Hoje, ${fmtTime(value)}`;
   if (days === 1) return `Ontem, ${fmtTime(value)}`;
   return fmtDateShort(value);
 }
 
-function startOfDay(d: Date): number {
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-}
-
-/** Dias de calendário entre duas datas (b − a). */
+/** Dias de calendário (em São Paulo) entre duas datas (b − a). */
 export function daysBetween(a: DateInput, b: DateInput): number {
-  return Math.round((startOfDay(parseDate(b)) - startOfDay(parseDate(a))) / DAY_MS);
+  return daysBetweenIso(toISODate(a), toISODate(b));
 }
 
 /** Dias de calendário desde a data até hoje. */
@@ -114,12 +137,7 @@ export function daysSince(value: DateInput, now: Date = new Date()): number {
 }
 
 export function ageFromBirth(value: string | null | undefined, now: Date = new Date()): number | null {
-  if (!value) return null;
-  const b = parseDate(value);
-  let age = now.getFullYear() - b.getFullYear();
-  const m = now.getMonth() - b.getMonth();
-  if (m < 0 || (m === 0 && now.getDate() < b.getDate())) age -= 1;
-  return age;
+  return ageFromBirthIn(value, now, APP_TIME_ZONE);
 }
 
 /** "Marina Costa" → "Marina" (ignora espaços no início). */
@@ -141,22 +159,21 @@ export function initials(name: string): string {
 }
 
 export function greeting(now: Date = new Date()): string {
-  const h = now.getHours();
+  const h = Number(zoned(now).hh);
   if (h < 12) return "Bom dia";
   if (h < 18) return "Boa tarde";
   return "Boa noite";
 }
 
-/** Date → "AAAA-MM-DD" (data local). */
+/** Date ou ISO → "AAAA-MM-DD" em São Paulo ("AAAA-MM-DD" volta igual). */
 export function toISODate(value: DateInput = new Date()): string {
-  const d = parseDate(value);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  if (typeof value === "string" && ISO_DATE.test(value)) return value;
+  return toISODateIn(instant(value), APP_TIME_ZONE);
 }
 
 /** Soma dias a uma data e devolve "AAAA-MM-DD". */
 export function addDays(value: DateInput, days: number): string {
-  const d = parseDate(value);
-  return toISODate(new Date(d.getFullYear(), d.getMonth(), d.getDate() + days));
+  return addDaysIso(toISODate(value), days);
 }
 
 /** "marina@exemplo.com" → "m•••@exemplo.com". */

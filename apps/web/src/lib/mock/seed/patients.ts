@@ -1,7 +1,5 @@
 import type { Anamnesis, Assessment, Consent, Invite, Nutritionist, Patient, PatientGoal, Settings, Sex } from "../types";
-import { bmrKcal, energyPlan } from "../../nutrition";
-import { normalize } from "../../food-search";
-import { TERMS_VERSION } from "../../terms";
+import { bmrKcal, energyPlan, normalize, TERMS_VERSION } from "@nutrindo/core";
 import { pick, sid, type SeedClock } from "./random";
 import type { PlanScenario } from "./plans";
 

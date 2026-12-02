@@ -1,8 +1,19 @@
 // Mutações do MockDb. Todas passam por updateDb (imutável, salva no localStorage e notifica).
+import {
+  TERMS_VERSION,
+  cloneMeals,
+  duplicateItem as duplicateItemIn,
+  duplicateMeal as duplicateMealIn,
+  duplicateMealOption as duplicateMealOptionIn,
+  freezeMeals,
+  moveItem as moveItemIn,
+  moveMeal as moveMealIn,
+  promoteMealOption as promoteMealOptionIn,
+  type PatientData,
+} from "@nutrindo/core";
 import { toISODate } from "../format";
-import { TERMS_VERSION } from "../terms";
 import { buildExport } from "./export";
-import { currentGoal, foodsById, freezeMeals, getPatient, getPlan, patientNeedsConsent, usableInviteToken, validateForPublish } from "./selectors";
+import { currentGoal, foodsById, getPatient, getPlan, patientNeedsConsent, usableInviteToken, validateForPublish } from "./selectors";
 import { getDb, newId, updateDb } from "./store";
 import type {
   Anamnesis,
@@ -22,6 +33,8 @@ import type {
   Substitution,
 } from "./types";
 
+export type { PatientData } from "@nutrindo/core";
+
 const nowIso = () => new Date().toISOString();
 
 function mapPatient(db: MockDb, id: string, fn: (p: Patient) => Patient): MockDb {
@@ -30,23 +43,6 @@ function mapPatient(db: MockDb, id: string, fn: (p: Patient) => Patient): MockDb
 
 function mapPlan(db: MockDb, id: string, fn: (p: Plan) => Plan): MockDb {
   return { ...db, plans: db.plans.map((p) => (p.id === id ? fn(p) : p)) };
-}
-
-/** Copia refeições com ids novos e sem snapshot (rascunhos e modelos usam os valores atuais). */
-function cloneMeals(meals: Meal[], keepNotes = true): Meal[] {
-  const sub = (s: Substitution): Substitution => {
-    const { snapshot: _s, ...rest } = s;
-    void _s;
-    return { ...rest, id: newId("it") };
-  };
-  const item = (i: PlanItem): PlanItem => ({ ...sub(i), substitutions: i.substitutions.map(sub) });
-  return meals.map((m) => ({
-    ...m,
-    id: newId("ml"),
-    notes: keepNotes ? m.notes : "",
-    items: m.items.map(item),
-    options: m.options.map((o) => ({ ...o, id: newId("op"), notes: keepNotes ? o.notes : "", items: o.items.map(item) })),
-  }));
 }
 
 /** Cópia da meta atual do paciente para um plano. */
@@ -111,16 +107,6 @@ export function resolveMagicToken(token: string): { patientId: string; needsCons
 }
 
 // ---------- pacientes ----------
-
-export type PatientData = {
-  name: string;
-  email: string | null;
-  phone: string | null;
-  birthDate: string | null;
-  sex: Patient["sex"];
-  objective: string;
-  remoteCare: boolean;
-};
 
 function newInvite(channel: "email" | "link") {
   return { token: newId("convite"), status: "pendente" as const, channel, sentAt: nowIso() };
@@ -365,77 +351,30 @@ export function setPlanGoal(planId: string, values: GoalValues | null): void {
 
 // ---------- edição estrutural de refeições e itens (rascunho) ----------
 
-function move<T>(list: T[], index: number, delta: number): T[] {
-  const to = index + delta;
-  if (index < 0 || to < 0 || to >= list.length) return list;
-  const next = [...list];
-  const [x] = next.splice(index, 1);
-  next.splice(to, 0, x);
-  return next;
-}
-
-function mapMeal(planId: string, mealId: string, fn: (m: Meal) => Meal): void {
-  updatePlanDraft(planId, (p) => ({ ...p, meals: p.meals.map((m) => (m.id === mealId ? fn(m) : m)) }));
-}
-
-/** Aplica `fn` à lista de itens da opção principal (optionId null) ou de uma opção. */
-function mapItems(planId: string, mealId: string, optionId: string | null, fn: (items: PlanItem[]) => PlanItem[]): void {
-  mapMeal(planId, mealId, (m) =>
-    optionId ? { ...m, options: m.options.map((o) => (o.id === optionId ? { ...o, items: fn(o.items) } : o)) } : { ...m, items: fn(m.items) },
-  );
-}
-
 export function moveMeal(planId: string, mealId: string, delta: -1 | 1): void {
-  updatePlanDraft(planId, (p) => ({ ...p, meals: move(p.meals, p.meals.findIndex((m) => m.id === mealId), delta) }));
+  updatePlanDraft(planId, (p) => moveMealIn(p, mealId, delta));
 }
 
 export function duplicateMeal(planId: string, mealId: string): void {
-  updatePlanDraft(planId, (p) => {
-    const i = p.meals.findIndex((m) => m.id === mealId);
-    if (i < 0) return p;
-    const [copy] = cloneMeals([p.meals[i]]);
-    const meals = [...p.meals];
-    meals.splice(i + 1, 0, { ...copy, name: `${copy.name} (cópia)` });
-    return { ...p, meals };
-  });
+  updatePlanDraft(planId, (p) => duplicateMealIn(p, mealId));
 }
 
 export function moveItem(planId: string, mealId: string, itemId: string, delta: -1 | 1, optionId: string | null = null): void {
-  mapItems(planId, mealId, optionId, (items) => move(items, items.findIndex((i) => i.id === itemId), delta));
+  updatePlanDraft(planId, (p) => moveItemIn(p, mealId, itemId, delta, optionId));
 }
 
 export function duplicateItem(planId: string, mealId: string, itemId: string, optionId: string | null = null): void {
-  mapItems(planId, mealId, optionId, (items) => {
-    const i = items.findIndex((x) => x.id === itemId);
-    if (i < 0) return items;
-    const src = items[i];
-    const copy: PlanItem = { ...src, id: newId("it"), substitutions: src.substitutions.map((s) => ({ ...s, id: newId("it") })) };
-    const next = [...items];
-    next.splice(i + 1, 0, copy);
-    return next;
-  });
+  updatePlanDraft(planId, (p) => duplicateItemIn(p, mealId, itemId, optionId));
 }
 
 /** "Duplicar a Opção 1": cria uma opção alternativa com a cópia dos itens principais. */
 export function duplicateMealOption(planId: string, mealId: string): void {
-  mapMeal(planId, mealId, (m) => {
-    const [copy] = cloneMeals([{ ...m, options: [] }]);
-    return { ...m, options: [...m.options, { id: newId("op"), items: copy.items, notes: m.notes }] };
-  });
+  updatePlanDraft(planId, (p) => duplicateMealOptionIn(p, mealId));
 }
 
 /** "Tornar principal": troca os itens e a orientação da opção com os da opção principal. */
 export function promoteMealOption(planId: string, mealId: string, optionId: string): void {
-  mapMeal(planId, mealId, (m) => {
-    const opt = m.options.find((o) => o.id === optionId);
-    if (!opt) return m;
-    return {
-      ...m,
-      items: opt.items,
-      notes: opt.notes,
-      options: m.options.map((o) => (o.id === optionId ? { ...o, items: m.items, notes: m.notes } : o)),
-    };
-  });
+  updatePlanDraft(planId, (p) => promoteMealOptionIn(p, mealId, optionId));
 }
 
 // ---------- modelos ----------

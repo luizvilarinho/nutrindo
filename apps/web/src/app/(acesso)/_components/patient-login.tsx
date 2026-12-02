@@ -12,7 +12,7 @@ import { maskEmail } from "@/lib/format";
 import { requestMagicLink, resolveMagicToken, signInPatient } from "@/lib/mock/actions";
 import { getPatient } from "@/lib/mock/selectors";
 import { getDb, useDb, useHydrated } from "@/lib/mock/store";
-import { emailSchema } from "@/lib/validation";
+import { emailSchema } from "@nutrindo/core";
 import { focusFirstError, TEXT_LINK, validate } from "./form-utils";
 
 const RESEND_SECONDS = 30;

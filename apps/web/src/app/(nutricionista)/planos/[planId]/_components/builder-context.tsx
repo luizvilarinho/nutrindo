@@ -2,7 +2,7 @@
 
 import { createContext, useContext } from "react";
 import type { Food, Plan } from "@/lib/mock/types";
-import type { RowPath } from "../_lib/plan-edit";
+import type { RowPath } from "@nutrindo/core";
 
 /** Pedido de "Nova medida…" (sem `measureId`), de conferência ou, com `editing`, de edição de uma medida existente. */
 export type MeasureRequest = { foodId: string; measureId?: string; editing?: boolean; path: RowPath };

@@ -6,7 +6,7 @@ import { useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Select } from "@/components/ui/input";
 import { signUpNutritionist } from "@/lib/mock/actions";
-import { signUpSchema } from "@/lib/validation";
+import { signUpSchema } from "@nutrindo/core";
 import { focusFirstError, TEXT_LINK, validate } from "./form-utils";
 
 const ORDER = ["name", "email", "phone", "crnRegion", "crnNumber", "password", "confirmPassword", "acceptTerms"];

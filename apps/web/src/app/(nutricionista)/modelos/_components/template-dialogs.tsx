@@ -8,7 +8,7 @@ import { Dialog } from "@/components/ui/dialog";
 import { Field, Input } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
 import { cn } from "@/lib/cn";
-import { matchesText } from "@/lib/food-search";
+import { matchesText } from "@nutrindo/core";
 import { fmtDateShort, fmtKcal, fmtNumber } from "@/lib/format";
 import { applyMealTemplateToPlan, deleteTemplate, renameTemplate, updateTemplateDescription } from "@/lib/mock/actions";
 import { getPatient } from "@/lib/mock/selectors";

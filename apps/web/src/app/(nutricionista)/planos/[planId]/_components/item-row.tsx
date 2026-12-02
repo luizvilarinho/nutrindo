@@ -11,7 +11,7 @@ import { removeHouseholdMeasure } from "@/lib/mock/actions";
 import { draftMeasureUses, type ResolvedItem } from "@/lib/mock/selectors";
 import { getDb } from "@/lib/mock/store";
 import type { Food, HouseholdMeasure, Substitution } from "@/lib/mock/types";
-import { committedQuantity, withQuantity, withUnit, mapRow, type RowPath } from "../_lib/plan-edit";
+import { committedQuantity, withQuantity, withUnit, mapRow, type RowPath } from "@nutrindo/core";
 import { missingText, signed } from "../_lib/plan-view";
 import { useBuilder } from "./builder-context";
 import { UnitSelect } from "./unit-select";

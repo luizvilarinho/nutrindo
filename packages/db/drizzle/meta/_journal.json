@@ -15,6 +15,34 @@
       "when": 1796088783672,
       "tag": "0001_cloudy_zaran",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796184127746,
+      "tag": "0002_worried_sugar_man",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796184131553,
+      "tag": "0003_extensions",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796184363279,
+      "tag": "0004_chemical_blockbuster",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796184370331,
+      "tag": "0005_rules",
+      "breakpoints": true
     }
   ]
 }

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { fieldErrors, passwordSchema } from "@/lib/validation";
+import { fieldErrors, passwordSchema } from "@nutrindo/core";
 
 /** Senha nova com confirmação. */
 export const newPasswordSchema = z

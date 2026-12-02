@@ -2,7 +2,8 @@ import { MacroLabel } from "@/components/domain/macro-label";
 import { cn } from "@/lib/cn";
 import { fmtPercent } from "@/lib/format";
 import type { GoalValues } from "@/lib/mock/types";
-import { MACRO_KEYS, fmtMacro, fromGrams } from "../_lib/energy";
+import { MACRO_KEYS, fromGrams } from "@nutrindo/core";
+import { fmtMacro } from "../_lib/energy";
 
 /** Proteína, carboidrato e gordura da meta: gramas, % das kcal (a salva, com 1 casa, como no editor) e, com peso, g/kg. */
 export function GoalMacroList({ goal, weightKg = null, className }: { goal: GoalValues; weightKg?: number | null; className?: string }) {

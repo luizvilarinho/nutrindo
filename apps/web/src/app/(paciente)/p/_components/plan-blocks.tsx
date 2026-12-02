@@ -4,7 +4,7 @@ import { Avatar } from "@/components/ui/avatar";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { fmtGrams, fmtKcal } from "@/lib/format";
-import type { NutrientSum } from "@/lib/nutrition";
+import type { NutrientSum } from "@nutrindo/core";
 
 /** Estado sem plano publicado (Hoje, Plano completo e Progresso). */
 export function NoPlanState({ nutritionistFirstName }: { nutritionistFirstName: string }) {

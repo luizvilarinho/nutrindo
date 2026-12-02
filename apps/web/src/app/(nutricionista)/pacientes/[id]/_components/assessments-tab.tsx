@@ -13,8 +13,7 @@ import { fmtDateFull, fmtNumber, toISODate } from "@/lib/format";
 import { addAssessment } from "@/lib/mock/actions";
 import { getPatient, latestAssessment } from "@/lib/mock/selectors";
 import { useDb } from "@/lib/mock/store";
-import { bmi } from "@/lib/nutrition";
-import { assessmentSchema, fieldErrors, parseDecimal } from "@/lib/validation";
+import { bmi, assessmentSchema, fieldErrors, parseDecimal } from "@nutrindo/core";
 import { fmtSigned } from "../_lib/energy";
 
 const FIELD_ORDER = ["date", "weightKg", "heightM"];

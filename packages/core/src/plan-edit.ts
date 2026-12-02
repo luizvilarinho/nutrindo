@@ -1,7 +1,7 @@
-// Funções puras de edição do rascunho. Use com `updatePlanDraft(planId, (plan) => ...)`.
-import { newId } from "@/lib/mock/store";
-import type { Food, HouseholdMeasure, Meal, MealOption, Plan, PlanItem, Substitution } from "@/lib/mock/types";
-import { isValidGrams, parseDecimal } from "@/lib/validation";
+// Funções puras de edição do rascunho: receitas `(plan) => plan` usadas pelo construtor.
+import type { Food, HouseholdMeasure, Meal, MealOption, Plan, PlanItem, Substitution } from "./domain";
+import { newLocalId } from "./ids";
+import { isValidGrams, parseDecimal } from "./schemas";
 
 /** Alternativas por refeição além da Opção 1 (limite de 5 opções no total). */
 export const MAX_EXTRA_OPTIONS = 4;
@@ -76,7 +76,7 @@ function defaultEntry(food: Food): Pick<Substitution, "quantity" | "measureId" |
 }
 
 export function createItem(food: Food): PlanItem {
-  return { id: newId("it"), foodId: food.id, ...defaultEntry(food), substitutions: [] };
+  return { id: newLocalId("it"), foodId: food.id, ...defaultEntry(food), substitutions: [] };
 }
 
 /**
@@ -84,7 +84,7 @@ export function createItem(food: Food): PlanItem {
  * ou para múltiplos de 5 g. Sem kcal em um dos dois, 100 g.
  */
 export function createSubstitution(food: Food, principalKcal: number | null): Substitution {
-  const id = newId("it");
+  const id = newLocalId("it");
   const per100 = food.per100g.kcal;
   if (principalKcal == null || principalKcal <= 0 || per100 == null || per100 <= 0) {
     return { id, foodId: food.id, quantity: 100, measureId: null, grams: 100 };
@@ -135,7 +135,7 @@ function moveIn<T>(list: T[], index: number, delta: number): T[] {
   if (index < 0 || to < 0 || to >= list.length) return list;
   const next = [...list];
   const [x] = next.splice(index, 1);
-  next.splice(to, 0, x);
+  next.splice(to, 0, x!);
   return next;
 }
 
@@ -144,13 +144,13 @@ function moveIn<T>(list: T[], index: number, delta: number): T[] {
 function nextTime(plan: Plan): string {
   const last = [...plan.meals].map((m) => m.time).sort().pop();
   if (!last) return "12:00";
-  const [h, min] = last.split(":").map(Number);
+  const [h = 0, min = 0] = last.split(":").map(Number);
   const total = Math.min(23 * 60 + 30, h * 60 + min + 180);
   return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
 }
 
 function blankMeal(name: string, time: string): Meal {
-  return { id: newId("ml"), name, time, items: [], notes: "", options: [] };
+  return { id: newLocalId("ml"), name, time, items: [], notes: "", options: [] };
 }
 
 /** Acrescenta uma refeição em branco no fim. Devolve o plano e o id da refeição. */
@@ -172,7 +172,7 @@ export function sortMealsByTime(plan: Plan): Plan {
 }
 
 export function isSortedByTime(plan: Plan): boolean {
-  return plan.meals.every((m, i) => i === 0 || plan.meals[i - 1].time.localeCompare(m.time) <= 0);
+  return plan.meals.every((m, i) => i === 0 || plan.meals[i - 1]!.time.localeCompare(m.time) <= 0);
 }
 
 // ---------- itens e substituições ----------
@@ -210,21 +210,21 @@ export function promoteSubstitution(plan: Plan, path: RowPath & { subId: string 
 // ---------- opções de refeição ----------
 
 export function addBlankOption(plan: Plan, mealId: string): { plan: Plan; optionId: string } {
-  const optionId = newId("op");
+  const optionId = newLocalId("op");
   return { plan: mapMeal(plan, mealId, (m) => ({ ...m, options: [...m.options, { id: optionId, items: [], notes: "" }] })), optionId };
 }
 
 function cloneItem(i: PlanItem): PlanItem {
-  return { ...i, id: newId("it"), substitutions: i.substitutions.map((s) => ({ ...s, id: newId("it") })) };
+  return { ...i, id: newLocalId("it"), substitutions: i.substitutions.map((s) => ({ ...s, id: newLocalId("it") })) };
 }
 
 export function duplicateOption(plan: Plan, mealId: string, optionId: string): Plan {
   return mapMeal(plan, mealId, (m) => {
     const i = m.options.findIndex((o) => o.id === optionId);
     if (i < 0) return m;
-    const src = m.options[i];
+    const src = m.options[i]!;
     const options = [...m.options];
-    options.splice(i + 1, 0, { id: newId("op"), items: src.items.map(cloneItem), notes: src.notes });
+    options.splice(i + 1, 0, { id: newLocalId("op"), items: src.items.map(cloneItem), notes: src.notes });
     return { ...m, options };
   });
 }
@@ -235,6 +235,78 @@ export function moveOption(plan: Plan, mealId: string, optionId: string, delta: 
 
 export function removeOption(plan: Plan, mealId: string, optionId: string): Plan {
   return mapMeal(plan, mealId, (m) => ({ ...m, options: m.options.filter((o) => o.id !== optionId) }));
+}
+
+// ---------- cópias e reorganização ----------
+
+/** Copia refeições com ids novos e sem snapshot (rascunhos e modelos usam os valores atuais). */
+export function cloneMeals(meals: Meal[], keepNotes = true): Meal[] {
+  const sub = (s: Substitution): Substitution => {
+    const { snapshot: _s, ...rest } = s;
+    void _s;
+    return { ...rest, id: newLocalId("it") };
+  };
+  const item = (i: PlanItem): PlanItem => ({ ...sub(i), substitutions: i.substitutions.map(sub) });
+  return meals.map((m) => ({
+    ...m,
+    id: newLocalId("ml"),
+    notes: keepNotes ? m.notes : "",
+    items: m.items.map(item),
+    options: m.options.map((o) => ({ ...o, id: newLocalId("op"), notes: keepNotes ? o.notes : "", items: o.items.map(item) })),
+  }));
+}
+
+export function moveMeal(plan: Plan, mealId: string, delta: -1 | 1): Plan {
+  return { ...plan, meals: moveIn(plan.meals, plan.meals.findIndex((m) => m.id === mealId), delta) };
+}
+
+/** Cópia da refeição logo abaixo dela, com "(cópia)" no nome. */
+export function duplicateMeal(plan: Plan, mealId: string): Plan {
+  const i = plan.meals.findIndex((m) => m.id === mealId);
+  if (i < 0) return plan;
+  const [copy] = cloneMeals([plan.meals[i]!]);
+  const meals = [...plan.meals];
+  meals.splice(i + 1, 0, { ...copy!, name: `${copy!.name} (cópia)` });
+  return { ...plan, meals };
+}
+
+export function moveItem(plan: Plan, mealId: string, itemId: string, delta: -1 | 1, optionId: string | null = null): Plan {
+  return mapItems(plan, mealId, optionId, (items) => moveIn(items, items.findIndex((i) => i.id === itemId), delta));
+}
+
+/** Cópia do item (com as substituições) logo abaixo dele. */
+export function duplicateItem(plan: Plan, mealId: string, itemId: string, optionId: string | null = null): Plan {
+  return mapItems(plan, mealId, optionId, (items) => {
+    const i = items.findIndex((x) => x.id === itemId);
+    if (i < 0) return items;
+    const src = items[i]!;
+    const copy: PlanItem = { ...src, id: newLocalId("it"), substitutions: src.substitutions.map((s) => ({ ...s, id: newLocalId("it") })) };
+    const next = [...items];
+    next.splice(i + 1, 0, copy);
+    return next;
+  });
+}
+
+/** "Duplicar a Opção 1": cria uma opção alternativa com a cópia dos itens principais. */
+export function duplicateMealOption(plan: Plan, mealId: string): Plan {
+  return mapMeal(plan, mealId, (m) => {
+    const [copy] = cloneMeals([{ ...m, options: [] }]);
+    return { ...m, options: [...m.options, { id: newLocalId("op"), items: copy!.items, notes: m.notes }] };
+  });
+}
+
+/** "Tornar principal": troca os itens e a orientação da opção com os da opção principal. */
+export function promoteMealOption(plan: Plan, mealId: string, optionId: string): Plan {
+  return mapMeal(plan, mealId, (m) => {
+    const opt = m.options.find((o) => o.id === optionId);
+    if (!opt) return m;
+    return {
+      ...m,
+      items: opt.items,
+      notes: opt.notes,
+      options: m.options.map((o) => (o.id === optionId ? { ...o, items: m.items, notes: m.notes } : o)),
+    };
+  });
 }
 
 // ---------- apoio ----------

@@ -1,6 +1,7 @@
-// Macros da meta em % das kcal: cada edição redistribui os outros para a soma fechar 100%.
-// Sem imports de runtime: dá para conferir as regras com um script fora do Next.
-import type { GoalValues } from "@/lib/mock/types";
+// Metas: macros em % das kcal (cada edição redistribui os outros para a soma fechar 100%),
+// conversões de unidade e dados para o cálculo por fórmula.
+import { APP_TIME_ZONE, ageFromBirth, daysBetween, todayIn } from "./dates";
+import type { Assessment, GoalValues, Sex } from "./domain";
 
 export type MacroKey = "proteinG" | "carbsG" | "fatG";
 
@@ -137,4 +138,53 @@ export function editMacro(current: Macros, kcal: number, key: MacroKey, value: n
     macros[k] = { g, pct: p };
   }
   return { macros, limited };
+}
+
+// ---------- unidades e fórmula ----------
+
+export type MacroUnit = GoalValues["macroInputMode"];
+
+// Limites das validações e dos avisos (pontos de partida da pesquisa, a validar com nutricionistas).
+export const FACTOR_MIN = 1;
+export const FACTOR_MAX = 2.5;
+export const ADJUSTMENT_MAX = 1500;
+export const ADJUSTMENT_WARN_PCT = 25;
+export const ASSESSMENT_MAX_DAYS = 90;
+export const KCAL_PER_KG = 7700;
+
+/** Valor na unidade pedida a partir dos gramas. */
+export function fromGrams(grams: number | null, unit: MacroUnit, key: MacroKey, kcal: number | null, weightKg: number | null): number | null {
+  if (grams == null || Number.isNaN(grams)) return null;
+  if (unit === "g") return grams;
+  if (unit === "gkg") return weightKg ? grams / weightKg : null;
+  return kcal ? ((grams * ATWATER[key]) / kcal) * 100 : null;
+}
+
+export type FormulaInputs =
+  | { ok: true; assessment: Assessment; weightKg: number; heightM: number; ageYears: number; sex: Sex; daysOld: number }
+  | { ok: false; missing: string[] };
+
+/** Dados para a fórmula: avaliação mais recente, sexo e idade do cadastro (datas em São Paulo). */
+export function formulaInputs(input: { assessment: Assessment | null; sex: Sex | null; birthDate: string | null; now: Date }): FormulaInputs {
+  const { assessment, sex, now } = input;
+  const ageYears = ageFromBirth(input.birthDate, now, APP_TIME_ZONE);
+  const missing: string[] = [];
+  if (!assessment) missing.push("Registre peso e altura para calcular por fórmula.");
+  if (!sex) missing.push("Falta o sexo no cadastro.");
+  if (ageYears == null) missing.push("Falta a data de nascimento no cadastro.");
+  if (!assessment || !sex || ageYears == null) return { ok: false, missing };
+  return {
+    ok: true,
+    assessment,
+    weightKg: assessment.weightKg,
+    heightM: assessment.heightM,
+    ageYears,
+    sex,
+    daysOld: daysBetween(assessment.date, todayIn(APP_TIME_ZONE, now)),
+  };
+}
+
+/** Peso de referência para o g/kg de uma meta salva (`latestWeightKg`: peso da avaliação mais recente). */
+export function goalWeight(goal: GoalValues, latestWeightKg: number | null): number | null {
+  return goal.referenceWeightKg ?? goal.formula?.weightKg ?? latestWeightKg;
 }

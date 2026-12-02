@@ -12,7 +12,7 @@ import { fmtDateFull, fmtGrams, fmtKcal, fmtNumber, fmtNutrient, fmtPhone } from
 import { TACO_CITATION } from "@/lib/mock/seed/foods";
 import { getPatient, getPlan, resolvePlan, type ResolvedItem, type ResolvedPlanItem } from "@/lib/mock/selectors";
 import { useDb } from "@/lib/mock/store";
-import { isPartial, type NutrientSum } from "@/lib/nutrition";
+import { isPartial, type NutrientSum } from "@nutrindo/core";
 
 function Estimate({ totals, label }: { totals: NutrientSum; label: string }) {
   const t = totals.totals;

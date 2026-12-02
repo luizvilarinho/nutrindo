@@ -10,7 +10,7 @@ import { cn } from "@/lib/cn";
 import { fmtDateFull, fmtKcal, fmtNumber } from "@/lib/format";
 import type { ResolvedPlan } from "@/lib/mock/selectors";
 import type { NutrientKey, PlanGoal } from "@/lib/mock/types";
-import { GOAL_TOLERANCE, NUTRIENT_LABELS, compareToGoal } from "@/lib/nutrition";
+import { GOAL_TOLERANCE, NUTRIENT_LABELS, compareToGoal } from "@nutrindo/core";
 import { invalidNames, partialText, signed } from "../_lib/plan-view";
 
 const MAIN_KEYS: NutrientKey[] = ["kcal", "proteinG", "carbsG", "fatG"];

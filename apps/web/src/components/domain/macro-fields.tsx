@@ -13,9 +13,9 @@ import {
   macrosForKcal,
   type MacroDraft,
   type MacroKey,
-} from "@/lib/goal-macros";
-import { NUTRIENT_LABELS } from "@/lib/nutrition";
-import { parseDecimal } from "@/lib/validation";
+  NUTRIENT_LABELS,
+  parseDecimal,
+} from "@nutrindo/core";
 import { MacroLabel } from "./macro-label";
 
 type Unit = "g" | "pct";

@@ -1,14 +1,5 @@
-import type { Food, FoodSource } from "./mock/types";
-
-/** Minúsculas, sem acento e sem pontuação. */
-export function normalize(text: string): string {
-  return text
-    .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, " ")
-    .trim();
-}
+import { normalize } from "@nutrindo/core";
+import type { Food, FoodSource } from "./types";
 
 /** Distância de edição limitada a 1 (true se ≤ 1). */
 function withinOneEdit(a: string, b: string): boolean {
@@ -92,12 +83,4 @@ export function searchFoods(foods: Food[], query: string, options: FoodSearchOpt
   else scored.sort((a, b) => b.score - a.score || a.food.name.length - b.food.name.length || a.food.name.localeCompare(b.food.name, "pt-BR"));
   const result = scored.map((s) => s.food);
   return limit ? result.slice(0, limit) : result;
-}
-
-/** Todos os termos da busca aparecem no texto (sem acento/maiúscula). Busca vazia casa tudo. */
-export function matchesText(text: string, query: string): boolean {
-  const terms = normalize(query).split(" ").filter(Boolean);
-  if (terms.length === 0) return true;
-  const t = normalize(text);
-  return terms.every((term) => t.includes(term));
 }

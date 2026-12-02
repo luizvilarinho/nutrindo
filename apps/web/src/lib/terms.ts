@@ -1,10 +1,10 @@
+import { TERMS_VERSION } from "@nutrindo/core";
 import { fmtPhone } from "./format";
 import type { ConsentKind, Nutritionist } from "./mock/types";
 
 // Fonte única dos termos aceitos pelo paciente (convite e perfil). Rascunho de produto:
 // precisa de revisão jurídica antes do piloto.
 
-export const TERMS_VERSION = "1.0";
 export const TERMS_VERSION_LABEL = `Versão ${TERMS_VERSION} · dezembro de 2026`;
 
 export const TERM_TITLES: Record<ConsentKind, string> = {

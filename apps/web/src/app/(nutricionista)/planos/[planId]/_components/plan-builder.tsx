@@ -26,7 +26,7 @@ import { currentGoal, foodsById, getPatient, getPlan, planGoalStatus, resolvePla
 import { getDb, useDb } from "@/lib/mock/store";
 import type { Food, Plan } from "@/lib/mock/types";
 import { whatsappUrl } from "@/lib/whatsapp";
-import { addBlankMeal, addStandardMeals, isSortedByTime, recentFoodIds, sortMealsByTime } from "../_lib/plan-edit";
+import { addBlankMeal, addStandardMeals, isSortedByTime, recentFoodIds, sortMealsByTime } from "@nutrindo/core";
 import { planShare } from "../_lib/share";
 import { BuilderContext, type BuilderCtx, type ConfirmRequest, type MeasureRequest } from "./builder-context";
 import { CompositionDialog } from "./composition-dialog";

@@ -9,8 +9,7 @@ import { fmtQuantity } from "@/lib/format";
 import { addHouseholdMeasure, reviewHouseholdMeasure, updateHouseholdMeasure } from "@/lib/mock/actions";
 import { foodsById } from "@/lib/mock/selectors";
 import { getDb, useDb } from "@/lib/mock/store";
-import { MEASURE_NAME_TAKEN, measureNameTaken, parseDecimal } from "@/lib/validation";
-import { mapRow, withUnit } from "../_lib/plan-edit";
+import { MEASURE_NAME_TAKEN, measureNameTaken, parseDecimal, mapRow, withUnit } from "@nutrindo/core";
 import type { MeasureRequest } from "./builder-context";
 import { useBuilder } from "./builder-context";
 

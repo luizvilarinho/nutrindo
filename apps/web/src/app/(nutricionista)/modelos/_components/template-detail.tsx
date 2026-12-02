@@ -15,7 +15,7 @@ import { cn } from "@/lib/cn";
 import { fmtDateFull, fmtGrams, fmtKcal, fmtNumber, fmtNutrient, fmtPercent } from "@/lib/format";
 import type { ResolvedItem, ResolvedMeal, ResolvedPlanItem } from "@/lib/mock/selectors";
 import { useDb } from "@/lib/mock/store";
-import { isPartial, macroPercents, NUTRIENT_LABELS, type NutrientSum } from "@/lib/nutrition";
+import { isPartial, macroPercents, NUTRIENT_LABELS, type NutrientSum } from "@nutrindo/core";
 import { summarizeTemplate, TEMPLATE_KIND_LABELS } from "../_lib/template-summary";
 import { TemplateDialogs, type TemplateAction } from "./template-dialogs";
 

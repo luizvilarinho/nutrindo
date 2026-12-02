@@ -8,7 +8,7 @@ import { cn } from "@/lib/cn";
 import { fmtNumber } from "@/lib/format";
 import type { ResolvedPlan } from "@/lib/mock/selectors";
 import type { PlanGoal } from "@/lib/mock/types";
-import { NUTRIENT_LABELS, compareToGoal } from "@/lib/nutrition";
+import { NUTRIENT_LABELS, compareToGoal } from "@nutrindo/core";
 import { signed } from "../_lib/plan-view";
 
 const ROWS = ["kcal", "proteinG", "carbsG", "fatG"] as const;

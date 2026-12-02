@@ -1,4 +1,4 @@
-import { normalize } from "@/lib/food-search";
+import { normalize } from "@nutrindo/core";
 import { foodsById, resolveMeals, type ResolvedPlan } from "@/lib/mock/selectors";
 import type { MockDb, PlanItem, Template } from "@/lib/mock/types";
 

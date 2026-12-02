@@ -10,7 +10,7 @@ import { Button, buttonClasses } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Field, Input, Select } from "@/components/ui/input";
 import { Segmented } from "@/components/ui/segmented";
-import { searchFoods } from "@/lib/food-search";
+import { searchFoods } from "@/lib/mock/food-search";
 import { fmtNumber, fmtNutrient } from "@/lib/format";
 import { TACO_CITATION } from "@/lib/mock/seed/foods";
 import { useDb } from "@/lib/mock/store";

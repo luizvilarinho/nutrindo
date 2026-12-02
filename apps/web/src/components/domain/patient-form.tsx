@@ -4,7 +4,7 @@ import { useRef, useState, type FormEvent } from "react";
 import { fmtPhone, toISODate } from "@/lib/format";
 import { useDb } from "@/lib/mock/store";
 import type { PatientData } from "@/lib/mock/actions";
-import { fieldErrors, patientSchema, type PatientFormValues, type PatientInput } from "@/lib/validation";
+import { fieldErrors, patientSchema, type PatientFormValues, type PatientInput } from "@nutrindo/core";
 import { Button } from "../ui/button";
 import { Checkbox, Field, Input, RadioGroup, Select } from "../ui/input";
 

@@ -4,7 +4,7 @@ import { Search } from "lucide-react";
 import Link from "next/link";
 import { useId, useState, type Ref } from "react";
 import { cn } from "@/lib/cn";
-import { searchFoods } from "@/lib/food-search";
+import { searchFoods } from "@/lib/mock/food-search";
 import { fmtNumber, fmtQuantity } from "@/lib/format";
 import type { Food } from "@/lib/mock/types";
 

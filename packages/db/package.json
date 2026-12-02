@@ -13,9 +13,11 @@
     "generate": "drizzle-kit generate",
     "migrate": "drizzle-kit migrate",
     "studio": "drizzle-kit studio",
-    "seed:taco": "tsx src/seed/run-taco.ts"
+    "seed:taco": "tsx src/seed/run-taco.ts",
+    "seed:dev": "tsx src/seed/dev/run-dev.ts"
   },
   "dependencies": {
+    "@nutrindo/core": "workspace:*",
     "drizzle-orm": "^0.45.4",
     "postgres": "^3.4.7"
   },

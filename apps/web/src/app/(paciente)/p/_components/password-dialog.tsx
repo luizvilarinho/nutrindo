@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Field, Input } from "@/components/ui/input";
 import { setPatientPassword } from "@/lib/mock/actions";
-import { passwordSchema } from "@/lib/validation";
+import { passwordSchema } from "@nutrindo/core";
 
 type Props = {
   open: boolean;

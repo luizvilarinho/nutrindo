@@ -1,4 +1,5 @@
 // Store de módulo com useSyncExternalStore. Use só a partir de client components.
+import { newLocalId } from "@nutrindo/core";
 import { useSyncExternalStore } from "react";
 import { createSeed, type SeedKind } from "./seed";
 import type { MockDb } from "./types";
@@ -181,12 +182,5 @@ export function useHydrated(): boolean {
   );
 }
 
-/**
- * Id curto e aleatório: "pl-1a2b3c4d". `crypto.randomUUID` só existe em HTTPS e localhost;
- * no celular pela rede local (http://192.168…) usa `getRandomValues`, que existe em qualquer contexto.
- */
-export function newId(prefix: string): string {
-  if (typeof crypto.randomUUID === "function") return `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
-  const bytes = crypto.getRandomValues(new Uint8Array(4));
-  return `${prefix}-${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`;
-}
+/** Id curto e aleatório: "pl-1a2b3c4d". */
+export const newId = newLocalId;

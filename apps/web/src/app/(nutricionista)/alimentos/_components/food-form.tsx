@@ -17,8 +17,7 @@ import { createOwnFood, updateOwnFood } from "@/lib/mock/actions";
 import { foodsById } from "@/lib/mock/selectors";
 import { useDb } from "@/lib/mock/store";
 import type { Food, NutrientKey } from "@/lib/mock/types";
-import { NUTRIENT_KEYS } from "@/lib/nutrition";
-import { fieldErrors, foodSchema, measureSchema, parseDecimal } from "@/lib/validation";
+import { NUTRIENT_KEYS, fieldErrors, foodSchema, measureSchema, parseDecimal } from "@nutrindo/core";
 import { foodGroups } from "../_lib/food-groups";
 
 type Values = Record<"name" | "group" | "referenceGrams" | NutrientKey, string>;

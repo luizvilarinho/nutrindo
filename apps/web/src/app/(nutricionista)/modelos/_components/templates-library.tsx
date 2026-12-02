@@ -13,7 +13,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Field, Input, Select } from "@/components/ui/input";
 import { Menu } from "@/components/ui/menu";
 import { Segmented } from "@/components/ui/segmented";
-import { normalize } from "@/lib/food-search";
+import { normalize } from "@nutrindo/core";
 import { fmtDateFull, fmtKcal, fmtNumber, plural } from "@/lib/format";
 import { useDb } from "@/lib/mock/store";
 import type { Template } from "@/lib/mock/types";

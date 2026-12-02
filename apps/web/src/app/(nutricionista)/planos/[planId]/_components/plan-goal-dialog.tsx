@@ -17,11 +17,11 @@ import {
   roundGoalFiber,
   roundGoalKcal,
   type MacroDraft,
-} from "@/lib/goal-macros";
+  parseDecimal,
+} from "@nutrindo/core";
 import { setPlanGoal, syncPlanGoal } from "@/lib/mock/actions";
 import { currentGoal, latestAssessment } from "@/lib/mock/selectors";
 import type { GoalValues, Patient, Plan } from "@/lib/mock/types";
-import { parseDecimal } from "@/lib/validation";
 
 type Props = { open: boolean; onClose: () => void; plan: Plan; patient: Patient | null; readOnly: boolean };
 

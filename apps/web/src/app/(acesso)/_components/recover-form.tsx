@@ -6,7 +6,7 @@ import { useState, type FormEvent } from "react";
 import { z } from "zod";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/input";
-import { emailSchema } from "@/lib/validation";
+import { emailSchema } from "@nutrindo/core";
 import { focusFirstError, TEXT_LINK, validate } from "./form-utils";
 
 const schema = z.object({ email: emailSchema });

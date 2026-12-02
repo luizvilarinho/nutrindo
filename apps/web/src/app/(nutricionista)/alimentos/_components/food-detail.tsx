@@ -20,7 +20,7 @@ import { foodsById, plansUsingFood } from "@/lib/mock/selectors";
 import { TACO_CITATION } from "@/lib/mock/seed/foods";
 import { useDb } from "@/lib/mock/store";
 import type { Food, HouseholdMeasure, NutrientKey } from "@/lib/mock/types";
-import { fieldErrors, MEASURE_NAME_TAKEN, measureNameTaken, measureSchema, parseDecimal } from "@/lib/validation";
+import { fieldErrors, MEASURE_NAME_TAKEN, measureNameTaken, measureSchema, parseDecimal } from "@nutrindo/core";
 import { FoodSourceBadge } from "./food-source-badge";
 
 const ROWS: { key: NutrientKey; label: string; unit: string; decimals: number }[] = [

@@ -8,11 +8,10 @@ import { Button, buttonClasses } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { firstName, fmtDateShort, fmtKcal } from "@/lib/format";
 import { publishPlan, sendInvite } from "@/lib/mock/actions";
-import { accessStatus, planSummary, resolvePlan } from "@/lib/mock/selectors";
+import { accessStatus, planSummary, publishChecks, resolvePlan } from "@/lib/mock/selectors";
 import { useDb } from "@/lib/mock/store";
 import type { Patient, Plan } from "@/lib/mock/types";
 import { inviteShareText, planShareText, whatsappUrl } from "@/lib/whatsapp";
-import { publishChecks } from "../_lib/publish-checks";
 import { planShare, type PlanShare } from "../_lib/share";
 
 type Props = { open: boolean; onClose: () => void; plan: Plan; patient: Patient | null };

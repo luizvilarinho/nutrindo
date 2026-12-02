@@ -14,7 +14,8 @@ import { firstName as firstNameOf, fmtDateFull, fmtDateShort, fmtGrams, fmtKcal,
 import { currentGoal, getPatient, latestAssessment, planSummary } from "@/lib/mock/selectors";
 import { useDb } from "@/lib/mock/store";
 import type { MockDb, Patient, PatientGoal } from "@/lib/mock/types";
-import { fmtFactor, goalOriginText, goalWeight } from "../_lib/energy";
+import { goalWeight } from "@nutrindo/core";
+import { fmtFactor, goalOriginText } from "../_lib/energy";
 import { draftsWithOldGoal } from "../_lib/goal-drafts";
 import { GoalEditor } from "./goal-editor";
 import { GoalMacroList } from "./goal-macros";
@@ -101,7 +102,7 @@ export function GoalsTab({ patientId, startEditing = false }: { patientId: strin
           }
         />
         <p className="type-h3 tabular-nums">{fmtKcal(goal.kcal)}</p>
-        <GoalMacroList goal={goal} weightKg={goalWeight(goal, patient)} className="sm:max-w-[480px]" />
+        <GoalMacroList goal={goal} weightKg={goalWeight(goal, latestAssessment(patient)?.weightKg ?? null)} className="sm:max-w-[480px]" />
         <p className="type-body-sm">
           <span className="text-text-secondary">Fibra </span>
           <span className="tabular-nums">{goal.fiberG != null ? fmtGrams(goal.fiberG, 0) : "não definida"}</span>

@@ -16,13 +16,12 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Field, Input } from "@/components/ui/input";
 import { Menu } from "@/components/ui/menu";
 import { cn } from "@/lib/cn";
-import { matchesText } from "@/lib/food-search";
+import { matchesText, isPartial } from "@nutrindo/core";
 import { fmtDateFull, fmtDateShort, fmtKcal, fmtTime } from "@/lib/format";
 import { createDraftFromPlan, deleteDraft, duplicatePlanToPatient } from "@/lib/mock/actions";
 import { currentGoal, getPatient, planGoalStatus, planSummary, resolvePlan } from "@/lib/mock/selectors";
 import { useDb } from "@/lib/mock/store";
 import type { Plan } from "@/lib/mock/types";
-import { isPartial } from "@/lib/nutrition";
 import { planShareText, whatsappUrl } from "@/lib/whatsapp";
 
 const HISTORY_PAGE = 5;

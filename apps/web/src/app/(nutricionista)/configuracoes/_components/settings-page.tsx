@@ -14,7 +14,7 @@ import { fmtDateFull, fmtPhone, fmtTime } from "@/lib/format";
 import { enterDemoAsNutritionist, exportAllData, signOut, updateNutritionist, updateSettings } from "@/lib/mock/actions";
 import { resetDb, useDb } from "@/lib/mock/store";
 import type { Nutritionist, Settings } from "@/lib/mock/types";
-import { fieldErrors, nutritionistSchema, passwordSchema, settingsSchema } from "@/lib/validation";
+import { fieldErrors, nutritionistSchema, passwordSchema, settingsSchema } from "@nutrindo/core";
 
 const CRN_REGIONS = Array.from({ length: 11 }, (_, i) => i + 1);
 

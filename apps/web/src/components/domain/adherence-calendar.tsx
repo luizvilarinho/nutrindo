@@ -3,7 +3,7 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useState } from "react";
 import { cn } from "@/lib/cn";
-import { fmtDateShort, fmtMonthYear, toISODate } from "@/lib/format";
+import { addDays, fmtDateShort, fmtMonthYear, toISODate } from "@/lib/format";
 import { dayStatus } from "@/lib/mock/selectors";
 import { useDb } from "@/lib/mock/store";
 import { Button } from "../ui/button";
@@ -33,12 +33,13 @@ export function AdherenceCalendar({ patientId, onSelectDay, selectedDate, showLe
   const today = toISODate(now);
   const [month, setMonth] = useState(() => initialMonth(now));
   const first = new Date(month.y, month.m, 1);
+  const firstIso = `${month.y}-${String(month.m + 1).padStart(2, "0")}-01`;
   const daysInMonth = new Date(month.y, month.m + 1, 0).getDate();
   const blanks = (first.getDay() + 6) % 7;
   const trailing = (7 - ((blanks + daysInMonth) % 7)) % 7;
   // Dias dos meses vizinhos: só mostram o estado, sem seleção.
   const outside = (offset: number) => {
-    const date = toISODate(new Date(month.y, month.m, offset));
+    const date = addDays(firstIso, offset - 1);
     const status = dayStatus(db, patientId, date);
     const label = `${fmtDateShort(date)}: ${DAY_STATUS_LABELS[status]}`;
     return (
@@ -52,7 +53,7 @@ export function AdherenceCalendar({ patientId, onSelectDay, selectedDate, showLe
     );
   };
   const isCurrentMonth = month.y === now.getFullYear() && month.m === now.getMonth();
-  const title = fmtMonthYear(first);
+  const title = fmtMonthYear(firstIso);
 
   const shift = (delta: number) =>
     setMonth(({ y, m }) => {
@@ -83,7 +84,7 @@ export function AdherenceCalendar({ patientId, onSelectDay, selectedDate, showLe
       <ul className="grid grid-cols-7 gap-2">
         {Array.from({ length: blanks }, (_, i) => outside(i - blanks + 1))}
         {Array.from({ length: daysInMonth }, (_, i) => {
-          const date = toISODate(new Date(month.y, month.m, i + 1));
+          const date = addDays(firstIso, i);
           const status = dayStatus(db, patientId, date);
           const isToday = date === today;
           const label = `${fmtDateShort(date)}: ${DAY_STATUS_LABELS[status]}`;

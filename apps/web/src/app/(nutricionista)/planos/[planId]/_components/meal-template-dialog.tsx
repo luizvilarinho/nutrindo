@@ -4,12 +4,11 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Field, Input } from "@/components/ui/input";
-import { matchesText } from "@/lib/food-search";
+import { matchesText, countFoods } from "@nutrindo/core";
 import { fmtGrams, fmtKcal, fmtNumber } from "@/lib/format";
 import { applyMealTemplateToPlan } from "@/lib/mock/actions";
 import { resolveMeals, templatesByKind } from "@/lib/mock/selectors";
 import { useDb } from "@/lib/mock/store";
-import { countFoods } from "../_lib/plan-edit";
 
 type Props = { open: boolean; onClose: () => void; planId: string; onAdded: (name: string) => void };
 

@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { cn } from "@/lib/cn";
-import { NUTRIENT_LABELS } from "@/lib/nutrition";
+import { NUTRIENT_LABELS } from "@nutrindo/core";
 
 type Macro = "proteinG" | "carbsG" | "fatG";
 

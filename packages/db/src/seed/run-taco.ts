@@ -1,14 +1,16 @@
 /**
- * Importa a TACO 4ª edição para a tabela foods.
+ * Importa a TACO 4ª edição para a tabela foods e, em seguida, os nomes amigáveis e as
+ * medidas caseiras de referência (reference-measures.ts).
  * Uso: pnpm db:seed (lê apps/web/.env.local; usa DIRECT_URL ou DATABASE_URL)
  *
  * Idempotente: alimentos já importados (mesmo taco_code) são mantidos como estão,
- * para não sobrescrever correções feitas depois no banco.
+ * para não sobrescrever correções feitas depois no banco; as medidas de referência são recriadas.
  */
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { createDb } from "../client";
 import { foods } from "../schema";
+import { seedReferenceMeasures } from "./reference-measures";
 import { tacoFoodToRow, type TacoFile } from "./taco";
 
 const envFile = fileURLToPath(new URL("../../../../apps/web/.env.local", import.meta.url));
@@ -30,6 +32,7 @@ const rows = taco.foods.map(tacoFoodToRow);
 
 const db = createDb(url);
 let inserted = 0;
+let reference = { foods: 0, measures: 0 };
 try {
   await db.transaction(async (tx) => {
     for (let i = 0; i < rows.length; i += 100) {
@@ -41,6 +44,7 @@ try {
       inserted += result.length;
     }
   });
+  reference = await seedReferenceMeasures(db);
 } finally {
   await db.$client.end();
 }
@@ -48,3 +52,4 @@ try {
 const pending = rows.filter((r) => r.status === "pending").map((r) => r.name);
 console.log(`TACO: ${inserted} alimentos inseridos, ${rows.length - inserted} já existiam.`);
 console.log(`Pendentes (sem energia na TACO): ${pending.join("; ")}`);
+console.log(`Medidas de referência: ${reference.measures} medidas em ${reference.foods} alimentos.`);

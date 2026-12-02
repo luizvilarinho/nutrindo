@@ -11,26 +11,32 @@ import { MacroFields } from "@/components/domain/macro-fields";
 import { Segmented } from "@/components/ui/segmented";
 import { cn } from "@/lib/cn";
 import { fmtDateFull, fmtDateShort, fmtNumber } from "@/lib/format";
-import { goalFiberError, goalKcalError, MACRO_KEYS, macrosForKcal, macrosFromGoal, roundGoalFiber, roundGoalKcal, type MacroDraft } from "@/lib/goal-macros";
-import { savePatientGoal } from "@/lib/mock/actions";
-import { latestAssessment } from "@/lib/mock/selectors";
-import type { EnergyFormulaMethod, GoalValues, Patient, PatientGoal } from "@/lib/mock/types";
-import { ACTIVITY_FACTORS, ENERGY_FORMULA_LABELS, bmrKcal, energyPlan } from "@/lib/nutrition";
-import { parseDecimal } from "@/lib/validation";
 import {
-  ACTIVITY_HINTS,
+  ACTIVITY_FACTORS,
   ADJUSTMENT_MAX,
   ADJUSTMENT_WARN_PCT,
   ASSESSMENT_MAX_DAYS,
+  ENERGY_FORMULA_LABELS,
   FACTOR_MAX,
   FACTOR_MIN,
   KCAL_PER_KG,
-  fmtFactor,
-  fmtSigned,
+  MACRO_KEYS,
+  bmrKcal,
+  energyPlan,
   formulaInputs,
-  parseSigned,
-  toInputText,
-} from "../_lib/energy";
+  goalFiberError,
+  goalKcalError,
+  macrosForKcal,
+  macrosFromGoal,
+  parseDecimal,
+  roundGoalFiber,
+  roundGoalKcal,
+  type MacroDraft,
+} from "@nutrindo/core";
+import { savePatientGoal } from "@/lib/mock/actions";
+import { latestAssessment } from "@/lib/mock/selectors";
+import type { EnergyFormulaMethod, GoalValues, Patient, PatientGoal } from "@/lib/mock/types";
+import { ACTIVITY_HINTS, fmtFactor, fmtSigned, parseSigned, toInputText } from "../_lib/energy";
 import { EditPatientDialog } from "./patient-dialogs";
 
 type EnergyMode = "formula" | "manual";
@@ -72,8 +78,13 @@ function valid(n: number | null): n is number {
   return n != null && !Number.isNaN(n);
 }
 
+/** Dados da fórmula a partir do cadastro e da avaliação mais recente. */
+function patientFormulaInputs(patient: Patient) {
+  return formulaInputs({ assessment: latestAssessment(patient), sex: patient.sex, birthDate: patient.birthDate, now: new Date() });
+}
+
 function initialForm(patient: Patient, initial: PatientGoal | null, recalc: boolean): Form {
-  const inputs = formulaInputs(patient);
+  const inputs = patientFormulaInputs(patient);
   const f = initial?.formula;
   const factor = f ? String(f.activityFactor) : "1.55";
   return {
@@ -108,7 +119,7 @@ export function GoalEditor({ patient, initial, recalc, onSaved, onCancel }: Prop
   const [editPatientOpen, setEditPatientOpen] = useState(false);
 
   const base = `/pacientes/${patient.id}`;
-  const inputs = formulaInputs(patient);
+  const inputs = patientFormulaInputs(patient);
   const latest = latestAssessment(patient);
   const weightKg = latest?.weightKg ?? null;
 

@@ -6,7 +6,7 @@ import { PageContainer } from "@/components/page-container";
 import { PageHeader } from "@/components/page-header";
 import { Card } from "@/components/ui/card";
 import { createPatient } from "@/lib/mock/actions";
-import type { PatientInput } from "@/lib/validation";
+import type { PatientInput } from "@nutrindo/core";
 
 /** Cadastro de paciente. Com convite, a página do paciente abre o diálogo de convite. */
 export function NewPatient() {

@@ -7,7 +7,7 @@ import { firstName, fmtDayMonth, fmtKcal, fmtNumber } from "@/lib/format";
 import { resolvePlan } from "@/lib/mock/selectors";
 import { useDb } from "@/lib/mock/store";
 import type { Patient, Plan } from "@/lib/mock/types";
-import { isPartial } from "@/lib/nutrition";
+import { isPartial } from "@nutrindo/core";
 
 type Props = { open: boolean; onClose: () => void; plan: Plan; patient: Patient | null };
 

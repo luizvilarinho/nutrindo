@@ -13,7 +13,7 @@ import { fmtDateFull, fmtDateShort, fmtNumber, fmtPercent, fmtRelative } from "@
 import { adherence, checkInsOf, currentGoal, getPatient, planSummary, type Adherence } from "@/lib/mock/selectors";
 import { useDb } from "@/lib/mock/store";
 import type { Anamnesis, MockDb, Patient } from "@/lib/mock/types";
-import { bmi } from "@/lib/nutrition";
+import { bmi } from "@nutrindo/core";
 import { goalOriginText } from "../_lib/energy";
 import { GoalMacroList } from "./goal-macros";
 import { InviteDialog } from "./patient-dialogs";

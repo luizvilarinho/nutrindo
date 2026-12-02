@@ -15,7 +15,7 @@ import { getPatient, inviteByToken } from "@/lib/mock/selectors";
 import { getDb, useDb, useHydrated } from "@/lib/mock/store";
 import type { ConsentKind, MockDb, Nutritionist, Patient } from "@/lib/mock/types";
 import { crnLabel, lgpdSummary, TCLE_ITEMS, TERM_TITLES, TERMS_VERSION_LABEL } from "@/lib/terms";
-import { emailSchema } from "@/lib/validation";
+import { emailSchema } from "@nutrindo/core";
 import { whatsappUrl } from "@/lib/whatsapp";
 import { AuthSkeleton } from "./auth-skeleton";
 import { ConsentCheckbox } from "./consent-checkbox";

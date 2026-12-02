@@ -9,7 +9,7 @@ import { Button, buttonClasses } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/input";
 import { signInNutritionist } from "@/lib/mock/actions";
 import { useDb, useHydrated } from "@/lib/mock/store";
-import { emailSchema } from "@/lib/validation";
+import { emailSchema } from "@nutrindo/core";
 import { focusFirstError, TEXT_LINK, validate } from "./form-utils";
 
 const schema = z.object({

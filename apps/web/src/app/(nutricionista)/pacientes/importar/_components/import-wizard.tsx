@@ -15,7 +15,8 @@ import { cn } from "@/lib/cn";
 import { plural } from "@/lib/format";
 import { importPatients } from "@/lib/mock/actions";
 import { getDb } from "@/lib/mock/store";
-import { CSV_COLUMNS, EXAMPLE_CSV, TEMPLATE_CSV, downloadCsv, errorReportCsv, readPatientsCsv, type ImportRow } from "../_lib/csv";
+import { APP_TIME_ZONE, CSV_COLUMNS, readPatientsCsv, todayIn, type ImportRow } from "@nutrindo/core";
+import { EXAMPLE_CSV, TEMPLATE_CSV, downloadCsv, errorReportCsv } from "../_lib/csv";
 
 type Step = "arquivo" | "conferir" | "pronto";
 
@@ -74,7 +75,7 @@ function FileStep({ onRead }: { onRead: (fileName: string, rows: ImportRow[]) =>
   const [error, setError] = useState<string | null>(null);
 
   function read(fileName: string, text: string) {
-    const result = readPatientsCsv(text, takenEmails());
+    const result = readPatientsCsv(text, takenEmails(), todayIn(APP_TIME_ZONE, new Date()));
     if (!result.ok) {
       setError(result.error);
       return;

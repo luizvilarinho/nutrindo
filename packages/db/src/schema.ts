@@ -1,13 +1,22 @@
+import type { DraftContent, GoalFormula, GoalValues, Plan, PlanContent, PlanGoal } from "@nutrindo/core";
 import { sql } from "drizzle-orm";
 import {
+  bigserial,
+  boolean,
+  date,
   index,
+  integer,
   jsonb,
   numeric,
   pgEnum,
   pgTable,
+  primaryKey,
+  smallint,
   text,
   timestamp,
+  uniqueIndex,
   uuid,
+  varchar,
 } from "drizzle-orm/pg-core";
 import { authUsers } from "drizzle-orm/supabase";
 
@@ -35,9 +44,26 @@ export type FoodNutrients = Partial<{
   vitaminCMg: number;
 }>;
 
-export const userRole = pgEnum("user_role", ["nutritionist", "patient"]);
 export const foodSource = pgEnum("food_source", ["taco", "nutritionist", "patient", "ai"]);
 export const foodStatus = pgEnum("food_status", ["approved", "pending", "rejected"]);
+export const sex = pgEnum("sex", ["F", "M"]);
+export const inviteChannel = pgEnum("invite_channel", ["email", "link"]);
+/** "Expirado" não é guardado: vem de `expires_at`. */
+export const inviteStatus = pgEnum("invite_status", ["pending", "accepted", "revoked"]);
+export const consentKind = pgEnum("consent_kind", ["lgpd", "tcle"]);
+export const goalSource = pgEnum("goal_source", ["manual", "formula"]);
+export const planStatus = pgEnum("plan_status", ["draft", "published", "archived"]);
+export const checkinStatus = pgEnum("checkin_status", ["followed", "partial", "missed"]);
+export const templateKind = pgEnum("template_kind", ["plan", "meal"]);
+export const measureSource = pgEnum("measure_source", ["pof", "nutritionist"]);
+export const appArea = pgEnum("app_area", ["nutritionist", "patient"]);
+
+const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
+const updatedAt = () =>
+  timestamp("updated_at", { withTimezone: true })
+    .notNull()
+    .defaultNow()
+    .$onUpdate(() => new Date());
 
 /*
  * RLS ligado em todas as tabelas: sem policies, a Data API do Supabase (chave pública)
@@ -50,8 +76,11 @@ export const profiles = pgTable("profiles", {
   id: uuid("id")
     .primaryKey()
     .references(() => authUsers.id, { onDelete: "cascade" }),
-  role: userRole("role").notNull(),
   fullName: text("full_name").notNull(),
+  phone: text("phone"),
+  /** Área escolhida no cadastro; nulo até escolher. */
+  defaultArea: appArea("default_area"),
+  onboardedAt: timestamp("onboarded_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true })
     .notNull()
@@ -74,7 +103,6 @@ export const foods = pgTable(
     status: foodStatus("status").notNull().default("pending"),
     /** Código original na TACO, quando aplicável. */
     tacoCode: text("taco_code").unique(),
-    createdBy: uuid("created_by").references(() => profiles.id, { onDelete: "set null" }),
 
     energyKcal: numeric("energy_kcal", { precision: 8, scale: 2, mode: "number" }),
     proteinG: numeric("protein_g", { precision: 8, scale: 2, mode: "number" }),
@@ -84,6 +112,15 @@ export const foods = pgTable(
     sodiumMg: numeric("sodium_mg", { precision: 9, scale: 2, mode: "number" }),
     /** Demais nutrientes (minerais, vitaminas, colesterol...), por 100 g. */
     nutrients: jsonb("nutrients").$type<FoodNutrients>().notNull().default({}),
+    /** Nome do dia a dia ("ovo cozido") e plural, usados no texto do plano. */
+    friendlyName: text("friendly_name"),
+    friendlyPlural: text("friendly_plural"),
+    /** Porção de referência em gramas, quando o alimento tem. */
+    referenceGrams: numeric("reference_grams", { precision: 7, scale: 2, mode: "number" }),
+    /** Dono do alimento próprio; nulo = catálogo comum (TACO). */
+    ownerId: uuid("owner_id").references(() => nutritionists.userId, { onDelete: "cascade" }),
+    /** Exclusão lógica de alimento próprio: rascunhos que o usam mostram "alimento removido". */
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
 
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true })
@@ -94,6 +131,334 @@ export const foods = pgTable(
   (t) => [index("foods_name_idx").on(sql`lower(${t.name})`)],
 ).enableRLS();
 
+/** Nutricionista: existe linha aqui = a pessoa tem a área de nutricionista. Inclui as configurações. */
+export const nutritionists = pgTable("nutritionists", {
+  userId: uuid("user_id")
+    .primaryKey()
+    .references(() => profiles.id, { onDelete: "cascade" }),
+  crnRegion: smallint("crn_region"),
+  crnNumber: text("crn_number"),
+  contactPhone: text("contact_phone"),
+  inactivityDays: smallint("inactivity_days").notNull().default(3),
+  showNumbersByDefault: boolean("show_numbers_by_default").notNull().default(true),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}).enableRLS();
+
+/** Paciente de um nutricionista. `user_id` fica nulo até o aceite do convite. */
+export const patients = pgTable(
+  "patients",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    nutritionistId: uuid("nutritionist_id")
+      .notNull()
+      .references(() => nutritionists.userId, { onDelete: "cascade" }),
+    userId: uuid("user_id").references(() => profiles.id, { onDelete: "set null" }),
+    name: text("name").notNull(),
+    /** Sempre em minúsculas (normalizado pelo zod). */
+    email: text("email"),
+    phone: text("phone"),
+    birthDate: date("birth_date"),
+    sex: sex("sex"),
+    objective: text("objective").notNull().default(""),
+    remoteCare: boolean("remote_care").notNull().default(false),
+    active: boolean("active").notNull().default(true),
+    /** Nulo = segue a configuração do nutricionista. */
+    hideNumbers: boolean("hide_numbers"),
+    deactivatedAt: timestamp("deactivated_at", { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    index("patients_nutritionist_active_name_idx").on(t.nutritionistId, t.active, t.name),
+    uniqueIndex("patients_nutritionist_email_key")
+      .on(t.nutritionistId, t.email)
+      .where(sql`${t.email} is not null`),
+    index("patients_user_id_idx").on(t.userId),
+  ],
+).enableRLS();
+
+/** Convite de acesso do paciente. Um pendente por paciente. */
+export const invites = pgTable(
+  "invites",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    patientId: uuid("patient_id")
+      .notNull()
+      .references(() => patients.id, { onDelete: "cascade" }),
+    nutritionistId: uuid("nutritionist_id")
+      .notNull()
+      .references(() => nutritionists.userId, { onDelete: "cascade" }),
+    token: text("token").notNull().unique(),
+    channel: inviteChannel("channel").notNull(),
+    status: inviteStatus("status").notNull().default("pending"),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+    acceptedAt: timestamp("accepted_at", { withTimezone: true }),
+    acceptedBy: uuid("accepted_by").references(() => profiles.id, { onDelete: "set null" }),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    uniqueIndex("invites_patient_pending_key")
+      .on(t.patientId)
+      .where(sql`${t.status} = 'pending'`),
+  ],
+).enableRLS();
+
+/** Aceites de termos. `patient_id` nulo = aceite LGPD do cadastro; preenchido = aceite do vínculo. Só insere. */
+export const consents = pgTable(
+  "consents",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => profiles.id, { onDelete: "cascade" }),
+    patientId: uuid("patient_id").references(() => patients.id, { onDelete: "cascade" }),
+    kind: consentKind("kind").notNull(),
+    termsVersion: text("terms_version").notNull(),
+    acceptedAt: timestamp("accepted_at", { withTimezone: true }).notNull().defaultNow(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("consents_user_kind_idx").on(t.userId, t.kind),
+    index("consents_patient_kind_idx").on(t.patientId, t.kind),
+  ],
+).enableRLS();
+
+/** Anamnese, 1:1 com o paciente. */
+export const anamneses = pgTable("anamneses", {
+  patientId: uuid("patient_id")
+    .primaryKey()
+    .references(() => patients.id, { onDelete: "cascade" }),
+  objectives: text("objectives").notNull().default(""),
+  routine: text("routine").notNull().default(""),
+  physicalActivity: text("physical_activity").notNull().default(""),
+  preferences: text("preferences").notNull().default(""),
+  aversions: text("aversions").notNull().default(""),
+  restrictions: text("restrictions").notNull().default(""),
+  professionalNotes: text("professional_notes").notNull().default(""),
+  updatedBy: uuid("updated_by").references(() => profiles.id, { onDelete: "set null" }),
+  updatedAt: updatedAt(),
+}).enableRLS();
+
+/** Avaliações antropométricas. */
+export const assessments = pgTable(
+  "assessments",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    patientId: uuid("patient_id")
+      .notNull()
+      .references(() => patients.id, { onDelete: "cascade" }),
+    date: date("date").notNull(),
+    weightKg: numeric("weight_kg", { precision: 5, scale: 2, mode: "number" }).notNull(),
+    heightM: numeric("height_m", { precision: 3, scale: 2, mode: "number" }).notNull(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("assessments_patient_date_idx").on(t.patientId, t.date)],
+).enableRLS();
+
+/** Versões da meta do paciente. Só insere: a atual é a mais recente. */
+export const patientGoals = pgTable(
+  "patient_goals",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    patientId: uuid("patient_id")
+      .notNull()
+      .references(() => patients.id, { onDelete: "cascade" }),
+    kcal: numeric("kcal", { precision: 6, scale: 1, mode: "number" }).notNull(),
+    proteinG: numeric("protein_g", { precision: 6, scale: 1, mode: "number" }),
+    carbsG: numeric("carbs_g", { precision: 6, scale: 1, mode: "number" }),
+    fatG: numeric("fat_g", { precision: 6, scale: 1, mode: "number" }),
+    fiberG: numeric("fiber_g", { precision: 6, scale: 1, mode: "number" }),
+    macroInputMode: text("macro_input_mode").$type<GoalValues["macroInputMode"]>().notNull().default("g"),
+    macroPct: jsonb("macro_pct").$type<NonNullable<GoalValues["macroPct"]>>(),
+    referenceWeightKg: numeric("reference_weight_kg", { precision: 5, scale: 2, mode: "number" }),
+    source: goalSource("source").notNull(),
+    formula: jsonb("formula").$type<GoalFormula>(),
+    createdAt: createdAt(),
+  },
+  (t) => [index("patient_goals_patient_created_idx").on(t.patientId, t.createdAt)],
+).enableRLS();
+
+/** Medidas caseiras. `owner_id` nulo = medida de referência, visível a todos. */
+export const householdMeasures = pgTable(
+  "household_measures",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    foodId: uuid("food_id")
+      .notNull()
+      .references(() => foods.id, { onDelete: "cascade" }),
+    ownerId: uuid("owner_id").references(() => nutritionists.userId, { onDelete: "cascade" }),
+    label: text("label").notNull(),
+    plural: text("plural").notNull(),
+    grams: numeric("grams", { precision: 7, scale: 2, mode: "number" }).notNull(),
+    source: measureSource("source").notNull(),
+    reviewed: boolean("reviewed").notNull().default(false),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("household_measures_food_idx").on(t.foodId)],
+).enableRLS();
+
+/**
+ * Planos alimentares. Cada publicação é uma linha nova; o histórico são as linhas `archived`.
+ * `content` é o documento (schema zod no core); a versão publicada é congelada (trigger em app_private).
+ */
+export const plans = pgTable(
+  "plans",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    patientId: uuid("patient_id")
+      .notNull()
+      .references(() => patients.id, { onDelete: "cascade" }),
+    nutritionistId: uuid("nutritionist_id")
+      .notNull()
+      .references(() => nutritionists.userId, { onDelete: "cascade" }),
+    title: text("title").notNull(),
+    status: planStatus("status").notNull().default("draft"),
+    goal: jsonb("goal").$type<PlanGoal>(),
+    content: jsonb("content").$type<PlanContent>().notNull(),
+    basedOn: jsonb("based_on").$type<NonNullable<Plan["basedOn"]>>(),
+    /** Trava otimista do autosave. */
+    revision: integer("revision").notNull().default(0),
+    publishedAt: timestamp("published_at", { withTimezone: true }),
+    archivedAt: timestamp("archived_at", { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("plans_patient_published_key")
+      .on(t.patientId)
+      .where(sql`${t.status} = 'published'`),
+    index("plans_patient_status_idx").on(t.patientId, t.status),
+  ],
+).enableRLS();
+
+/** Confirmação de leitura do plano pelo paciente. */
+export const planReads = pgTable(
+  "plan_reads",
+  {
+    planId: uuid("plan_id")
+      .notNull()
+      .references(() => plans.id, { onDelete: "cascade" }),
+    patientId: uuid("patient_id")
+      .notNull()
+      .references(() => patients.id, { onDelete: "cascade" }),
+    firstOpenedAt: timestamp("first_opened_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.planId, t.patientId] })],
+).enableRLS();
+
+/** Modelos de plano inteiro ou de refeição. Sem dados de paciente. */
+export const templates = pgTable(
+  "templates",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    nutritionistId: uuid("nutritionist_id")
+      .notNull()
+      .references(() => nutritionists.userId, { onDelete: "cascade" }),
+    kind: templateKind("kind").notNull(),
+    name: text("name").notNull(),
+    description: text("description").notNull().default(""),
+    content: jsonb("content").$type<DraftContent>().notNull(),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("templates_nutritionist_kind_name_idx").on(t.nutritionistId, t.kind, t.name)],
+).enableRLS();
+
+/** Check-in de refeição. Um por paciente, dia e refeição (upsert). */
+export const checkIns = pgTable(
+  "check_ins",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    patientId: uuid("patient_id")
+      .notNull()
+      .references(() => patients.id, { onDelete: "cascade" }),
+    planId: uuid("plan_id")
+      .notNull()
+      .references(() => plans.id, { onDelete: "cascade" }),
+    mealId: text("meal_id").notNull(),
+    mealName: text("meal_name").notNull(),
+    /** Dia em São Paulo. */
+    date: date("date").notNull(),
+    status: checkinStatus("status").notNull(),
+    note: varchar("note", { length: 280 }).notNull().default(""),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    uniqueIndex("check_ins_patient_date_meal_key").on(t.patientId, t.date, t.mealId),
+    index("check_ins_patient_date_idx").on(t.patientId, t.date),
+  ],
+).enableRLS();
+
+/** Registro de importações de pacientes. O arquivo não é guardado. */
+export const patientImports = pgTable("patient_imports", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  nutritionistId: uuid("nutritionist_id")
+    .notNull()
+    .references(() => nutritionists.userId, { onDelete: "cascade" }),
+  fileName: text("file_name").notNull(),
+  totalRows: integer("total_rows").notNull(),
+  acceptedRows: integer("accepted_rows").notNull(),
+  rejectedRows: integer("rejected_rows").notNull(),
+  createdAt: createdAt(),
+}).enableRLS();
+
+/**
+ * Trilha de auditoria. Sem FK em ator e paciente: o registro sobrevive à exclusão.
+ * `metadata` guarda só ids e contagens, nunca dado clínico.
+ */
+export const auditEvents = pgTable(
+  "audit_events",
+  {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    actorUserId: uuid("actor_user_id"),
+    actorArea: appArea("actor_area"),
+    action: text("action").notNull(),
+    resourceType: text("resource_type"),
+    resourceId: text("resource_id"),
+    patientId: uuid("patient_id"),
+    metadata: jsonb("metadata").$type<Record<string, unknown>>().notNull().default({}),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("audit_events_patient_created_idx").on(t.patientId, t.createdAt),
+    index("audit_events_actor_created_idx").on(t.actorUserId, t.createdAt),
+  ],
+).enableRLS();
+
 export type Profile = typeof profiles.$inferSelect;
+export type NewProfile = typeof profiles.$inferInsert;
 export type Food = typeof foods.$inferSelect;
 export type NewFood = typeof foods.$inferInsert;
+export type NutritionistRow = typeof nutritionists.$inferSelect;
+export type NewNutritionistRow = typeof nutritionists.$inferInsert;
+export type PatientRow = typeof patients.$inferSelect;
+export type NewPatientRow = typeof patients.$inferInsert;
+export type InviteRow = typeof invites.$inferSelect;
+export type NewInviteRow = typeof invites.$inferInsert;
+export type ConsentRow = typeof consents.$inferSelect;
+export type NewConsentRow = typeof consents.$inferInsert;
+export type AnamnesisRow = typeof anamneses.$inferSelect;
+export type NewAnamnesisRow = typeof anamneses.$inferInsert;
+export type AssessmentRow = typeof assessments.$inferSelect;
+export type NewAssessmentRow = typeof assessments.$inferInsert;
+export type PatientGoalRow = typeof patientGoals.$inferSelect;
+export type NewPatientGoalRow = typeof patientGoals.$inferInsert;
+export type HouseholdMeasureRow = typeof householdMeasures.$inferSelect;
+export type NewHouseholdMeasureRow = typeof householdMeasures.$inferInsert;
+export type PlanRow = typeof plans.$inferSelect;
+export type NewPlanRow = typeof plans.$inferInsert;
+export type PlanReadRow = typeof planReads.$inferSelect;
+export type NewPlanReadRow = typeof planReads.$inferInsert;
+export type TemplateRow = typeof templates.$inferSelect;
+export type NewTemplateRow = typeof templates.$inferInsert;
+export type CheckInRow = typeof checkIns.$inferSelect;
+export type NewCheckInRow = typeof checkIns.$inferInsert;
+export type PatientImportRow = typeof patientImports.$inferSelect;
+export type NewPatientImportRow = typeof patientImports.$inferInsert;
+export type AuditEventRow = typeof auditEvents.$inferSelect;
+export type NewAuditEventRow = typeof auditEvents.$inferInsert;
