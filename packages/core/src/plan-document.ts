@@ -13,6 +13,8 @@ export const PLAN_LIMITS = {
   notes: 2000,
   generalNotes: 5000,
   grams: 5000,
+  /** Teto do rascunho: só protege o banco (o construtor bloqueia a publicação acima de 5.000 g). */
+  draftAmount: 1_000_000,
 } as const;
 
 const localId = z.string().min(1).max(64);
@@ -41,9 +43,11 @@ const snapshotSchema = z.object({
  * Monta o schema do documento. Publicado: quantidades e gramas > 0 e o snapshot de cada item.
  * Rascunho e modelo: sem snapshot (a chave é removida) e quantidade 0 aceita, porque o construtor
  * grava 0 quando o campo está vazio ou inválido (o item fica fora do total e a publicação bloqueia).
+ * Acima de 5.000 g o rascunho também salva (o item fica fora do total e a publicação bloqueia).
  */
 function contentSchema(kind: "published" | "draft") {
-  const amount = kind === "published" ? z.number().positive().max(PLAN_LIMITS.grams) : z.number().min(0).max(PLAN_LIMITS.grams);
+  const amount =
+    kind === "published" ? z.number().positive().max(PLAN_LIMITS.grams) : z.number().min(0).max(PLAN_LIMITS.draftAmount);
   const rowShape = {
     id: localId,
     foodId: z.string().min(1).max(64),

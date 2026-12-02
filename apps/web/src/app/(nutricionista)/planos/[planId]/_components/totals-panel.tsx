@@ -8,8 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Meter } from "@/components/ui/meter";
 import { cn } from "@/lib/cn";
 import { fmtDateFull, fmtKcal, fmtNumber } from "@/lib/format";
-import type { ResolvedPlan } from "@/lib/mock/selectors";
-import type { NutrientKey, PlanGoal } from "@/lib/mock/types";
+import type { NutrientKey, PlanGoal, ResolvedPlan } from "@nutrindo/core";
 import { GOAL_TOLERANCE, NUTRIENT_LABELS, compareToGoal } from "@nutrindo/core";
 import { invalidNames, partialText, signed } from "../_lib/plan-view";
 

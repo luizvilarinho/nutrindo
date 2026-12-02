@@ -5,15 +5,15 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tansta
 import { useTRPC } from "@/trpc/client";
 
 /** Lista filtrada e ordenada no servidor. Ao trocar o filtro, mantém a lista anterior até a nova chegar. */
-export function usePatientList(filter: PatientListFilter) {
+export function usePatientList(filter: PatientListFilter, enabled = true) {
   const trpc = useTRPC();
-  return useQuery(trpc.patients.list.queryOptions(filter, { placeholderData: keepPreviousData }));
+  return useQuery(trpc.patients.list.queryOptions(filter, { placeholderData: keepPreviousData, enabled }));
 }
 
 /** Paciente com convite, consentimentos, anamnese, avaliações, metas e o resumo do acompanhamento. */
-export function usePatient(id: string) {
+export function usePatient(id: string | null) {
   const trpc = useTRPC();
-  return useQuery(trpc.patients.get.queryOptions({ id }));
+  return useQuery(trpc.patients.get.queryOptions({ id: id ?? "" }, { enabled: Boolean(id) }));
 }
 
 /**
@@ -22,7 +22,8 @@ export function usePatient(id: string) {
  */
 export function usePatientCount() {
   const trpc = useTRPC();
-  const q = useQuery(trpc.patients.count.queryOptions());
+  // O menu lateral lê em toda tela; criar, importar e ativar invalidam `patients`.
+  const q = useQuery(trpc.patients.count.queryOptions(undefined, { staleTime: 5 * 60 * 1000 }));
   return { total: q.data?.total ?? 0, active: q.data?.active ?? 0, isPending: q.isPending };
 }
 

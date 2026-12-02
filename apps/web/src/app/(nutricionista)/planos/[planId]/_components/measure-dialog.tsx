@@ -6,10 +6,9 @@ import { Dialog } from "@/components/ui/dialog";
 import { Field, Input } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
 import { fmtQuantity } from "@/lib/format";
-import { addHouseholdMeasure, reviewHouseholdMeasure, updateHouseholdMeasure } from "@/lib/mock/actions";
-import { foodsById } from "@/lib/mock/selectors";
-import { getDb, useDb } from "@/lib/mock/store";
-import { MEASURE_NAME_TAKEN, measureNameTaken, parseDecimal, mapRow, withUnit } from "@nutrindo/core";
+import { errorMessage } from "@/lib/api/errors";
+import { useAddMeasure, useReviewMeasure, useUpdateMeasure } from "@/lib/api/foods";
+import { type Food, MEASURE_NAME_TAKEN, measureNameTaken, parseDecimal, mapRow, withUnit } from "@nutrindo/core";
 import type { MeasureRequest } from "./builder-context";
 import { useBuilder } from "./builder-context";
 
@@ -38,10 +37,13 @@ export function MeasureDialog({ request, onClose }: { request: MeasureRequest | 
 }
 
 function MeasureForm({ request, onClose }: { request: MeasureRequest; onClose: () => void }) {
-  const db = useDb();
-  const { edit } = useBuilder();
+  const { edit, foods, rememberFoods, measureChange } = useBuilder();
   const toast = useToast();
-  const food = foodsById(db).get(request.foodId);
+  const addMeasure = useAddMeasure();
+  const updateMeasure = useUpdateMeasure();
+  const reviewMeasure = useReviewMeasure();
+  const [saving, setSaving] = useState(false);
+  const food = foods.get(request.foodId);
   const existing = request.measureId ? food?.measures.find((m) => m.id === request.measureId) : undefined;
   // Nome e plural aparecem ao criar e ao editar; a conferência mexe só nos gramas.
   const named = !existing || request.editing;
@@ -53,9 +55,9 @@ function MeasureForm({ request, onClose }: { request: MeasureRequest; onClose: (
   if (!food) return <p className="type-body-sm text-text-secondary">Alimento não encontrado no catálogo.</p>;
   if (request.measureId && !existing) return <p className="type-body-sm text-text-secondary">Medida não encontrada neste alimento.</p>;
 
-  function submit(e: React.FormEvent) {
+  async function submit(e: React.FormEvent) {
     e.preventDefault();
-    if (!food) return;
+    if (!food || saving) return;
     const g = parseDecimal(grams);
     const next: typeof errors = {};
     if (named && !label.trim()) next.label = "Informe o nome da medida, como fatia média";
@@ -63,24 +65,40 @@ function MeasureForm({ request, onClose }: { request: MeasureRequest; onClose: (
     if (g == null || Number.isNaN(g) || g < 0.1 || g > 5000) next.grams = "Informe quantos gramas tem esta medida.";
     setErrors(next);
     if (Object.keys(next).length || g == null) return;
-    if (existing && request.editing) {
-      updateHouseholdMeasure(food.id, existing.id, { label, plural, grams: g });
-      toast("Medida atualizada.");
-    } else if (existing) {
-      reviewHouseholdMeasure(food.id, existing.id, g);
-      toast("Medida conferida.");
-    } else {
-      const measureId = addHouseholdMeasure(food.id, { label, plural: plural || label, grams: g });
-      // O db da renderização ainda não tem a medida nova: lê o atual para converter a unidade.
-      const updated = foodsById(getDb()).get(food.id);
-      edit((p) => mapRow(p, request.path, (r) => withUnit(r, updated, measureId)));
-      toast("Medida caseira criada.");
+    setSaving(true);
+    try {
+      if (existing) {
+        // Editar e conferir recalculam os rascunhos no servidor: o construtor grava antes e recarrega depois.
+        const ok = await measureChange(() =>
+          request.editing
+            ? updateMeasure.mutateAsync({ id: existing.id, label: label.trim(), plural: plural.trim(), grams: g })
+            : reviewMeasure.mutateAsync({ id: existing.id, grams: g }),
+        );
+        if (!ok) return;
+        toast(request.editing ? "Medida atualizada." : "Medida conferida.");
+      } else {
+        const { id } = await addMeasure.mutateAsync({ foodId: food.id, label: label.trim(), plural: plural.trim(), grams: g });
+        // A lista de alimentos ainda não tem a medida nova: monta o alimento atualizado para converter a unidade.
+        const updated: Food = {
+          ...food,
+          measures: [...food.measures, { id, label: label.trim(), plural: plural.trim() || label.trim(), grams: g, source: "nutricionista", reviewed: true }],
+        };
+        rememberFoods([updated]);
+        edit((p) => mapRow(p, request.path, (r) => withUnit(r, updated, id)));
+        toast("Medida caseira criada.");
+      }
+      onClose();
+    } catch (err) {
+      const msg = errorMessage(err, "Não foi possível salvar a medida. Tente de novo.");
+      if (msg === MEASURE_NAME_TAKEN) setErrors({ label: msg });
+      else toast(msg, "info");
+    } finally {
+      setSaving(false);
     }
-    onClose();
   }
 
   return (
-    <form onSubmit={submit} noValidate className="flex flex-col gap-4">
+    <form onSubmit={(e) => void submit(e)} noValidate className="flex flex-col gap-4">
       <p className="type-body-sm text-text-secondary">
         Alimento: <span className="font-medium text-text">{food.name}</span>
       </p>
@@ -104,7 +122,7 @@ function MeasureForm({ request, onClose }: { request: MeasureRequest; onClose: (
       </Field>
       <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
         <Button onClick={onClose}>Cancelar</Button>
-        <Button type="submit" variant="primary">
+        <Button type="submit" variant="primary" disabled={saving}>
           {named ? "Salvar medida" : "Confirmar medida"}
         </Button>
       </div>

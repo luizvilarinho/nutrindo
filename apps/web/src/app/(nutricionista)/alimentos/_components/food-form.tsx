@@ -12,13 +12,12 @@ import { Button, buttonClasses } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { Field, Input, Select } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
+import { ErrorState } from "@/components/ui/error-state";
+import { PageSkeleton } from "@/components/ui/skeleton";
+import { errorMessage, isNotFound } from "@/lib/api/errors";
+import { useCreateOwnFood, useFood, useFoodOverview, useUpdateOwnFood } from "@/lib/api/foods";
 import { fmtNutrient } from "@/lib/format";
-import { createOwnFood, updateOwnFood } from "@/lib/mock/actions";
-import { foodsById } from "@/lib/mock/selectors";
-import { useDb } from "@/lib/mock/store";
-import type { Food, NutrientKey } from "@/lib/mock/types";
-import { NUTRIENT_KEYS, fieldErrors, foodSchema, measureSchema, parseDecimal } from "@nutrindo/core";
-import { foodGroups } from "../_lib/food-groups";
+import { type Food, NUTRIENT_KEYS, type NutrientKey, fieldErrors, foodSchema, measureSchema, parseDecimal } from "@nutrindo/core";
 
 type Values = Record<"name" | "group" | "referenceGrams" | NutrientKey, string>;
 /** `id` existe nas medidas já salvas (edição): mantém a referência dos itens de plano. */
@@ -63,17 +62,28 @@ type Props = { foodId?: string; initialName?: string };
 
 /** Página de cadastro (sem `foodId`) ou edição de alimento próprio. */
 export function FoodFormPage({ foodId, initialName = "" }: Props) {
-  const db = useDb();
-  const food = foodId ? (foodsById(db).get(foodId) ?? null) : null;
+  const query = useFood(foodId ?? null);
+  const overview = useFoodOverview();
 
-  if (foodId && !food) {
+  if (foodId && isNotFound(query.error)) {
     return (
       <PageContainer>
         <NotFoundState title="Alimento não encontrado" description="Ele pode ter sido excluído." backHref="/alimentos" backLabel="Voltar para Alimentos" />
       </PageContainer>
     );
   }
+  if ((foodId && query.isPending) || overview.isPending) return <PageSkeleton />;
+  if ((foodId && query.isError) || overview.isError) {
+    return (
+      <PageContainer>
+        <Card>
+          <ErrorState onRetry={() => (overview.isError ? overview.refetch() : query.refetch())} />
+        </Card>
+      </PageContainer>
+    );
+  }
 
+  const food = foodId ? (query.data?.food ?? null) : null;
   const title = food ? "Editar alimento" : "Novo alimento próprio";
   const breadcrumb = food
     ? [{ label: "Alimentos", href: "/alimentos" }, { label: food.name, href: `/alimentos/${food.id}` }, { label: "Editar" }]
@@ -96,7 +106,7 @@ export function FoodFormPage({ foodId, initialName = "" }: Props) {
             Para usar valores diferentes, cadastre um alimento próprio. Medidas caseiras podem ser adicionadas na página do alimento.
           </Alert>
         ) : (
-          <FoodForm key={food?.id ?? "novo"} food={food} initialName={initialName} groups={foodGroups(db.foods)} />
+          <FoodForm key={food?.id ?? "novo"} food={food} initialName={initialName} groups={overview.data.groups} />
         )}
       </div>
     </PageContainer>
@@ -113,6 +123,9 @@ function FoodForm({ food, initialName, groups }: { food: Food | null; initialNam
   const [nextKey, setNextKey] = useState(() => (food?.measures.length ?? 0) + 1);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitted, setSubmitted] = useState(false);
+  const createFood = useCreateOwnFood();
+  const updateFood = useUpdateOwnFood();
+  const saving = createFood.isPending || updateFood.isPending;
 
   function validate(v: Values, ms: MeasureRow[]) {
     const out: Record<string, string> = {};
@@ -147,7 +160,8 @@ function FoodForm({ food, initialName, groups }: { food: Food | null; initialNam
     if (submitted) setErrors(validate(values, next).out);
   }
 
-  function submit() {
+  async function submit() {
+    if (saving) return;
     setSubmitted(true);
     const { out, data, parsedMeasures } = validate(values, measures);
     setErrors(out);
@@ -161,14 +175,14 @@ function FoodForm({ food, initialName, groups }: { food: Food | null; initialNam
       const m = parsedMeasures[i];
       return m ? [{ ...m, id: row.id }] : [];
     });
-    if (food) {
-      updateOwnFood(food.id, { ...data, measures: measureInputs });
-      router.push(`/alimentos/${food.id}`);
-    } else {
-      const id = createOwnFood({ ...data, measures: measureInputs });
+    const input = { ...data, name: data.name.slice(0, 120), measures: measureInputs };
+    try {
+      const { id } = food ? await updateFood.mutateAsync({ id: food.id, data: input }) : await createFood.mutateAsync(input);
       router.push(`/alimentos/${id}`);
+      toast("Alimento salvo.");
+    } catch (e) {
+      toast(errorMessage(e, "Não foi possível salvar. Tente de novo."), "info");
     }
-    toast("Alimento salvo.");
   }
 
   const ref = parseDecimal(values.referenceGrams);
@@ -186,7 +200,7 @@ function FoodForm({ food, initialName, groups }: { food: Food | null; initialNam
       className="flex flex-col gap-6"
       onSubmit={(e) => {
         e.preventDefault();
-        submit();
+        void submit();
       }}
     >
       <Card>
@@ -289,8 +303,8 @@ function FoodForm({ food, initialName, groups }: { food: Food | null; initialNam
         <Link href={food ? `/alimentos/${food.id}` : "/alimentos"} className={buttonClasses("secondary")}>
           Cancelar
         </Link>
-        <Button variant="primary" type="submit">
-          {food ? "Salvar alterações" : "Salvar alimento"}
+        <Button variant="primary" type="submit" disabled={saving}>
+          {saving ? "Salvando…" : food ? "Salvar alterações" : "Salvar alimento"}
         </Button>
       </div>
     </form>

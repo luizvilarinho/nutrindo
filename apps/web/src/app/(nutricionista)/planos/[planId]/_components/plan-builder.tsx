@@ -3,7 +3,7 @@
 import { Eye, FileText, MessageCircle, Plus } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { DraftGoalDialog, draftGoalChoice } from "@/components/domain/draft-goal-dialog";
 import { NotFoundState } from "@/components/domain/not-found-state";
 import { PlanStatusBadge } from "@/components/domain/plan-status-badge";
@@ -16,19 +16,36 @@ import { Card } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Dialog } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
+import { ErrorState } from "@/components/ui/error-state";
 import { Field, Textarea } from "@/components/ui/input";
 import { Menu } from "@/components/ui/menu";
+import { PageSkeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/components/ui/toast";
+import { errorMessage, isConflict, isNotFound } from "@/lib/api/errors";
+import { useFoodsMap, useRecentFoods } from "@/lib/api/foods";
+import { usePatient } from "@/lib/api/patients";
+import { useCreateDraftFrom, usePlan, usePublishPlan, useSetPlanGoal, useSyncPlanGoal } from "@/lib/api/plans";
+import { useViewer } from "@/lib/api/viewer";
 import { firstName as firstNameOf, fmtDateFull, fmtDateShort, fmtKcal, fmtNumber, fmtTime } from "@/lib/format";
-import { createDraftFromPlan, syncPlanGoal, updatePlanDraft } from "@/lib/mock/actions";
-import { TACO_CITATION } from "@/lib/mock/seed/foods";
-import { currentGoal, foodsById, getPatient, getPlan, planGoalStatus, resolvePlan } from "@/lib/mock/selectors";
-import { getDb, useDb } from "@/lib/mock/store";
-import type { Food, Plan } from "@/lib/mock/types";
 import { whatsappUrl } from "@/lib/whatsapp";
-import { addBlankMeal, addStandardMeals, isSortedByTime, recentFoodIds, sortMealsByTime } from "@nutrindo/core";
+import {
+  addBlankMeal,
+  addStandardMeals,
+  type Food,
+  type GoalValues,
+  isSortedByTime,
+  mealFoodIds,
+  type Patient,
+  type Plan,
+  planGoalStatus,
+  resolveMeals,
+  sortMealsByTime,
+  TACO_CITATION,
+} from "@nutrindo/core";
+import { currentGoal } from "../../../pacientes/[id]/_lib/patient";
 import { planShare } from "../_lib/share";
-import { BuilderContext, type BuilderCtx, type ConfirmRequest, type MeasureRequest } from "./builder-context";
+import { type ServerDraft, useDraft } from "../_lib/use-draft";
+import { BuilderContext, type BuilderCtx, type ConfirmRequest, type MeasureRequest, type PublishResult } from "./builder-context";
 import { CompositionDialog } from "./composition-dialog";
 import { DayTotals } from "./day-totals";
 import { MealCard } from "./meal-card";
@@ -42,6 +59,9 @@ import { SaveTemplateDialog } from "./save-template-dialog";
 import { TotalsBar } from "./totals-bar";
 import { TotalsPanel } from "./totals-panel";
 
+const SAVE_ERROR = "Não foi possível salvar. Tente de novo.";
+const UNSAVED = "O rascunho tem alterações que não foram salvas. Tente de novo em instantes.";
+
 function scrollToMeal(mealId: string | undefined, focusName = false) {
   if (!mealId) return;
   requestAnimationFrame(() => {
@@ -53,23 +73,10 @@ function scrollToMeal(mealId: string | undefined, focusName = false) {
 
 /** Construtor de plano (rascunho) e versão publicada/arquivada somente leitura. */
 export function PlanBuilder({ planId }: { planId: string }) {
-  const db = useDb();
-  const router = useRouter();
-  const [publishOpen, setPublishOpen] = useState(false);
-  const [template, setTemplate] = useState<{ mealId: string | null } | null>(null);
-  const [previewOpen, setPreviewOpen] = useState(false);
-  const [goalOpen, setGoalOpen] = useState(false);
-  const [compositionOpen, setCompositionOpen] = useState(false);
-  const [mealTplOpen, setMealTplOpen] = useState(false);
-  const [draftGoalOpen, setDraftGoalOpen] = useState(false);
-  const [totalsOpen, setTotalsOpen] = useState(false);
-  const [measure, setMeasure] = useState<MeasureRequest | null>(null);
-  const [confirmReq, setConfirmReq] = useState<ConfirmRequest | null>(null);
-  const toast = useToast();
-  const [goalKept, setGoalKept] = useState(false);
+  const query = usePlan(planId);
+  const patientQuery = usePatient(query.data?.plan.patientId ?? null);
 
-  const plan = getPlan(db, planId);
-  if (!plan) {
+  if (isNotFound(query.error)) {
     return (
       <PageContainer>
         <NotFoundState
@@ -81,46 +88,164 @@ export function PlanBuilder({ planId }: { planId: string }) {
       </PageContainer>
     );
   }
+  if (query.isPending || (query.data && patientQuery.isPending)) return <PageSkeleton />;
+  if (query.isError) {
+    return (
+      <PageContainer>
+        <Card>
+          <ErrorState onRetry={() => query.refetch()} />
+        </Card>
+      </PageContainer>
+    );
+  }
 
-  const patient = getPatient(db, plan.patientId);
-  const readOnly = plan.status !== "rascunho";
-  const foods = foodsById(db);
-  const recent = recentFoodIds(db.plans)
-    .map((id) => foods.get(id))
-    .filter((f): f is Food => Boolean(f && f.status === "ativo"));
-  const resolved = resolvePlan(db, plan);
+  return (
+    <LoadedBuilder
+      key={planId}
+      server={query.data}
+      patient={patientQuery.data?.patient ?? null}
+      reload={async () => (await query.refetch()).data ?? null}
+    />
+  );
+}
+
+type LoadedProps = {
+  server: ServerDraft;
+  patient: Patient | null;
+  /** Busca o plano de novo no servidor. */
+  reload: () => Promise<ServerDraft | null>;
+};
+
+function LoadedBuilder({ server, patient, reload }: LoadedProps) {
+  const planId = server.plan.id;
+  const router = useRouter();
+  const toast = useToast();
+  const draft = useDraft(server);
+  const plan = draft.plan;
+  const viewer = useViewer();
+  const recentQuery = useRecentFoods();
+  const foodIds = useMemo(() => mealFoodIds(plan.meals), [plan.meals]);
+  const fetched = useFoodsMap(foodIds);
+  const [extraFoods, setExtraFoods] = useState<Map<string, Food>>(() => new Map());
+  const createDraftFrom = useCreateDraftFrom();
+  const setGoalMutation = useSetPlanGoal();
+  const syncGoalMutation = useSyncPlanGoal();
+  const publishMutation = usePublishPlan();
+
+  const [publishOpen, setPublishOpen] = useState(false);
+  const [template, setTemplate] = useState<{ mealId: string | null } | null>(null);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [goalOpen, setGoalOpen] = useState(false);
+  const [compositionOpen, setCompositionOpen] = useState(false);
+  const [mealTplOpen, setMealTplOpen] = useState(false);
+  const [draftGoalOpen, setDraftGoalOpen] = useState(false);
+  const [totalsOpen, setTotalsOpen] = useState(false);
+  const [measure, setMeasure] = useState<MeasureRequest | null>(null);
+  const [confirmReq, setConfirmReq] = useState<ConfirmRequest | null>(null);
+  const [goalKept, setGoalKept] = useState(false);
+  const [sessionNoticeClosed, setSessionNoticeClosed] = useState(false);
+
+  // Os da lista do servidor valem mais que os guardados nesta sessão (medidas atualizadas).
+  const foods = useMemo(() => new Map([...extraFoods, ...fetched.map]), [extraFoods, fetched.map]);
+  const rememberFoods = useCallback((list: Food[]) => {
+    setExtraFoods((prev) => {
+      const next = new Map(prev);
+      for (const f of list) next.set(f.id, f);
+      return next;
+    });
+  }, []);
+
+  const nutritionistName = viewer.data?.nutritionist?.name ?? "";
+  const isDraft = plan.status === "rascunho";
+  const locked = draft.state === "conflito" || draft.state === "sessao";
+  const editable = isDraft && !locked;
+  const recent = (recentQuery.data ?? []).filter((f) => f.status === "ativo");
+  const resolved = resolveMeals(foods, plan.meals);
   const patientGoal = patient ? currentGoal(patient) : null;
-  const goalStatus = planGoalStatus(db, plan);
+  const goalStatus = planGoalStatus(plan, patientGoal);
   const goalChanged =
-    !readOnly &&
+    editable &&
     !goalKept &&
     patientGoal !== null &&
     plan.goal !== null &&
     plan.goal.inheritedFromGoalId !== patientGoal.id &&
     (goalStatus === "desatualizada" || goalStatus === "propria");
   // Rascunho sem meta, com o paciente já tendo meta: conta como desatualizado.
-  const goalMissing = !readOnly && !goalKept && patientGoal !== null && plan.goal === null;
+  const goalMissing = editable && !goalKept && patientGoal !== null && plan.goal === null;
 
-  const edit = (recipe: (p: Plan) => Plan) => updatePlanDraft(planId, recipe);
+  const { edit, flush, adopt } = draft;
 
   /** Remove e oferece "Desfazer": volta as refeições de antes da remoção. */
   function remove(recipe: (p: Plan) => Plan, message: string) {
-    const before = getPlan(getDb(), planId)?.meals;
-    edit(recipe);
-    if (before) toast(message, "info", { label: "Desfazer", onAction: () => edit((p) => ({ ...p, meals: before })) });
+    let before = null as Plan["meals"] | null;
+    edit((p) => {
+      before = p.meals;
+      return recipe(p);
+    });
+    const meals = before;
+    if (meals) toast(message, "info", { label: "Desfazer", onAction: () => edit((p) => ({ ...p, meals })) });
+  }
+
+  /** Recarrega do servidor e passa a valer essa versão. */
+  async function reloadAndAdopt() {
+    const fresh = await reload();
+    if (fresh) adopt(fresh);
+  }
+
+  /** Grava o pendente antes de uma operação no servidor; avisa se não deu. */
+  async function flushFirst(): Promise<boolean> {
+    if (await flush()) return true;
+    // Conflito e sessão expirada já aparecem no topo da página.
+    if (draft.state !== "conflito" && draft.state !== "sessao") toast(UNSAVED, "info");
+    return false;
+  }
+
+  async function goalChange(run: (revision: number) => Promise<unknown>): Promise<boolean> {
+    if (!(await flushFirst())) return false;
+    try {
+      await run(draft.revision());
+    } catch (e) {
+      if (isConflict(e)) await reloadAndAdopt();
+      toast(errorMessage(e, SAVE_ERROR), "info");
+      return false;
+    }
+    await reloadAndAdopt();
+    return true;
   }
 
   const ctx: BuilderCtx = {
     planId,
-    readOnly,
+    readOnly: !editable,
     foods,
-    allFoods: db.foods,
     recent,
+    nutritionistName,
+    rememberFoods,
     edit,
     remove,
     openMeasure: setMeasure,
     confirm: setConfirmReq,
     saveMealAsTemplate: (mealId) => setTemplate({ mealId }),
+    flush: flushFirst,
+    measureChange: async (change) => {
+      if (!(await flushFirst())) return false;
+      await change();
+      await reloadAndAdopt();
+      return true;
+    },
+    setGoal: (values: GoalValues | null) => goalChange((revision) => setGoalMutation.mutateAsync({ id: planId, revision, values })),
+    syncGoal: () => goalChange((revision) => syncGoalMutation.mutateAsync({ id: planId, revision })),
+    publish: async (): Promise<PublishResult | null> => {
+      if (!(await flushFirst())) return null;
+      try {
+        const result = await publishMutation.mutateAsync({ id: planId, revision: draft.revision() });
+        if (result.ok) await reloadAndAdopt();
+        return result;
+      } catch (e) {
+        if (isConflict(e)) await reloadAndAdopt();
+        toast(errorMessage(e, "Não foi possível publicar. Tente de novo."), "info");
+        return null;
+      }
+    },
   };
 
   function addMeal() {
@@ -134,16 +259,20 @@ export function PlanBuilder({ planId }: { planId: string }) {
   }
 
   function createDraft(goal: "paciente" | "plano") {
-    const id = createDraftFromPlan(planId, { goal });
-    if (id) router.push(`/planos/${id}`);
+    if (createDraftFrom.isPending) return;
+    createDraftFrom.mutate(
+      { planId, goal },
+      { onSuccess: ({ id }) => router.push(`/planos/${id}`), onError: () => toast(SAVE_ERROR, "info") },
+    );
   }
 
   function startDraft() {
-    if (!plan) return;
     const choice = draftGoalChoice(plan.goal, patientGoal);
     if (choice === "perguntar") setDraftGoalOpen(true);
     else createDraft(choice);
   }
+
+  if (fetched.isPending && fetched.map.size === 0 && extraFoods.size === 0) return <PageSkeleton />;
 
   const goal = plan.goal;
   const goalLine = goal ? (
@@ -154,7 +283,7 @@ export function PlanBuilder({ planId }: { planId: string }) {
   ) : (
     <>
       Sem meta definida
-      {!readOnly && (
+      {editable && (
         <>
           {" · "}
           <button type="button" onClick={() => setGoalOpen(true)} className="font-medium text-primary hover:underline">
@@ -169,6 +298,12 @@ export function PlanBuilder({ planId }: { planId: string }) {
       ? ` · Criado a partir do modelo "${plan.basedOn.name}"`
       : ` · Duplicado de "${plan.basedOn.name}"`
     : "";
+  const saveLine =
+    draft.state === "salvo"
+      ? ` · Alterações salvas automaticamente às ${fmtTime(draft.savedAt)}`
+      : draft.state === "salvando"
+        ? " · Salvando…"
+        : " · Alterações não salvas";
 
   const statusBadge = <PlanStatusBadge status={plan.status === "rascunho" ? "rascunho" : plan.status === "arquivado" ? "arquivado" : "publicado"} />;
   const readBadge =
@@ -183,9 +318,11 @@ export function PlanBuilder({ planId }: { planId: string }) {
     ) : null;
 
   // Versão publicada: link do plano só para acesso ativo; com convite pendente, o link do convite.
-  const share = patient && plan.status === "publicado" ? planShare(patient, db.nutritionist.name) : null;
+  const share = patient && plan.status === "publicado" ? planShare(patient, nutritionistName) : null;
   const shareText = share && (share.kind === "plano" || share.kind === "convite") ? share.text : null;
   const firstName = patient ? firstNameOf(patient.name) : "";
+  // Navegação completa: a sessão expirada não deixa nada em cache.
+  const signInHref = `/entrar?next=${encodeURIComponent(`/planos/${planId}`)}`;
   const openGoalFromTotals = () => {
     setTotalsOpen(false);
     setGoalOpen(true);
@@ -205,7 +342,7 @@ export function PlanBuilder({ planId }: { planId: string }) {
             { label: "Plano" },
           ]}
           title={
-            readOnly ? (
+            !editable ? (
               plan.title
             ) : (
               <input
@@ -229,20 +366,20 @@ export function PlanBuilder({ planId }: { planId: string }) {
           subtitle={
             <>
               {goalLine}
-              {!readOnly && ` · Alterações salvas automaticamente às ${fmtTime(plan.updatedAt)}`}
+              {isDraft && saveLine}
               {basedOn}
             </>
           }
           actions={
             <>
               <div className="hidden sm:block">
-                <Button variant="ghost" onClick={() => setTemplate({ mealId: null })} disabled={plan.meals.length === 0}>
+                <Button variant="ghost" onClick={() => setTemplate({ mealId: null })} disabled={plan.meals.length === 0 || locked}>
                   Salvar como modelo
                 </Button>
               </div>
               <Button onClick={() => setPreviewOpen(true)}>Ver como paciente</Button>
-              {!readOnly && (
-                <Button variant="primary" onClick={() => setPublishOpen(true)}>
+              {isDraft && (
+                <Button variant="primary" onClick={() => setPublishOpen(true)} disabled={locked}>
                   Publicar
                 </Button>
               )}
@@ -250,13 +387,54 @@ export function PlanBuilder({ planId }: { planId: string }) {
           }
         />
 
-        {readOnly && (
+        {draft.state === "conflito" && (
+          <Alert
+            tone="warning"
+            title="Este rascunho foi alterado em outra aba."
+            action={
+              <Button size="sm" onClick={() => void reloadAndAdopt()}>
+                Recarregar
+              </Button>
+            }
+          >
+            As alterações feitas aqui depois disso não foram salvas. Recarregue para continuar com a versão atual.
+          </Alert>
+        )}
+
+        {draft.state === "sessao" && (
+          <Alert
+            tone="warning"
+            title="Sua sessão expirou"
+            action={
+              <a href={signInHref} className={buttonClasses("secondary", "sm")}>
+                Entrar de novo
+              </a>
+            }
+          >
+            As alterações estão guardadas nesta aba. Entre de novo para continuar de onde parou.
+          </Alert>
+        )}
+
+        {draft.state === "erro" && (
+          <Alert
+            tone="danger"
+            action={
+              <Button size="sm" onClick={draft.retry}>
+                Tentar de novo
+              </Button>
+            }
+          >
+            {draft.errorText ?? SAVE_ERROR} As alterações estão guardadas nesta aba.
+          </Alert>
+        )}
+
+        {!isDraft && (
           <Alert
             tone="info"
             action={
               <>
                 {patient?.active && (
-                  <Button size="sm" onClick={startDraft}>
+                  <Button size="sm" onClick={startDraft} disabled={createDraftFrom.isPending}>
                     Criar rascunho a partir desta
                   </Button>
                 )}
@@ -284,7 +462,7 @@ export function PlanBuilder({ planId }: { planId: string }) {
             tone="info"
             action={
               <>
-                <Button size="sm" onClick={() => syncPlanGoal(planId)}>
+                <Button size="sm" onClick={() => void ctx.syncGoal()} disabled={syncGoalMutation.isPending}>
                   Atualizar para a meta atual
                 </Button>
                 <Button size="sm" variant="ghost" onClick={() => setGoalKept(true)}>
@@ -303,7 +481,7 @@ export function PlanBuilder({ planId }: { planId: string }) {
             tone="info"
             action={
               <>
-                <Button size="sm" onClick={() => syncPlanGoal(planId)}>
+                <Button size="sm" onClick={() => void ctx.syncGoal()} disabled={syncGoalMutation.isPending}>
                   Usar a meta atual
                 </Button>
                 <Button size="sm" variant="ghost" onClick={() => setGoalKept(true)}>
@@ -316,12 +494,12 @@ export function PlanBuilder({ planId }: { planId: string }) {
           </Alert>
         )}
 
-        {!readOnly && patient && <PatientAbout patient={patient} />}
+        {isDraft && patient && <PatientAbout patient={patient} />}
 
         {/* Abaixo de 1024px o painel de totais vem depois das refeições, com o resumo fixo no rodapé. */}
         <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
           <div className="flex min-w-0 flex-col gap-6 lg:col-start-1 lg:row-start-1">
-            {!readOnly && plan.meals.length > 1 && !isSortedByTime(plan) && (
+            {editable && plan.meals.length > 1 && !isSortedByTime(plan) && (
               <Alert
                 tone="info"
                 action={
@@ -336,7 +514,7 @@ export function PlanBuilder({ planId }: { planId: string }) {
 
             {resolved.meals.length === 0 ? (
               <Card>
-                {readOnly ? (
+                {!editable ? (
                   <EmptyState compact title="Plano sem refeições" />
                 ) : (
                   <EmptyState
@@ -358,7 +536,7 @@ export function PlanBuilder({ planId }: { planId: string }) {
               resolved.meals.map((m, i) => <MealCard key={m.meal.id} resolved={m} index={i} count={resolved.meals.length} />)
             )}
 
-            {!readOnly && (
+            {editable && (
               <Menu
                 label="Adicionar refeição"
                 text="Adicionar refeição"
@@ -376,7 +554,7 @@ export function PlanBuilder({ planId }: { planId: string }) {
               <h2 id="orientacoes-gerais" className="type-h4">
                 Orientações gerais
               </h2>
-              {readOnly ? (
+              {!editable ? (
                 plan.generalNotes.trim() ? (
                   <p className="break-words whitespace-pre-line type-body text-text-secondary">{plan.generalNotes}</p>
                 ) : (
@@ -399,7 +577,7 @@ export function PlanBuilder({ planId }: { planId: string }) {
             <TotalsPanel
               resolved={resolved}
               goal={plan.goal}
-              readOnly={readOnly}
+              readOnly={!editable}
               onGoal={() => setGoalOpen(true)}
               onComposition={() => setCompositionOpen(true)}
             />
@@ -414,7 +592,7 @@ export function PlanBuilder({ planId }: { planId: string }) {
           embedded
           resolved={resolved}
           goal={plan.goal}
-          readOnly={readOnly}
+          readOnly={!editable}
           onGoal={openGoalFromTotals}
           onComposition={openCompositionFromTotals}
         />
@@ -424,15 +602,14 @@ export function PlanBuilder({ planId }: { planId: string }) {
       <PublishDialog open={publishOpen} onClose={() => setPublishOpen(false)} plan={plan} patient={patient} />
       <SaveTemplateDialog open={template !== null} onClose={() => setTemplate(null)} plan={plan} patient={patient} mealId={template?.mealId ?? null} />
       <PatientPreviewDialog open={previewOpen} onClose={() => setPreviewOpen(false)} plan={plan} patient={patient} />
-      <PlanGoalDialog open={goalOpen} onClose={() => setGoalOpen(false)} plan={plan} patient={patient} readOnly={readOnly} />
+      <PlanGoalDialog open={goalOpen} onClose={() => setGoalOpen(false)} plan={plan} patient={patient} readOnly={!editable} />
       <CompositionDialog open={compositionOpen} onClose={() => setCompositionOpen(false)} resolved={resolved} />
       <MealTemplateDialog
         open={mealTplOpen}
         onClose={() => setMealTplOpen(false)}
-        planId={planId}
-        onAdded={(name) => {
+        onAdded={(name, mealId) => {
           toast(`Refeição adicionada a partir do modelo "${name}".`);
-          scrollToMeal(getPlan(getDb(), planId)?.meals.at(-1)?.id);
+          scrollToMeal(mealId);
         }}
       />
       <DraftGoalDialog
@@ -446,6 +623,21 @@ export function PlanBuilder({ planId }: { planId: string }) {
         }}
       />
       <MeasureDialog request={measure} onClose={() => setMeasure(null)} />
+      <Dialog
+        open={draft.state === "sessao" && !sessionNoticeClosed}
+        onClose={() => setSessionNoticeClosed(true)}
+        size="sm"
+        title="Sua sessão expirou"
+        description="As alterações estão guardadas nesta aba. Entre de novo para continuar de onde parou."
+        footer={
+          <>
+            <Button onClick={() => setSessionNoticeClosed(true)}>Agora não</Button>
+            <a href={signInHref} className={buttonClasses("primary")}>
+              Entrar de novo
+            </a>
+          </>
+        }
+      />
       <ConfirmDialog
         open={confirmReq !== null}
         onClose={() => setConfirmReq(null)}

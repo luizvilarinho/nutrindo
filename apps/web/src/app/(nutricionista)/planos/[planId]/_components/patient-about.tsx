@@ -6,8 +6,8 @@ import { useId, useState } from "react";
 import { Alert } from "@/components/ui/alert";
 import { cn } from "@/lib/cn";
 import { firstName as firstNameOf, fmtDateShort, fmtNumber } from "@/lib/format";
-import { latestAssessment } from "@/lib/mock/selectors";
-import type { Patient } from "@/lib/mock/types";
+import type { Patient } from "@nutrindo/core";
+import { latestAssessment } from "../../../pacientes/[id]/_lib/patient";
 
 /** Restrição informada e diferente de "Nenhuma..." (a anamnese é texto livre). */
 function restrictionOf(patient: Patient): string | null {

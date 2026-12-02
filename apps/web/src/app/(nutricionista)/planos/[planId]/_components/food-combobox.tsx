@@ -4,12 +4,12 @@ import { Search } from "lucide-react";
 import Link from "next/link";
 import { useId, useState, type Ref } from "react";
 import { cn } from "@/lib/cn";
-import { searchFoods } from "@/lib/mock/food-search";
+import { useFoodSearch } from "@/lib/api/foods";
 import { fmtNumber, fmtQuantity } from "@/lib/format";
-import type { Food } from "@/lib/mock/types";
+import { useDebounced } from "@/lib/use-debounced";
+import type { Food } from "@nutrindo/core";
 
 type Props = {
-  foods: Food[];
   /** Alimentos mostrados com a busca vazia ("Usados recentemente"). */
   recent: Food[];
   label: string;
@@ -24,14 +24,19 @@ function firstMeasureText(food: Food): string | null {
 }
 
 /** Busca de alimento com lista navegável por teclado (setas, Enter, Esc). */
-export function FoodCombobox({ foods, recent, label, placeholder, onPick, inputRef }: Props) {
+export function FoodCombobox({ recent, label, placeholder, onPick, inputRef }: Props) {
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const listId = useId();
 
   const trimmed = query.trim();
-  const results = trimmed ? searchFoods(foods, trimmed, { limit: 8 }) : recent;
+  const debounced = useDebounced(trimmed);
+  const search = useFoodSearch(debounced);
+  // Busca no servidor a partir de 2 letras; enquanto digita, mostra o último resultado.
+  const tooShort = trimmed.length < 2;
+  const searching = !tooShort && (debounced !== trimmed || search.isFetching);
+  const results = !trimmed ? recent : tooShort ? [] : (search.data ?? []);
   const showList = open && (results.length > 0 || trimmed !== "");
   const activeIndex = Math.min(active, Math.max(0, results.length - 1));
 
@@ -128,7 +133,12 @@ export function FoodCombobox({ foods, recent, label, placeholder, onPick, inputR
               );
             })}
           </ul>
-          {trimmed && results.length === 0 && (
+          {trimmed && results.length === 0 && (tooShort || searching || search.isError) && (
+            <p className="px-2 py-2 type-body-sm text-text-secondary" aria-live="polite">
+              {tooShort ? "Digite ao menos 2 letras" : searching ? "Buscando…" : "Não foi possível buscar. Tente de novo."}
+            </p>
+          )}
+          {trimmed && results.length === 0 && !tooShort && !searching && !search.isError && (
             <div className="flex flex-col gap-2 px-2 py-2 type-body-sm">
               <p className="text-text-secondary">Nenhum alimento encontrado</p>
               <Link

@@ -10,15 +10,15 @@ import { Button, buttonClasses } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Field, Input, Select } from "@/components/ui/input";
 import { Segmented } from "@/components/ui/segmented";
-import { searchFoods } from "@/lib/mock/food-search";
+import { type FoodSource, type NutrientKey, TACO_CITATION } from "@nutrindo/core";
+import { Card } from "@/components/ui/card";
+import { ErrorState } from "@/components/ui/error-state";
+import { PageSkeleton } from "@/components/ui/skeleton";
+import { useFoodCatalog, useFoodOverview } from "@/lib/api/foods";
 import { fmtNumber, fmtNutrient } from "@/lib/format";
-import { TACO_CITATION } from "@/lib/mock/seed/foods";
-import { useDb } from "@/lib/mock/store";
-import type { FoodSource, NutrientKey } from "@/lib/mock/types";
-import { foodGroups } from "../_lib/food-groups";
+import { useDebounced } from "@/lib/use-debounced";
 import { FoodSourceBadge } from "./food-source-badge";
 
-const LIMIT = 50;
 const NO_GROUP = "__sem-grupo__";
 
 type SourceFilter = "todos" | FoodSource;
@@ -33,27 +33,29 @@ const COLUMNS: { key: NutrientKey; label: string; decimals: number }[] = [
 
 /** Catálogo TACO + alimentos próprios, com busca tolerante, origem e grupo. */
 export function FoodCatalog() {
-  const db = useDb();
   const router = useRouter();
   const [query, setQuery] = useState("");
   const [source, setSource] = useState<SourceFilter>("todos");
   const [group, setGroup] = useState("");
+  const debouncedQuery = useDebounced(query.trim().slice(0, 100));
 
-  const tacoCount = db.foods.filter((f) => f.source === "taco").length;
-  const ownCount = db.foods.filter((f) => f.source === "proprio").length;
-  const pending = db.foods.filter((f) => f.status === "pendente").length;
-
-  const results = searchFoods(db.foods, query, {
+  const overview = useFoodOverview();
+  const catalog = useFoodCatalog({
+    query: debouncedQuery || undefined,
     source: source === "todos" ? undefined : source,
     group: group === "" ? undefined : group === NO_GROUP ? null : group,
   });
-  const shown = results.slice(0, LIMIT);
+
+  const tacoCount = overview.data?.taco ?? 0;
+  const ownCount = overview.data?.own ?? 0;
+  const pending = overview.data?.pending ?? 0;
+  const shown = catalog.data?.pages.flatMap((p) => p.items) ?? [];
+  const total = catalog.data?.pages[0]?.total ?? 0;
   const filtering = query.trim() !== "" || group !== "";
   const newHref = query.trim() ? `/alimentos/novo?nome=${encodeURIComponent(query.trim())}` : "/alimentos/novo";
 
-  return (
-    <PageContainer>
-      <PageHeader
+  const header = (
+    <PageHeader
         title="Alimentos"
         subtitle={
           <span className="tabular-nums">
@@ -67,6 +69,24 @@ export function FoodCatalog() {
           </Link>
         }
       />
+  );
+
+  if (overview.isPending || catalog.isPending) return <PageSkeleton />;
+
+  if (overview.isError || catalog.isError) {
+    return (
+      <PageContainer>
+        {header}
+        <Card>
+          <ErrorState onRetry={() => (overview.isError ? overview.refetch() : catalog.refetch())} />
+        </Card>
+      </PageContainer>
+    );
+  }
+
+  return (
+    <PageContainer>
+      {header}
 
       <div className="flex flex-col gap-4 lg:flex-row lg:items-end">
         <Field label="Buscar alimento" className="flex-1">
@@ -87,7 +107,7 @@ export function FoodCatalog() {
         <Field label="Grupo" className="lg:w-72">
           <Select value={group} onChange={(e) => setGroup(e.target.value)}>
             <option value="">Todos os grupos</option>
-            {foodGroups(db.foods).map((g) => (
+            {overview.data.groups.map((g) => (
               <option key={g} value={g}>
                 {g}
               </option>
@@ -97,7 +117,7 @@ export function FoodCatalog() {
         </Field>
       </div>
 
-      {results.length === 0 ? (
+      {shown.length === 0 ? (
         source === "proprio" && !filtering ? (
           <EmptyState
             title="Nenhum alimento próprio"
@@ -211,19 +231,25 @@ export function FoodCatalog() {
             </table>
           </div>
 
-          <p className="type-body-sm text-text-secondary" aria-live="polite">
-            {results.length > LIMIT ? (
-              <>
-                Mostrando <span className="tabular-nums">{fmtNumber(LIMIT)}</span> de{" "}
-                <span className="tabular-nums">{fmtNumber(results.length)}</span>. Refine a busca para ver outros.
-              </>
-            ) : (
-              <>
-                <span className="tabular-nums">{fmtNumber(results.length)}</span> {results.length === 1 ? "alimento" : "alimentos"}. Valores por
-                100 g.
-              </>
+          <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-center">
+            <p className="type-body-sm text-text-secondary" aria-live="polite">
+              {total > shown.length ? (
+                <>
+                  Mostrando <span className="tabular-nums">{fmtNumber(shown.length)}</span> de{" "}
+                  <span className="tabular-nums">{fmtNumber(total)}</span>. Valores por 100 g.
+                </>
+              ) : (
+                <>
+                  <span className="tabular-nums">{fmtNumber(total)}</span> {total === 1 ? "alimento" : "alimentos"}. Valores por 100 g.
+                </>
+              )}
+            </p>
+            {catalog.hasNextPage && (
+              <Button variant="secondary" onClick={() => catalog.fetchNextPage()} disabled={catalog.isFetchingNextPage}>
+                {catalog.isFetchingNextPage ? "Carregando…" : "Carregar mais"}
+              </Button>
             )}
-          </p>
+          </div>
         </>
       )}
 

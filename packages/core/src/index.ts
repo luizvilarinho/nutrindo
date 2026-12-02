@@ -3,6 +3,7 @@ export * from "./adherence";
 export * from "./csv";
 export * from "./dates";
 export * from "./domain";
+export * from "./foods";
 export * from "./goals";
 export * from "./ids";
 export * from "./in-app-browser";

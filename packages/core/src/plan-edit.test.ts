@@ -13,6 +13,7 @@ import {
   duplicateMeal,
   duplicateMealOption,
   duplicateOption,
+  mealFoodIds,
   moveItem,
   moveMeal,
   moveOption,
@@ -110,5 +111,12 @@ describe("opções da refeição", () => {
     const moved = moveOption(dup, "ml-1", optionId, -1);
     expect(moved.meals[0]!.options.at(-2)!.id).toBe(optionId);
     expect(removeOption(moved, "ml-1", optionId).meals[0]!.options).toHaveLength(2);
+  });
+
+  it("mealFoodIds junta itens, substituições e opções sem repetir", () => {
+    let p = addSubstitution(base(), { mealId: "ml-1", optionId: null, itemId: "it-1" }, createSubstitution(ovo, null));
+    const { plan: withOption, optionId } = addBlankOption(p, "ml-1");
+    p = addItem(withOption, "ml-1", optionId, createItem(arroz));
+    expect(mealFoodIds(p.meals).sort()).toEqual([arroz.id, ovo.id].sort());
   });
 });

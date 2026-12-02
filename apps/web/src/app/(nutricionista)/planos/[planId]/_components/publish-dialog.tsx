@@ -6,13 +6,14 @@ import { useState } from "react";
 import { Alert } from "@/components/ui/alert";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
+import { useToast } from "@/components/ui/toast";
+import { useCreateInvite } from "@/lib/api/invites";
+import { usePlanList } from "@/lib/api/plans";
 import { firstName, fmtDateShort, fmtKcal } from "@/lib/format";
-import { publishPlan, sendInvite } from "@/lib/mock/actions";
-import { accessStatus, planSummary, publishChecks, resolvePlan } from "@/lib/mock/selectors";
-import { useDb } from "@/lib/mock/store";
-import type { Patient, Plan } from "@/lib/mock/types";
+import { accessStatus, type Patient, type Plan, publishChecks, resolveMeals } from "@nutrindo/core";
 import { inviteShareText, planShareText, whatsappUrl } from "@/lib/whatsapp";
 import { planShare, type PlanShare } from "../_lib/share";
+import { useBuilder } from "./builder-context";
 
 type Props = { open: boolean; onClose: () => void; plan: Plan; patient: Patient | null };
 
@@ -51,21 +52,30 @@ function publishedNote(patient: Patient, share: PlanShare): string | null {
 }
 
 function PublishFlow({ onClose, plan, patient }: Props) {
-  const db = useDb();
+  const { foods, nutritionistName, publish: publishDraft } = useBuilder();
+  const toast = useToast();
+  const createInvite = useCreateInvite();
+  const planList = usePlanList(patient?.id ?? null);
   const [step, setStep] = useState<"conferir" | "publicado">("conferir");
   const [copied, setCopied] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
+  const [publishing, setPublishing] = useState(false);
 
-  const check = step === "conferir" ? publishChecks(db, plan.id) : { errors: [], warnings: [] };
+  // Conferência com os dados do construtor; o servidor confere de novo ao publicar.
+  const check = step === "conferir" ? publishChecks(foods, plan) : { errors: [], warnings: [] };
   const blocking = [...check.errors, ...errors.filter((e) => !check.errors.includes(e))];
-  const resolved = resolvePlan(db, plan);
-  const previous = patient ? planSummary(db, patient.id).current : null;
+  const resolved = resolveMeals(foods, plan.meals);
+  const previous = planList.data?.current ?? null;
   const note = patient ? accessNote(patient) : null;
-  const share = patient ? planShare(patient, db.nutritionist.name) : null;
+  const share = patient ? planShare(patient, nutritionistName) : null;
   const shareNote = patient && share ? publishedNote(patient, share) : null;
 
-  function publish() {
-    const result = publishPlan(plan.id);
+  async function publish() {
+    if (publishing) return;
+    setPublishing(true);
+    const result = await publishDraft();
+    setPublishing(false);
+    if (!result) return;
     if (result.ok) setStep("publicado");
     else setErrors(result.errors);
   }
@@ -81,9 +91,24 @@ function PublishFlow({ onClose, plan, patient }: Props) {
 
   /** Gera o convite e abre o WhatsApp com o link (o diálogo passa a mostrar o convite pendente). */
   function inviteAndSend() {
-    if (!patient) return;
-    const token = sendInvite(patient.id, "link");
-    window.open(whatsappUrl(patient.phone, inviteShareText(patient, db.nutritionist.name, token)), "_blank", "noopener,noreferrer");
+    if (!patient || createInvite.isPending) return;
+    // A aba abre já no clique (senão o navegador bloqueia) e recebe o endereço quando o convite existir.
+    const tab = window.open("about:blank", "_blank");
+    if (tab) tab.opener = null;
+    createInvite.mutate(
+      { patientId: patient.id, channel: "link" },
+      {
+        onSuccess: ({ token }) => {
+          const url = whatsappUrl(patient.phone, inviteShareText(patient, nutritionistName, token));
+          if (tab) tab.location.href = url;
+          else window.open(url, "_blank", "noopener,noreferrer");
+        },
+        onError: () => {
+          tab?.close();
+          toast("Não foi possível gerar o convite. Tente de novo.", "info");
+        },
+      },
+    );
   }
 
   const goalKcal = plan.goal?.kcal ?? null;
@@ -91,7 +116,7 @@ function PublishFlow({ onClose, plan, patient }: Props) {
   // Texto e link a enviar; null quando ainda não há o que enviar (gerar convite ou paciente inativo).
   const message =
     share === null
-      ? { text: planShareText({ name: "" }, db.nutritionist.name), link: `${window.location.origin}/p/plano` }
+      ? { text: planShareText({ name: "" }, nutritionistName), link: `${window.location.origin}/p/plano` }
       : share.kind === "plano" || share.kind === "convite"
         ? share
         : null;
@@ -115,8 +140,8 @@ function PublishFlow({ onClose, plan, patient }: Props) {
         step === "conferir" ? (
           <>
             <Button onClick={onClose}>Cancelar</Button>
-            <Button variant="primary" disabled={blocking.length > 0} onClick={publish}>
-              Publicar plano
+            <Button variant="primary" disabled={blocking.length > 0 || publishing} onClick={() => void publish()}>
+              {publishing ? "Publicando…" : "Publicar plano"}
             </Button>
           </>
         ) : undefined
@@ -133,7 +158,7 @@ function PublishFlow({ onClose, plan, patient }: Props) {
               </a>
             ) : (
               share?.kind === "gerar-convite" && (
-                <Button variant="primary" onClick={inviteAndSend}>
+                <Button variant="primary" onClick={inviteAndSend} disabled={createInvite.isPending}>
                   <MessageCircle aria-hidden="true" className="size-4" />
                   Gerar convite e enviar pelo WhatsApp
                 </Button>

@@ -12,11 +12,8 @@ type TacoRow = {
   fiberG: number | null;
 };
 
-/** Citação obrigatória da TACO (packages/db/data/README.md). */
-export const TACO_CITATION =
-  "Fonte: TACO – Tabela Brasileira de Composição de Alimentos, 4ª edição revisada e ampliada. NEPA-UNICAMP, 2011.";
-
-export const TACO_GROUPS: string[] = Array.from(new Set((tacoFoods as TacoRow[]).map((f) => f.group)));
+/** Citação obrigatória da TACO: fica no core, igual para o mock e a API. */
+export { TACO_CITATION } from "@nutrindo/core";
 
 type MeasureSeed = [label: string, plural: string, grams: number, reviewed?: boolean];
 type Extra = { friendly: string; friendlyPlural?: string; measures: MeasureSeed[] };

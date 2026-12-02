@@ -3,7 +3,7 @@
 // O banco usa enums em inglês; a tradução fica só nos mappers da API.
 import type { AccessStatus } from "./access";
 import type { Adherence } from "./adherence";
-import type { PlanSummary } from "./plan";
+import type { PlanGoalStatus, PlanSummary } from "./plan";
 
 export type NutrientKey = "kcal" | "proteinG" | "carbsG" | "fatG" | "fiberG";
 
@@ -302,6 +302,29 @@ export type Viewer = {
 
 /** Plano sem o documento (listas e resumos). */
 export type PlanHeader = Omit<Plan, "meals" | "generalNotes">;
+
+/** Plano na aba Planos do paciente: sem o documento, com totais e a situação da meta. */
+export type PlanListItem = PlanHeader & {
+  revision: number;
+  mealCount: number;
+  kcal: number;
+  /** Falta energia em algum alimento que soma. */
+  kcalPartial: boolean;
+  goalStatus: PlanGoalStatus;
+};
+
+/** Como começa um rascunho novo: em branco, de um modelo de plano ou cópia de outro plano. */
+export type PlanSource = { kind: "zero" } | { kind: "modelo"; templateId: string } | { kind: "plano"; planId: string };
+
+/** Rascunho na lista de rascunhos do nutricionista (para aplicar um modelo de refeição). */
+export type DraftListItem = {
+  id: string;
+  title: string;
+  updatedAt: string;
+  revision: number;
+  mealCount: number;
+  patient: { id: string; name: string; active: boolean };
+};
 
 /** O que a página do paciente mostra no cabeçalho e no resumo. */
 export type PatientOverview = {

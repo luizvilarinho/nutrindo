@@ -1,7 +1,11 @@
-import type { PlanHeader } from "@nutrindo/core";
+import type { Plan, PlanHeader, PlanStatus } from "@nutrindo/core";
 import type { PlanRow } from "@nutrindo/db";
 
 const STATUS = { draft: "rascunho", published: "publicado", archived: "arquivado" } as const;
+
+export function toDomainPlanStatus(status: PlanRow["status"]): PlanStatus {
+  return STATUS[status];
+}
 
 /** Plano sem o documento (listas e resumos), com a primeira leitura do paciente. */
 export function toDomainPlanHeader(row: Omit<PlanRow, "content" | "nutritionistId" | "revision">, firstOpenedAt: Date | null): PlanHeader {
@@ -18,4 +22,9 @@ export function toDomainPlanHeader(row: Omit<PlanRow, "content" | "nutritionistI
     firstOpenedAt: firstOpenedAt?.toISOString() ?? null,
     basedOn: row.basedOn,
   };
+}
+
+/** Plano com o documento (`meals` e `generalNotes` vêm do `content`). */
+export function toDomainPlan(row: PlanRow, firstOpenedAt: Date | null): Plan {
+  return { ...toDomainPlanHeader(row, firstOpenedAt), meals: row.content.meals, generalNotes: row.content.generalNotes };
 }

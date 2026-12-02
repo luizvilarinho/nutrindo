@@ -5,16 +5,19 @@ import { useRef, useState, type KeyboardEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Field, Textarea } from "@/components/ui/input";
 import type { MenuItem } from "@/components/ui/menu";
-import { duplicateItem, moveItem } from "@/lib/mock/actions";
-import type { ResolvedPlanItem } from "@/lib/mock/selectors";
-import type { Food, Meal, PlanItem } from "@/lib/mock/types";
 import {
+  type Food,
+  type Meal,
+  type PlanItem,
+  type ResolvedPlanItem,
   addItem,
   addSubstitution,
   createItem,
   createSubstitution,
+  duplicateItem,
   mapMeal,
   mapOption,
+  moveItem,
   promoteSubstitution,
   removeItem,
   removeSubstitution,
@@ -40,7 +43,7 @@ type Props = {
 
 /** Itens de uma opção da refeição: tabela, substituições, orientação e linha de adicionar. */
 export function ItemList({ meal, optionId, items, resolved, notes, emptyText, listName }: Props) {
-  const { planId, readOnly, allFoods, recent, edit, remove } = useBuilder();
+  const { readOnly, recent, edit, remove, rememberFoods } = useBuilder();
   const searchRef = useRef<HTMLInputElement>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
   const [subMode, setSubMode] = useState(false);
@@ -56,6 +59,7 @@ export function ItemList({ meal, optionId, items, resolved, notes, emptyText, li
   }
 
   function pick(food: Food) {
+    rememberFoods([food]);
     if (subActive && target) {
       const principal = resolved.find((r) => r.id === target.id);
       const kcal = principal && !principal.invalid ? principal.nutrients.kcal : null;
@@ -86,14 +90,14 @@ export function ItemList({ meal, optionId, items, resolved, notes, emptyText, li
           requestAnimationFrame(focusSearch);
         },
       },
-      { label: "Mover para cima (Alt+↑)", icon: ArrowUp, disabled: index === 0, onSelect: () => moveItem(planId, meal.id, item.id, -1, optionId) },
+      { label: "Mover para cima (Alt+↑)", icon: ArrowUp, disabled: index === 0, onSelect: () => edit((p) => moveItem(p, meal.id, item.id, -1, optionId)) },
       {
         label: "Mover para baixo (Alt+↓)",
         icon: ArrowDown,
         disabled: index === items.length - 1,
-        onSelect: () => moveItem(planId, meal.id, item.id, 1, optionId),
+        onSelect: () => edit((p) => moveItem(p, meal.id, item.id, 1, optionId)),
       },
-      { label: "Duplicar (Ctrl+D)", icon: Copy, onSelect: () => duplicateItem(planId, meal.id, item.id, optionId) },
+      { label: "Duplicar (Ctrl+D)", icon: Copy, onSelect: () => edit((p) => duplicateItem(p, meal.id, item.id, optionId)) },
       {
         label: "Remover",
         icon: Trash2,
@@ -110,10 +114,10 @@ export function ItemList({ meal, optionId, items, resolved, notes, emptyText, li
     return (e: KeyboardEvent<HTMLDivElement>) => {
       if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
         e.preventDefault();
-        moveItem(planId, meal.id, item.id, e.key === "ArrowUp" ? -1 : 1, optionId);
+        edit((p) => moveItem(p, meal.id, item.id, e.key === "ArrowUp" ? -1 : 1, optionId));
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "d") {
         e.preventDefault();
-        duplicateItem(planId, meal.id, item.id, optionId);
+        edit((p) => duplicateItem(p, meal.id, item.id, optionId));
       }
     };
   }
@@ -205,7 +209,6 @@ export function ItemList({ meal, optionId, items, resolved, notes, emptyText, li
           ) : null}
           <div className="flex flex-col gap-2 border-t border-border px-4 py-4 sm:flex-row sm:items-center sm:gap-4 sm:px-6">
             <FoodCombobox
-              foods={allFoods}
               recent={recent}
               inputRef={searchRef}
               label={subActive && target ? `Buscar substituição para ${resolved.find((r) => r.id === target.id)?.name ?? "o item"}` : `Adicionar alimento em ${listName}`}

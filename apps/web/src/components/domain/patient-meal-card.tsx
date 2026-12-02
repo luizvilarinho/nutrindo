@@ -7,8 +7,7 @@ import { Card } from "@/components/ui/card";
 import { Segmented } from "@/components/ui/segmented";
 import { cn } from "@/lib/cn";
 import { fmtGrams, fmtKcal } from "@/lib/format";
-import type { ResolvedItem, ResolvedMeal, ResolvedPlanItem } from "@/lib/mock/selectors";
-import type { CheckInStatus } from "@/lib/mock/types";
+import type { CheckInStatus, ResolvedItem, ResolvedMeal, ResolvedPlanItem } from "@nutrindo/core";
 
 /** Medida caseira primeiro, gramas depois: "1 xícara de macarrão (50 g)". */
 function itemText(item: ResolvedItem): string {

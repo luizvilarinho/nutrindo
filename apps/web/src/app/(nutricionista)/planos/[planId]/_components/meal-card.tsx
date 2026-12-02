@@ -7,9 +7,21 @@ import { Badge } from "@/components/ui/badge";
 import { Menu, type MenuItem } from "@/components/ui/menu";
 import { cn } from "@/lib/cn";
 import { fmtKcal, fmtNumber } from "@/lib/format";
-import { duplicateMeal, duplicateMealOption, moveMeal, promoteMealOption } from "@/lib/mock/actions";
-import type { ResolvedMeal, ResolvedOption } from "@/lib/mock/selectors";
-import { type NutrientSum, MAX_EXTRA_OPTIONS, addBlankOption, duplicateOption, mapMeal, moveOption, removeMeal, removeOption } from "@nutrindo/core";
+import type { ResolvedMeal, ResolvedOption } from "@nutrindo/core";
+import {
+  type NutrientSum,
+  MAX_EXTRA_OPTIONS,
+  addBlankOption,
+  duplicateMeal,
+  duplicateMealOption,
+  duplicateOption,
+  mapMeal,
+  moveMeal,
+  moveOption,
+  promoteMealOption,
+  removeMeal,
+  removeOption,
+} from "@nutrindo/core";
 import { signed } from "../_lib/plan-view";
 import { useBuilder } from "./builder-context";
 import { ItemList } from "./item-list";
@@ -71,21 +83,21 @@ type Props = {
 
 /** Card de uma refeição no construtor (ou na versão publicada, sem edição). */
 export function MealCard({ resolved, index, count }: Props) {
-  const { planId, readOnly, edit, remove: removeWithUndo, confirm, saveMealAsTemplate } = useBuilder();
+  const { readOnly, edit, remove: removeWithUndo, confirm, saveMealAsTemplate } = useBuilder();
   const meal = resolved.meal;
   const hasOptions = meal.options.length > 0;
   const canAddOption = meal.options.length < MAX_EXTRA_OPTIONS;
   const headingId = `meal-${meal.id}-title`;
 
   const menu: MenuItem[] = [
-    { label: "Mover para cima", icon: ArrowUp, disabled: index === 0, onSelect: () => moveMeal(planId, meal.id, -1) },
-    { label: "Mover para baixo", icon: ArrowDown, disabled: index === count - 1, onSelect: () => moveMeal(planId, meal.id, 1) },
-    { label: "Duplicar refeição", icon: Copy, onSelect: () => duplicateMeal(planId, meal.id) },
+    { label: "Mover para cima", icon: ArrowUp, disabled: index === 0, onSelect: () => edit((p) => moveMeal(p, meal.id, -1)) },
+    { label: "Mover para baixo", icon: ArrowDown, disabled: index === count - 1, onSelect: () => edit((p) => moveMeal(p, meal.id, 1)) },
+    { label: "Duplicar refeição", icon: Copy, onSelect: () => edit((p) => duplicateMeal(p, meal.id)) },
     {
       label: "Adicionar opção: duplicar a Opção 1",
       icon: CopyPlus,
       disabled: !canAddOption,
-      onSelect: () => duplicateMealOption(planId, meal.id),
+      onSelect: () => edit((p) => duplicateMealOption(p, meal.id)),
     },
     {
       label: "Adicionar opção em branco",
@@ -224,7 +236,7 @@ type OptionProps = {
 };
 
 function OptionBlock({ option, index, resolved, canAdd, collapsedByDefault, onRemove }: OptionProps) {
-  const { planId, readOnly, edit } = useBuilder();
+  const { readOnly, edit } = useBuilder();
   const [open, setOpen] = useState(!collapsedByDefault || option.items.length === 0);
   const meal = resolved.meal;
   const kcal = option.totals.totals.kcal;
@@ -233,7 +245,7 @@ function OptionBlock({ option, index, resolved, canAdd, collapsedByDefault, onRe
   const bodyId = `${option.option.id}-body`;
 
   const menu: MenuItem[] = [
-    { label: "Tornar principal", icon: Star, onSelect: () => promoteMealOption(planId, meal.id, option.option.id) },
+    { label: "Tornar principal", icon: Star, onSelect: () => edit((p) => promoteMealOption(p, meal.id, option.option.id)) },
     { label: "Duplicar opção", icon: CopyPlus, disabled: !canAdd, onSelect: () => edit((p) => duplicateOption(p, meal.id, option.option.id)) },
     { label: "Mover para cima", icon: ArrowUp, disabled: index === 0, onSelect: () => edit((p) => moveOption(p, meal.id, option.option.id, -1)) },
     {

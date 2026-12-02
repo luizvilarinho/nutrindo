@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { RadioGroup } from "@/components/ui/input";
 import { fmtKcal } from "@/lib/format";
-import type { PatientGoal, PlanGoal } from "@/lib/mock/types";
+import type { PatientGoal, PlanGoal } from "@nutrindo/core";
 
 /**
  * Meta do rascunho criado a partir de um plano: a do plano quando o paciente não tem meta,

@@ -6,8 +6,7 @@ import { MacroLabel } from "@/components/domain/macro-label";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/cn";
 import { fmtNumber } from "@/lib/format";
-import type { ResolvedPlan } from "@/lib/mock/selectors";
-import type { PlanGoal } from "@/lib/mock/types";
+import type { PlanGoal, ResolvedPlan } from "@nutrindo/core";
 import { NUTRIENT_LABELS, compareToGoal } from "@nutrindo/core";
 import { signed } from "../_lib/plan-view";
 

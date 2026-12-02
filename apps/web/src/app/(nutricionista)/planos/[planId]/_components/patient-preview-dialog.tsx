@@ -4,18 +4,15 @@ import { MacroLabel } from "@/components/domain/macro-label";
 import { PatientMealCard } from "@/components/domain/patient-meal-card";
 import { Dialog } from "@/components/ui/dialog";
 import { firstName, fmtDayMonth, fmtKcal, fmtNumber } from "@/lib/format";
-import { resolvePlan } from "@/lib/mock/selectors";
-import { useDb } from "@/lib/mock/store";
-import type { Patient, Plan } from "@/lib/mock/types";
-import { isPartial } from "@nutrindo/core";
+import { isPartial, type Patient, type Plan, resolveMeals } from "@nutrindo/core";
+import { useBuilder } from "./builder-context";
 
 type Props = { open: boolean; onClose: () => void; plan: Plan; patient: Patient | null };
 
 /** "Ver como paciente": o plano numa moldura de celular, como a área do paciente mostra. */
 export function PatientPreviewDialog({ open, onClose, plan, patient }: Props) {
-  const db = useDb();
-  const resolved = resolvePlan(db, plan, { byTime: true });
-  const nutri = db.nutritionist.name;
+  const { foods, nutritionistName: nutri } = useBuilder();
+  const resolved = resolveMeals(foods, plan.meals, { byTime: true });
   const hide = patient?.hideNumbers ?? false;
   const t = resolved.totals.totals;
 

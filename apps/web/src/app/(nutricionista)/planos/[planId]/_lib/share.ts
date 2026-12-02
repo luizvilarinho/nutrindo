@@ -1,6 +1,5 @@
 // O que enviar ao paciente depois de publicar, conforme o acesso dele.
-import { accessStatus } from "@/lib/mock/selectors";
-import type { Patient } from "@/lib/mock/types";
+import { accessStatus, type Patient } from "@nutrindo/core";
 import { inviteShareText, planShareText } from "@/lib/whatsapp";
 
 /**

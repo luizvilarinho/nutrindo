@@ -1,5 +1,5 @@
 import { Archive, CircleCheck, Eye, PencilLine } from "lucide-react";
-import type { PlanListStatus } from "@/lib/mock/selectors";
+import type { PlanListStatus } from "@nutrindo/core";
 import { Badge } from "../ui/badge";
 
 export function PlanStatusBadge({ status }: { status: PlanListStatus | "arquivado" }) {

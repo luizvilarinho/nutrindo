@@ -4,6 +4,8 @@ import { foodsRouter } from "./routers/foods";
 import { healthRouter } from "./routers/health";
 import { invitesRouter } from "./routers/invites";
 import { patientsRouter } from "./routers/patients";
+import { plansRouter } from "./routers/plans";
+import { templatesRouter } from "./routers/templates";
 import { viewerRouter } from "./routers/viewer";
 import { createCallerFactory, createTRPCRouter } from "./trpc";
 
@@ -15,6 +17,8 @@ export const appRouter = createTRPCRouter({
   invites: invitesRouter,
   clinical: clinicalRouter,
   followUp: followUpRouter,
+  templates: templatesRouter,
+  plans: plansRouter,
 });
 
 export type AppRouter = typeof appRouter;

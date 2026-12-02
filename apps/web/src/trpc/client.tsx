@@ -23,7 +23,8 @@ export function TRPCReactProvider({ children }: { children: React.ReactNode }) {
     createTRPCClient<AppRouter>({
       links: [
         loggerLink({ enabled: () => process.env.NODE_ENV === "development" }),
-        httpBatchLink({ url: "/api/trpc", transformer: superjson }),
+        // URL longa vira mais de um pedido (cabeçalho do Node tem limite de 16 KB, com os cookies).
+        httpBatchLink({ url: "/api/trpc", transformer: superjson, maxURLLength: 6000 }),
       ],
     }),
   );

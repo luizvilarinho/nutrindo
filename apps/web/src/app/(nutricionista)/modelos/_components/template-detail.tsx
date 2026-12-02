@@ -10,12 +10,24 @@ import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
+import { ErrorState } from "@/components/ui/error-state";
 import { Menu } from "@/components/ui/menu";
+import { PageSkeleton } from "@/components/ui/skeleton";
+import { isNotFound } from "@/lib/api/errors";
+import { useFoodsMap } from "@/lib/api/foods";
+import { useTemplate } from "@/lib/api/templates";
 import { cn } from "@/lib/cn";
 import { fmtDateFull, fmtGrams, fmtKcal, fmtNumber, fmtNutrient, fmtPercent } from "@/lib/format";
-import type { ResolvedItem, ResolvedMeal, ResolvedPlanItem } from "@/lib/mock/selectors";
-import { useDb } from "@/lib/mock/store";
-import { isPartial, macroPercents, NUTRIENT_LABELS, type NutrientSum } from "@nutrindo/core";
+import {
+  isPartial,
+  macroPercents,
+  mealFoodIds,
+  NUTRIENT_LABELS,
+  type NutrientSum,
+  type ResolvedItem,
+  type ResolvedMeal,
+  type ResolvedPlanItem,
+} from "@nutrindo/core";
 import { summarizeTemplate, TEMPLATE_KIND_LABELS } from "../_lib/template-summary";
 import { TemplateDialogs, type TemplateAction } from "./template-dialogs";
 
@@ -237,12 +249,12 @@ function MealCard({ m }: { m: ResolvedMeal }) {
 
 /** Detalhe somente leitura do modelo (fora nome e descrição). */
 export function TemplateDetail({ templateId }: { templateId: string }) {
-  const db = useDb();
   const router = useRouter();
   const [action, setAction] = useState<TemplateAction | null>(null);
-  const template = db.templates.find((t) => t.id === templateId);
+  const query = useTemplate(templateId);
+  const foods = useFoodsMap(query.data ? mealFoodIds(query.data.meals) : []);
 
-  if (!template) {
+  if (isNotFound(query.error)) {
     return (
       <PageContainer>
         <NotFoundState title="Modelo não encontrado" description="Ele pode ter sido excluído." backHref="/modelos" backLabel="Voltar para Modelos" />
@@ -250,7 +262,19 @@ export function TemplateDetail({ templateId }: { templateId: string }) {
     );
   }
 
-  const s = summarizeTemplate(db, template);
+  if (query.isPending || foods.isPending) return <PageSkeleton />;
+  if (query.isError || foods.isError) {
+    return (
+      <PageContainer>
+        <Card>
+          <ErrorState onRetry={() => (query.isError ? query.refetch() : foods.refetch())} />
+        </Card>
+      </PageContainer>
+    );
+  }
+
+  const template = query.data;
+  const s = summarizeTemplate(foods.map, template);
   const open = (kind: TemplateAction["kind"]) => setAction({ kind, templateId: template.id });
 
   return (
@@ -313,7 +337,13 @@ export function TemplateDetail({ templateId }: { templateId: string }) {
 
       <p className="type-body-sm text-text-tertiary">Usar este modelo cria uma cópia. Alterar a cópia não altera o modelo.</p>
 
-      <TemplateDialogs action={action} onClose={() => setAction(null)} onDeleted={() => router.push("/modelos")} />
+      <TemplateDialogs
+        action={action}
+        template={template}
+        foods={foods.map}
+        onClose={() => setAction(null)}
+        onDeleted={() => router.push("/modelos")}
+      />
     </PageContainer>
   );
 }

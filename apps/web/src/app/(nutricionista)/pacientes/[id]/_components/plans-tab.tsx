@@ -14,19 +14,23 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Dialog } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Field, Input } from "@/components/ui/input";
+import { ErrorState } from "@/components/ui/error-state";
 import { Menu } from "@/components/ui/menu";
+import { Skeleton } from "@/components/ui/skeleton";
+import { useToast } from "@/components/ui/toast";
+import { usePatient, usePatientList } from "@/lib/api/patients";
+import { useCreateDraftFrom, useDeleteDraft, useDuplicatePlan, usePlanList } from "@/lib/api/plans";
+import { useViewer } from "@/lib/api/viewer";
 import { cn } from "@/lib/cn";
-import { matchesText, isPartial } from "@nutrindo/core";
+import { matchesText, type PlanListItem } from "@nutrindo/core";
 import { fmtDateFull, fmtDateShort, fmtKcal, fmtTime } from "@/lib/format";
-import { createDraftFromPlan, deleteDraft, duplicatePlanToPatient } from "@/lib/mock/actions";
-import { currentGoal, getPatient, planGoalStatus, planSummary, resolvePlan } from "@/lib/mock/selectors";
-import { useDb } from "@/lib/mock/store";
-import type { Plan } from "@/lib/mock/types";
 import { planShareText, whatsappUrl } from "@/lib/whatsapp";
+import { currentGoal } from "../_lib/patient";
 
 const HISTORY_PAGE = 5;
+const SAVE_ERROR = "Não foi possível salvar. Tente de novo.";
 
-function ReadBadge({ plan }: { plan: Plan }) {
+function ReadBadge({ plan }: { plan: Pick<PlanListItem, "firstOpenedAt"> }) {
   return plan.firstOpenedAt ? (
     <Badge tone="info" icon={Eye}>
       Lido em {fmtDateShort(plan.firstOpenedAt)}, {fmtTime(plan.firstOpenedAt)}
@@ -53,37 +57,66 @@ function Row({ title, meta, badges, actions }: { title: string; meta: ReactNode;
   );
 }
 
+function TabSkeleton() {
+  return (
+    <div className="flex flex-col gap-4 lg:gap-6" aria-busy="true">
+      <span className="sr-only">Carregando</span>
+      <Skeleton className="h-40 rounded-md" />
+      <Skeleton className="h-32 rounded-md" />
+      <Skeleton className="h-32 rounded-md" />
+    </div>
+  );
+}
+
 export function PlansTab({ patientId }: { patientId: string }) {
-  const db = useDb();
   const router = useRouter();
-  const patient = getPatient(db, patientId);
+  const toast = useToast();
+  const patientQuery = usePatient(patientId);
+  const list = usePlanList(patientId);
+  const viewer = useViewer();
+  const createDraftFrom = useCreateDraftFrom();
+  const removeDraft = useDeleteDraft();
   const [newPlanOpen, setNewPlanOpen] = useState(false);
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [duplicateId, setDuplicateId] = useState<string | null>(null);
   const [goalChoiceId, setGoalChoiceId] = useState<string | null>(null);
   const [showAllHistory, setShowAllHistory] = useState(false);
-  if (!patient) return null;
 
-  const { current, drafts, history } = planSummary(db, patient.id);
+  // O layout do paciente já trata "não encontrado" e falha ao carregar o paciente.
+  if (!patientQuery.data) return patientQuery.isPending ? <TabSkeleton /> : null;
+  if (list.isPending) return <TabSkeleton />;
+  if (list.isError) {
+    return (
+      <Card>
+        <ErrorState compact onRetry={() => list.refetch()} />
+      </Card>
+    );
+  }
+
+  const { patient } = patientQuery.data;
+  const { current, drafts, history } = list.data;
   const goal = currentGoal(patient);
   const toDelete = drafts.find((d) => d.id === deleteId) ?? null;
+  const nutritionistName = viewer.data?.nutritionist?.name ?? "";
 
   function createDraft(planId: string, choice: "paciente" | "plano") {
-    const id = createDraftFromPlan(planId, { goal: choice });
-    if (id) router.push(`/planos/${id}`);
+    if (createDraftFrom.isPending) return;
+    createDraftFrom.mutate(
+      { planId, goal: choice },
+      { onSuccess: ({ id }) => router.push(`/planos/${id}`), onError: () => toast(SAVE_ERROR, "info") },
+    );
   }
 
   /** Novo rascunho a partir de um plano: pergunta qual meta usar quando a do plano difere da atual. */
-  function draftFrom(plan: Plan) {
+  function draftFrom(plan: PlanListItem) {
     const choice = draftGoalChoice(plan.goal, goal);
     if (choice === "perguntar") setGoalChoiceId(plan.id);
     else createDraft(plan.id, choice);
   }
-  const goalChoicePlan = goalChoiceId ? (db.plans.find((p) => p.id === goalChoiceId) ?? null) : null;
+  const goalChoicePlan = goalChoiceId ? ([current, ...history].find((p) => p?.id === goalChoiceId) ?? null) : null;
 
-  const kcalLine = (plan: Plan) => {
-    const totals = resolvePlan(db, plan).totals;
-    const kcal = `${fmtKcal(totals.totals.kcal)}${isPartial(totals.missing, "kcal") ? " (parcial)" : ""}`;
+  const kcalLine = (plan: PlanListItem) => {
+    const kcal = `${fmtKcal(plan.kcal)}${plan.kcalPartial ? " (parcial)" : ""}`;
     return plan.goal ? `${kcal} · meta ${fmtKcal(plan.goal.kcal)}` : `${kcal} · sem meta`;
   };
 
@@ -132,7 +165,7 @@ export function PlansTab({ patientId }: { patientId: string }) {
                 {current.title}
               </span>
               <span className="type-body-sm tabular-nums text-text-secondary">
-                Publicado em {fmtDateFull(current.publishedAt ?? current.updatedAt)} · {current.meals.length} refeições
+                Publicado em {fmtDateFull(current.publishedAt ?? current.updatedAt)} · {current.mealCount} refeições
               </span>
               <span className="type-body-sm tabular-nums text-text-secondary">{kcalLine(current)}</span>
               <div className="flex flex-wrap gap-2">
@@ -150,7 +183,7 @@ export function PlansTab({ patientId }: { patientId: string }) {
                 </Link>
               </span>
               <a
-                href={whatsappUrl(patient.phone, planShareText(patient, db.nutritionist.name))}
+                href={whatsappUrl(patient.phone, planShareText(patient, nutritionistName))}
                 target="_blank"
                 rel="noreferrer"
                 className={buttonClasses("secondary")}
@@ -183,7 +216,7 @@ export function PlansTab({ patientId }: { patientId: string }) {
         ) : (
           <ul className="flex flex-col">
             {drafts.map((d) => {
-              const goalStatus = planGoalStatus(db, d);
+              const goalStatus = d.goalStatus;
               return (
                 <Row
                   key={d.id}
@@ -265,7 +298,9 @@ export function PlansTab({ patientId }: { patientId: string }) {
         description={toDelete ? `"${toDelete.title}" será excluído. Isso não pode ser desfeito.` : undefined}
         confirmLabel="Excluir rascunho"
         tone="danger"
-        onConfirm={() => toDelete && deleteDraft(toDelete.id)}
+        onConfirm={() => {
+          if (toDelete) removeDraft.mutate({ id: toDelete.id }, { onError: () => toast(SAVE_ERROR, "info") });
+        }}
       />
       <DuplicateDialog planId={duplicateId} sourcePatientId={patient.id} onClose={() => setDuplicateId(null)} />
       <DraftGoalDialog
@@ -284,11 +319,17 @@ export function PlansTab({ patientId }: { patientId: string }) {
 
 /** Duplicar o plano para outro paciente ativo (busca pelo nome). */
 function DuplicateDialog({ planId, sourcePatientId, onClose }: { planId: string | null; sourcePatientId: string; onClose: () => void }) {
-  const db = useDb();
+  return planId ? <DuplicateDialogOpen planId={planId} sourcePatientId={sourcePatientId} onClose={onClose} /> : null;
+}
+
+function DuplicateDialogOpen({ planId, sourcePatientId, onClose }: { planId: string; sourcePatientId: string; onClose: () => void }) {
   const router = useRouter();
+  const toast = useToast();
   const [query, setQuery] = useState("");
   const [target, setTarget] = useState<string | null>(null);
-  const list = db.patients.filter((p) => p.active && p.id !== sourcePatientId && matchesText(p.name, query));
+  const patients = usePatientList({ situation: "ativos", sort: "nome" });
+  const duplicate = useDuplicatePlan();
+  const list = (patients.data?.rows ?? []).filter((p) => p.id !== sourcePatientId && matchesText(p.name, query));
 
   function close() {
     setQuery("");
@@ -297,15 +338,22 @@ function DuplicateDialog({ planId, sourcePatientId, onClose }: { planId: string 
   }
 
   function confirm() {
-    if (!planId || !target) return;
-    const id = duplicatePlanToPatient(planId, target);
-    close();
-    router.push(`/planos/${id}`);
+    if (!target || duplicate.isPending) return;
+    duplicate.mutate(
+      { planId, patientId: target },
+      {
+        onSuccess: ({ id }) => {
+          close();
+          router.push(`/planos/${id}`);
+        },
+        onError: () => toast(SAVE_ERROR, "info"),
+      },
+    );
   }
 
   return (
     <Dialog
-      open={planId !== null}
+      open
       onClose={close}
       title="Duplicar para outro paciente"
       description="O plano entra como rascunho do paciente escolhido, com a meta dele. Revise as orientações antes de publicar."
@@ -315,7 +363,7 @@ function DuplicateDialog({ planId, sourcePatientId, onClose }: { planId: string 
           <Button variant="secondary" onClick={close}>
             Cancelar
           </Button>
-          <Button variant="primary" disabled={!target} onClick={confirm}>
+          <Button variant="primary" disabled={!target || duplicate.isPending} onClick={confirm}>
             Criar rascunho
           </Button>
         </>
@@ -325,7 +373,15 @@ function DuplicateDialog({ planId, sourcePatientId, onClose }: { planId: string 
         <Input type="search" placeholder="Buscar pelo nome" value={query} onChange={(e) => setQuery(e.target.value)} />
       </Field>
       <div className="flex max-h-80 flex-col gap-2 overflow-y-auto">
-        {list.length === 0 && <p className="type-body-sm text-text-secondary">Nenhum paciente ativo encontrado.</p>}
+        {patients.isPending && (
+          <>
+            <span className="sr-only">Carregando</span>
+            <Skeleton className="h-12 rounded-sm" />
+            <Skeleton className="h-12 rounded-sm" />
+          </>
+        )}
+        {patients.isError && <ErrorState compact onRetry={() => patients.refetch()} />}
+        {patients.isSuccess && list.length === 0 && <p className="type-body-sm text-text-secondary">Nenhum paciente ativo encontrado.</p>}
         {list.map((p) => (
           <button
             key={p.id}

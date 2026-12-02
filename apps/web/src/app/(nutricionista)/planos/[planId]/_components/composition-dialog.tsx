@@ -5,8 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { cn } from "@/lib/cn";
 import { fmtGrams, fmtNutrient } from "@/lib/format";
-import type { ResolvedPlan } from "@/lib/mock/selectors";
-import type { NutrientKey } from "@/lib/mock/types";
+import type { NutrientKey, ResolvedPlan } from "@nutrindo/core";
 
 const COLS: { key: NutrientKey; label: string; decimals: number }[] = [
   { key: "kcal", label: "kcal", decimals: 0 },

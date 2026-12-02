@@ -5,7 +5,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent
 import { buttonClasses } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
 import { fmtQuantity } from "@/lib/format";
-import type { HouseholdMeasure } from "@/lib/mock/types";
+import type { HouseholdMeasure } from "@nutrindo/core";
 
 type Props = {
   /** Nome do alimento, para os rótulos acessíveis. */
@@ -19,6 +19,8 @@ type Props = {
   onNew?: () => void;
   onEdit: (measure: HouseholdMeasure) => void;
   onDelete: (measure: HouseholdMeasure) => void;
+  /** Medidas que podem ser editadas e excluídas (as outras só são escolhidas). */
+  canManage?: (measure: HouseholdMeasure) => boolean;
   className?: string;
 };
 
@@ -29,7 +31,7 @@ const OPTION = "[data-unit-option]";
  * O painel abre abaixo e se posiciona pelo ancestral `relative` mais próximo.
  * Esc fecha e devolve o foco, clique ou foco fora fecha, setas navegam entre as opções, Tab chega aos botões.
  */
-export function UnitSelect({ name, measures, value, title, onSelect, onNew, onEdit, onDelete, className }: Props) {
+export function UnitSelect({ name, measures, value, title, onSelect, onNew, onEdit, onDelete, canManage = () => true, className }: Props) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -141,6 +143,8 @@ export function UnitSelect({ name, measures, value, title, onSelect, onNew, onEd
           {measures.map((m) => (
             <div key={m.id} className="flex min-w-0 items-center">
               {option(m.id, m.label, m.grams)}
+              {canManage(m) && (
+                <>
               <button
                 type="button"
                 aria-label={`Editar medida ${m.label}`}
@@ -157,6 +161,8 @@ export function UnitSelect({ name, measures, value, title, onSelect, onNew, onEd
               >
                 <Trash2 aria-hidden="true" className="size-4" />
               </button>
+                </>
+              )}
             </div>
           ))}
           {onNew && (

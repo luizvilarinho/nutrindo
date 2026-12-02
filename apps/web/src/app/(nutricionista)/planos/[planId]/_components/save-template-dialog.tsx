@@ -7,10 +7,11 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Checkbox, Field, Input, Select, Textarea } from "@/components/ui/input";
 import { Segmented } from "@/components/ui/segmented";
-import { normalize, countFoods } from "@nutrindo/core";
-import { saveTemplateFromMeal, saveTemplateFromPlan } from "@/lib/mock/actions";
-import { useDb } from "@/lib/mock/store";
-import type { Meal, Patient, Plan } from "@/lib/mock/types";
+import { useToast } from "@/components/ui/toast";
+import { countFoods, type Meal, normalize, type Patient, type Plan } from "@nutrindo/core";
+import { errorMessage } from "@/lib/api/errors";
+import { useSaveTemplateFromMeal, useSaveTemplateFromPlan, useTemplates } from "@/lib/api/templates";
+import { useBuilder } from "./builder-context";
 
 type Props = {
   open: boolean;
@@ -46,7 +47,11 @@ function guidanceOf(meals: Meal[], generalNotes: string): { where: string; text:
 }
 
 function SaveTemplateFlow({ onClose, plan, patient, mealId: initialMeal }: Props) {
-  const db = useDb();
+  const { flush } = useBuilder();
+  const toast = useToast();
+  const fromPlan = useSaveTemplateFromPlan();
+  const fromMeal = useSaveTemplateFromMeal();
+  const [saving, setSaving] = useState(false);
   const [mode, setMode] = useState<Mode>(initialMeal ? "refeicao" : "plano");
   const [mealId, setMealId] = useState<string>(initialMeal ?? plan.meals[0]?.id ?? "");
   const meal = plan.meals.find((m) => m.id === mealId) ?? null;
@@ -60,7 +65,8 @@ function SaveTemplateFlow({ onClose, plan, patient, mealId: initialMeal }: Props
   const foods = countFoods(meals);
   const guidance = guidanceOf(meals, mode === "plano" ? plan.generalNotes : "");
   const kind = mode === "plano" ? "plano" : "refeicao";
-  const duplicate = name.trim() !== "" && db.templates.some((t) => t.kind === kind && normalize(t.name) === normalize(name));
+  const templates = useTemplates(kind);
+  const duplicate = name.trim() !== "" && (templates.data ?? []).some((t) => normalize(t.name) === normalize(name));
 
   function changeMode(next: Mode) {
     setMode(next);
@@ -72,15 +78,25 @@ function SaveTemplateFlow({ onClose, plan, patient, mealId: initialMeal }: Props
     setName(suggestedName(plan.meals.find((m) => m.id === id)?.name ?? "", patient));
   }
 
-  function save() {
+  async function save() {
+    if (saving) return;
     if (!name.trim()) {
       setError("Informe o nome do modelo");
       return;
     }
-    const options = { name, description, includeGuidance };
-    if (mode === "plano") saveTemplateFromPlan(plan.id, options);
-    else if (meal) saveTemplateFromMeal(plan.id, meal.id, options);
-    setSaved(true);
+    setSaving(true);
+    try {
+      // O modelo é copiado do rascunho gravado: grava antes o que ainda está pendente.
+      if (!(await flush())) return;
+      const options = { planId: plan.id, name: name.slice(0, 80), description: description.slice(0, 140), includeGuidance };
+      if (mode === "plano") await fromPlan.mutateAsync(options);
+      else if (meal) await fromMeal.mutateAsync({ ...options, mealId: meal.id });
+      setSaved(true);
+    } catch (e) {
+      toast(errorMessage(e, "Não foi possível salvar o modelo. Tente de novo."), "info");
+    } finally {
+      setSaving(false);
+    }
   }
 
   return (
@@ -95,8 +111,8 @@ function SaveTemplateFlow({ onClose, plan, patient, mealId: initialMeal }: Props
         ) : (
           <>
             <Button onClick={onClose}>Cancelar</Button>
-            <Button variant="primary" onClick={save} disabled={mode === "refeicao" && !meal}>
-              Salvar modelo
+            <Button variant="primary" onClick={() => void save()} disabled={(mode === "refeicao" && !meal) || saving}>
+              {saving ? "Salvando…" : "Salvar modelo"}
             </Button>
           </>
         )

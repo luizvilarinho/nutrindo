@@ -8,34 +8,42 @@ import { Dialog } from "@/components/ui/dialog";
 import { Field, Input } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
 import { cn } from "@/lib/cn";
-import { matchesText } from "@nutrindo/core";
+import { type Food, matchesText, type Template } from "@nutrindo/core";
+import { Skeleton } from "@/components/ui/skeleton";
+import { errorMessage, isConflict } from "@/lib/api/errors";
+import { useApplyMealTemplate, useDrafts } from "@/lib/api/plans";
+import { useDeleteTemplate, useRenameTemplate, useUpdateTemplateDescription } from "@/lib/api/templates";
 import { fmtDateShort, fmtKcal, fmtNumber } from "@/lib/format";
-import { applyMealTemplateToPlan, deleteTemplate, renameTemplate, updateTemplateDescription } from "@/lib/mock/actions";
-import { getPatient } from "@/lib/mock/selectors";
-import { useDb } from "@/lib/mock/store";
 import { summarizeTemplate } from "../_lib/template-summary";
+
+const SAVE_ERROR = "Não foi possível salvar. Tente de novo.";
 
 export type TemplateAction = { kind: "usar" | "renomear" | "descricao" | "excluir"; templateId: string };
 
 type Props = {
   action: TemplateAction | null;
+  /** O modelo da ação (da lista ou do detalhe). */
+  template: Template | undefined;
+  /** Alimentos dos modelos, para o resumo de energia. */
+  foods: Map<string, Food>;
   onClose: () => void;
   /** Chamado depois de excluir (o detalhe volta para a lista). */
   onDeleted?: () => void;
 };
 
 /** Diálogos das ações de um modelo: usar, renomear, editar descrição e excluir. */
-export function TemplateDialogs({ action, onClose, onDeleted }: Props) {
-  const db = useDb();
+export function TemplateDialogs({ action, template, foods, onClose, onDeleted }: Props) {
   const toast = useToast();
-  const template = action ? db.templates.find((t) => t.id === action.templateId) : undefined;
-  if (!action || !template) return null;
+  const rename = useRenameTemplate();
+  const describe = useUpdateTemplateDescription();
+  const remove = useDeleteTemplate();
+  if (!action || !template || template.id !== action.templateId) return null;
 
   if (action.kind === "usar") {
     return template.kind === "plano" ? (
       <NewPlanDialog open onClose={onClose} templateId={template.id} />
     ) : (
-      <AddMealDialog templateId={template.id} onClose={onClose} />
+      <AddMealDialog template={template} foods={foods} onClose={onClose} />
     );
   }
   if (action.kind === "renomear") {
@@ -47,10 +55,16 @@ export function TemplateDialogs({ action, onClose, onDeleted }: Props) {
         maxLength={80}
         requiredMessage="Informe o nome do modelo"
         onClose={onClose}
-        onSave={(v) => {
-          renameTemplate(template.id, v);
-          toast("Modelo renomeado.");
-        }}
+        saving={rename.isPending}
+        onSave={(v) =>
+          rename.mutateAsync({ id: template.id, name: v }).then(
+            () => toast("Modelo renomeado."),
+            (e: unknown) => {
+              toast(errorMessage(e, SAVE_ERROR), "info");
+              throw e;
+            },
+          )
+        }
       />
     );
   }
@@ -63,10 +77,16 @@ export function TemplateDialogs({ action, onClose, onDeleted }: Props) {
         initial={template.description}
         maxLength={140}
         onClose={onClose}
-        onSave={(v) => {
-          updateTemplateDescription(template.id, v);
-          toast("Descrição salva.");
-        }}
+        saving={describe.isPending}
+        onSave={(v) =>
+          describe.mutateAsync({ id: template.id, description: v }).then(
+            () => toast("Descrição salva."),
+            (e: unknown) => {
+              toast(errorMessage(e, SAVE_ERROR), "info");
+              throw e;
+            },
+          )
+        }
       />
     );
   }
@@ -82,12 +102,20 @@ export function TemplateDialogs({ action, onClose, onDeleted }: Props) {
           <Button onClick={onClose}>Cancelar</Button>
           <Button
             variant="danger"
-            onClick={() => {
-              deleteTemplate(template.id);
-              onClose();
-              onDeleted?.();
-              toast(`Modelo "${template.name}" excluído.`);
-            }}
+            disabled={remove.isPending}
+            onClick={() =>
+              remove.mutate(
+                { id: template.id },
+                {
+                  onSuccess: () => {
+                    onClose();
+                    onDeleted?.();
+                    toast(`Modelo "${template.name}" excluído.`);
+                  },
+                  onError: () => toast(SAVE_ERROR, "info"),
+                },
+              )
+            }
           >
             Excluir modelo
           </Button>
@@ -105,21 +133,23 @@ type TextDialogProps = {
   maxLength: number;
   /** Com mensagem, o campo é obrigatório. */
   requiredMessage?: string;
-  onSave: (value: string) => void;
+  saving: boolean;
+  /** Rejeita se não salvou (o diálogo fica aberto). */
+  onSave: (value: string) => Promise<unknown>;
   onClose: () => void;
 };
 
-function TextDialog({ title, label, hint, initial, maxLength, requiredMessage, onSave, onClose }: TextDialogProps) {
+function TextDialog({ title, label, hint, initial, maxLength, requiredMessage, saving, onSave, onClose }: TextDialogProps) {
   const [value, setValue] = useState(initial);
   const [error, setError] = useState<string | null>(null);
 
   function save() {
+    if (saving) return;
     if (requiredMessage && value.trim() === "") {
       setError(requiredMessage);
       return;
     }
-    onSave(value);
-    onClose();
+    onSave(value).then(onClose, () => undefined);
   }
 
   return (
@@ -131,7 +161,7 @@ function TextDialog({ title, label, hint, initial, maxLength, requiredMessage, o
       footer={
         <>
           <Button onClick={onClose}>Cancelar</Button>
-          <Button variant="primary" type="submit" form="template-text-form">
+          <Button variant="primary" type="submit" form="template-text-form" disabled={saving}>
             Salvar
           </Button>
         </>
@@ -162,30 +192,37 @@ function TextDialog({ title, label, hint, initial, maxLength, requiredMessage, o
 }
 
 /** "Adicionar refeição a um rascunho": a refeição-modelo entra no fim do plano escolhido. */
-function AddMealDialog({ templateId, onClose }: { templateId: string; onClose: () => void }) {
-  const db = useDb();
+function AddMealDialog({ template, foods, onClose }: { template: Template; foods: Map<string, Food>; onClose: () => void }) {
   const router = useRouter();
   const toast = useToast();
   const [planId, setPlanId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [newPlan, setNewPlan] = useState(false);
-  const template = db.templates.find((t) => t.id === templateId);
-  if (!template) return null;
+  const draftsQuery = useDrafts();
+  const apply = useApplyMealTemplate();
 
-  const summary = summarizeTemplate(db, template);
-  const drafts = db.plans
-    .filter((p) => p.status === "rascunho")
-    .map((plan) => ({ plan, patient: getPatient(db, plan.patientId) }))
-    .filter((d) => d.patient?.active)
-    .sort((a, b) => b.plan.updatedAt.localeCompare(a.plan.updatedAt));
-  const shown = drafts.filter((d) => matchesText(d.patient?.name ?? "", query));
+  const summary = summarizeTemplate(foods, template);
+  const drafts = (draftsQuery.data ?? []).filter((d) => d.patient.active);
+  const shown = drafts.filter((d) => matchesText(d.patient.name, query));
 
   function add() {
-    if (!planId) return;
-    applyMealTemplateToPlan(planId, templateId);
-    router.push(`/planos/${planId}`);
-    onClose();
-    toast("Refeição adicionada ao rascunho.");
+    const draft = drafts.find((d) => d.id === planId);
+    if (!draft || apply.isPending) return;
+    apply.mutate(
+      { id: draft.id, revision: draft.revision, templateId: template.id },
+      {
+        onSuccess: () => {
+          router.push(`/planos/${draft.id}`);
+          onClose();
+          toast("Refeição adicionada ao rascunho.");
+        },
+        onError: (e) => {
+          // Rascunho mudou desde a lista: a lista é atualizada e a pessoa tenta de novo.
+          if (isConflict(e)) void draftsQuery.refetch();
+          toast(isConflict(e) ? "O rascunho mudou. Tente de novo." : SAVE_ERROR, "info");
+        },
+      },
+    );
   }
 
   return (
@@ -198,10 +235,12 @@ function AddMealDialog({ templateId, onClose }: { templateId: string; onClose: (
         title={`Adicionar "${template.name}" a um rascunho`}
         description={`${summary.partial ? `${fmtKcal(summary.kcal)} (parcial)` : fmtKcal(summary.kcal)} · ${summary.itemCount} ${summary.itemCount === 1 ? "alimento" : "alimentos"}`}
         footer={
-          drafts.length ? (
+          draftsQuery.isPending ? (
+            <Button onClick={onClose}>Cancelar</Button>
+          ) : drafts.length ? (
             <>
               <Button onClick={onClose}>Cancelar</Button>
-              <Button variant="primary" disabled={!planId} onClick={add}>
+              <Button variant="primary" disabled={!planId || apply.isPending} onClick={add}>
                 Adicionar
               </Button>
             </>
@@ -215,7 +254,20 @@ function AddMealDialog({ templateId, onClose }: { templateId: string; onClose: (
           )
         }
       >
-        {drafts.length === 0 ? (
+        {draftsQuery.isPending ? (
+          <div className="flex flex-col gap-2" aria-busy="true">
+            <span className="sr-only">Carregando</span>
+            <Skeleton className="h-12 rounded-sm" />
+            <Skeleton className="h-12 rounded-sm" />
+          </div>
+        ) : draftsQuery.isError ? (
+          <p role="alert" className="type-body text-text-secondary">
+            Não foi possível carregar os rascunhos.{" "}
+            <Button variant="ghost" size="sm" onClick={() => draftsQuery.refetch()}>
+              Tentar de novo
+            </Button>
+          </p>
+        ) : drafts.length === 0 ? (
           <p className="type-body text-text-secondary">Nenhum rascunho aberto. Refeições-modelo entram em planos em rascunho.</p>
         ) : (
           <>
@@ -228,7 +280,7 @@ function AddMealDialog({ templateId, onClose }: { templateId: string; onClose: (
               </Field>
             )}
             <div className="flex flex-col gap-2" role="group" aria-label="Rascunhos">
-              {shown.map(({ plan, patient }) => {
+              {shown.map((plan) => {
                 const selected = plan.id === planId;
                 return (
                   <button
@@ -241,11 +293,11 @@ function AddMealDialog({ templateId, onClose }: { templateId: string; onClose: (
                       selected ? "border-primary bg-primary-subtle" : "border-border bg-surface hover:bg-surface-muted",
                     )}
                   >
-                    <span className="type-body font-medium text-text">{patient?.name}</span>
+                    <span className="type-body font-medium text-text">{plan.patient.name}</span>
                     <span className="type-body-sm text-text-secondary">
                       {plan.title} · editado em <span className="tabular-nums">{fmtDateShort(plan.updatedAt)}</span> ·{" "}
-                      <span className="tabular-nums">{fmtNumber(plan.meals.length)}</span>{" "}
-                      {plan.meals.length === 1 ? "refeição" : "refeições"}
+                      <span className="tabular-nums">{fmtNumber(plan.mealCount)}</span>{" "}
+                      {plan.mealCount === 1 ? "refeição" : "refeições"}
                     </span>
                   </button>
                 );

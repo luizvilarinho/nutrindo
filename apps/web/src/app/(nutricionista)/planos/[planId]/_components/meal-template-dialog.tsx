@@ -4,25 +4,30 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Field, Input } from "@/components/ui/input";
-import { matchesText, countFoods } from "@nutrindo/core";
+import { Skeleton } from "@/components/ui/skeleton";
+import { cloneMeals, countFoods, matchesText, mealFoodIds, resolveMeals } from "@nutrindo/core";
+import { useFoodsMap } from "@/lib/api/foods";
+import { useTemplates } from "@/lib/api/templates";
 import { fmtGrams, fmtKcal, fmtNumber } from "@/lib/format";
-import { applyMealTemplateToPlan } from "@/lib/mock/actions";
-import { resolveMeals, templatesByKind } from "@/lib/mock/selectors";
-import { useDb } from "@/lib/mock/store";
+import { useBuilder } from "./builder-context";
 
-type Props = { open: boolean; onClose: () => void; planId: string; onAdded: (name: string) => void };
+type Props = { open: boolean; onClose: () => void; onAdded: (name: string, mealId: string | undefined) => void };
 
 export function MealTemplateDialog(props: Props) {
   return props.open ? <MealTemplateFlow {...props} /> : null;
 }
 
 /** "Adicionar refeição de modelo": soma uma cópia da refeição ao fim do rascunho. */
-function MealTemplateFlow({ onClose, planId, onAdded }: Props) {
-  const db = useDb();
+function MealTemplateFlow({ onClose, onAdded }: Props) {
+  const { edit, rememberFoods } = useBuilder();
   const [query, setQuery] = useState("");
   const [openId, setOpenId] = useState<string | null>(null);
-  const all = templatesByKind(db, "refeicao");
+  const templates = useTemplates("refeicao");
+  const all = templates.data ?? [];
+  const foods = useFoodsMap(all.flatMap((t) => mealFoodIds(t.meals)));
   const list = all.filter((t) => matchesText(`${t.name} ${t.description}`, query));
+  const loading = templates.isPending || foods.isPending;
+  const failed = templates.isError || foods.isError;
 
   return (
     <Dialog
@@ -33,7 +38,22 @@ function MealTemplateFlow({ onClose, planId, onAdded }: Props) {
       description="A refeição entra no fim do plano, com o horário do modelo. Nada do que já existe é substituído."
       footer={<Button onClick={onClose}>Cancelar</Button>}
     >
-      {all.length === 0 ? (
+      {loading || failed ? (
+        failed ? (
+          <p role="alert" className="flex flex-wrap items-center gap-2 type-body-sm text-text-secondary">
+            Não foi possível carregar os modelos.
+            <Button variant="ghost" size="sm" onClick={() => (templates.isError ? templates.refetch() : foods.refetch())}>
+              Tentar de novo
+            </Button>
+          </p>
+        ) : (
+          <div className="flex flex-col gap-2" aria-busy="true">
+            <span className="sr-only">Carregando</span>
+            <Skeleton className="h-20 rounded-sm" />
+            <Skeleton className="h-20 rounded-sm" />
+          </div>
+        )
+      ) : all.length === 0 ? (
         <p className="type-body-sm text-text-secondary">
           Nenhum modelo de refeição ainda. No construtor, abra o menu da refeição e escolha Salvar refeição como modelo.
         </p>
@@ -45,7 +65,7 @@ function MealTemplateFlow({ onClose, planId, onAdded }: Props) {
           {list.length === 0 && <p className="type-body-sm text-text-secondary">Nenhum modelo encontrado para &ldquo;{query}&rdquo;.</p>}
           <ul className="flex flex-col gap-2">
             {list.map((t) => {
-              const r = resolveMeals(db, t.meals);
+              const r = resolveMeals(foods.map, t.meals);
               const tt = r.totals.totals;
               const partial = r.totals.missing.kcal.length > 0;
               const expanded = openId === t.id;
@@ -70,8 +90,11 @@ function MealTemplateFlow({ onClose, planId, onAdded }: Props) {
                         size="sm"
                         variant="primary"
                         onClick={() => {
-                          applyMealTemplateToPlan(planId, t.id);
-                          onAdded(t.name);
+                          // Cópia local da refeição (ids novos); o autosave grava no rascunho.
+                          const meals = cloneMeals(t.meals);
+                          rememberFoods(Array.from(foods.map.values()));
+                          edit((p) => ({ ...p, meals: [...p.meals, ...meals] }));
+                          onAdded(t.name, meals.at(-1)?.id);
                           onClose();
                         }}
                       >

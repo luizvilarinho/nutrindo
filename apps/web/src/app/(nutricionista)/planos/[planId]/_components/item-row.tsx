@@ -7,11 +7,18 @@ import { Menu, type MenuItem } from "@/components/ui/menu";
 import { useToast } from "@/components/ui/toast";
 import { cn } from "@/lib/cn";
 import { fmtGrams, fmtNutrient, fmtQuantity } from "@/lib/format";
-import { removeHouseholdMeasure } from "@/lib/mock/actions";
-import { draftMeasureUses, type ResolvedItem } from "@/lib/mock/selectors";
-import { getDb } from "@/lib/mock/store";
-import type { Food, HouseholdMeasure, Substitution } from "@/lib/mock/types";
-import { committedQuantity, withQuantity, withUnit, mapRow, type RowPath } from "@nutrindo/core";
+import { useRemoveMeasure } from "@/lib/api/foods";
+import {
+  committedQuantity,
+  type Food,
+  type HouseholdMeasure,
+  mapRow,
+  type ResolvedItem,
+  type RowPath,
+  type Substitution,
+  withQuantity,
+  withUnit,
+} from "@nutrindo/core";
 import { missingText, signed } from "../_lib/plan-view";
 import { useBuilder } from "./builder-context";
 import { UnitSelect } from "./unit-select";
@@ -49,21 +56,13 @@ function toInput(q: number): string {
   return q > 0 ? String(q).replace(".", ",") : "";
 }
 
-/** Texto da confirmação de "Excluir medida", com quantos itens e substituições de rascunho a usam. */
+/** Texto da confirmação de "Excluir medida" (o uso nos outros rascunhos é contado no servidor). */
 function deleteMeasureText(food: Food, measure: HouseholdMeasure): string {
-  const { items, subs } = draftMeasureUses(getDb(), food.id, measure.id);
-  const total = items + subs;
-  const parts = [
-    items > 0 && `${items} ${items === 1 ? "item" : "itens"}`,
-    subs > 0 && `${subs} ${subs === 1 ? "substituição" : "substituições"}`,
-  ]
-    .filter(Boolean)
-    .join(" e ");
-  const usage = total
-    ? ` Nos rascunhos, ${parts} ${total === 1 ? "usa" : "usam"} esta medida e ${total === 1 ? "passa" : "passam"} a aparecer em gramas, mantendo os gramas atuais.`
-    : "";
-  return `Excluir "${measure.label}" de ${food.name}?${usage} Planos publicados não mudam.`;
+  return `Excluir "${measure.label}" de ${food.name}? Nos rascunhos, os itens com esta medida passam a aparecer em gramas, mantendo os gramas atuais. Planos publicados não mudam.`;
 }
+
+/** Medida da tabela de referência vale para todas as nutricionistas: não é editada nem excluída aqui. */
+export const isOwnMeasure = (m: HouseholdMeasure) => m.source !== "pof";
 
 type QuantityProps = {
   row: Substitution;
@@ -76,8 +75,9 @@ type QuantityProps = {
 
 /** Número + unidade (g ou medida caseira), com a conversão em gramas e o aviso "conferir". */
 function QuantityControl({ row, resolved, path, label, autoFocus, onEnter }: QuantityProps) {
-  const { readOnly, foods, edit, openMeasure, confirm } = useBuilder();
+  const { readOnly, foods, edit, openMeasure, confirm, measureChange } = useBuilder();
   const toast = useToast();
+  const removeMeasure = useRemoveMeasure();
   const food = foods.get(row.foodId);
   const [text, setText] = useState(() => toInput(row.quantity));
   const [prev, setPrev] = useState(row.quantity);
@@ -119,8 +119,10 @@ function QuantityControl({ row, resolved, path, label, autoFocus, onEnter }: Qua
       description: deleteMeasureText(food, m),
       confirmLabel: "Excluir medida",
       onConfirm: () => {
-        const undo = removeHouseholdMeasure(food.id, m.id);
-        toast("Medida excluída.", "info", { label: "Desfazer", onAction: undo });
+        void measureChange(() => removeMeasure.mutateAsync({ id: m.id })).then(
+          (ok) => ok && toast("Medida excluída.", "info"),
+          () => toast("Não foi possível excluir a medida. Tente de novo.", "info"),
+        );
       },
     });
   }
@@ -158,6 +160,7 @@ function QuantityControl({ row, resolved, path, label, autoFocus, onEnter }: Qua
           title={measure ? `${measure.label} (${fmtQuantity(measure.grams)} g)` : undefined}
           onSelect={(id) => edit((p) => mapRow(p, path, (r) => withUnit(r, food, id)))}
           onNew={food ? () => openMeasure({ foodId: row.foodId, path }) : undefined}
+          canManage={isOwnMeasure}
           onEdit={(m) => openMeasure({ foodId: row.foodId, measureId: m.id, editing: true, path })}
           onDelete={askDelete}
         />
@@ -165,6 +168,10 @@ function QuantityControl({ row, resolved, path, label, autoFocus, onEnter }: Qua
       {measure &&
         (measure.reviewed ? (
           <span className="type-caption tabular-nums text-text-tertiary">= {fmtGrams(resolved.grams)}</span>
+        ) : !isOwnMeasure(measure) ? (
+          <span className="type-caption tabular-nums text-warning-text" title="Conversão da tabela de referência, ainda não conferida">
+            ≈ {fmtGrams(resolved.grams)}
+          </span>
         ) : (
           <button
             type="button"

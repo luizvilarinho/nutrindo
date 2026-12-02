@@ -1,6 +1,4 @@
-import { normalize } from "@nutrindo/core";
-import { foodsById, resolveMeals, type ResolvedPlan } from "@/lib/mock/selectors";
-import type { MockDb, PlanItem, Template } from "@/lib/mock/types";
+import { type Food, normalize, type PlanItem, resolveMeals, type ResolvedPlan, type Template } from "@nutrindo/core";
 
 export type TemplateSummary = {
   template: Template;
@@ -24,8 +22,8 @@ export type TemplateSummary = {
 const REMOVED = "Alimento removido do catálogo";
 
 /** Totais e dados de lista de um modelo, com os valores atuais do catálogo. */
-export function summarizeTemplate(db: MockDb, template: Template): TemplateSummary {
-  const resolved = resolveMeals(db, template.meals, { byTime: true });
+export function summarizeTemplate(foods: Map<string, Food>, template: Template): TemplateSummary {
+  const resolved = resolveMeals(foods, template.meals, { byTime: true });
   const { totals, missing } = resolved.totals;
   const names = new Set([...missing.kcal, ...missing.proteinG, ...missing.carbsG, ...missing.fatG]);
   const removed = resolved.meals.flatMap((m) => m.items).filter((i) => !i.found).length;
@@ -34,7 +32,6 @@ export function summarizeTemplate(db: MockDb, template: Template): TemplateSumma
   if (names.size) parts.push(`Sem todos os dados: ${Array.from(names).join(", ")}`);
   if (removed) parts.push(removed === 1 ? "1 alimento não está mais no catálogo" : `${removed} alimentos não estão mais no catálogo`);
 
-  const foods = foodsById(db);
   const foodText: string[] = [];
   const collect = (items: PlanItem[]) => {
     for (const i of items) {

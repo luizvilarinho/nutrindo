@@ -312,7 +312,7 @@ export function promoteMealOption(plan: Plan, mealId: string, optionId: string):
 // ---------- apoio ----------
 
 /** Até `limit` alimentos usados recentemente nos planos (mais recentes primeiro). */
-export function recentFoodIds(plans: Plan[], limit = 5): string[] {
+export function recentFoodIds(plans: Pick<Plan, "meals" | "updatedAt">[], limit = 5): string[] {
   const out: string[] = [];
   const sorted = [...plans].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   for (const p of sorted) {
@@ -329,4 +329,20 @@ export function recentFoodIds(plans: Plan[], limit = 5): string[] {
 /** Nº de alimentos (itens principais e de opções, sem contar substituições). */
 export function countFoods(meals: Meal[]): number {
   return meals.reduce((n, m) => n + m.items.length + m.options.reduce((k, o) => k + o.items.length, 0), 0);
+}
+
+/** Ids dos alimentos das refeições (itens, substituições e opções), sem repetir. */
+export function mealFoodIds(meals: Meal[]): string[] {
+  const ids = new Set<string>();
+  const add = (items: PlanItem[]) => {
+    for (const i of items) {
+      ids.add(i.foodId);
+      for (const s of i.substitutions) ids.add(s.foodId);
+    }
+  };
+  for (const m of meals) {
+    add(m.items);
+    for (const o of m.options) add(o.items);
+  }
+  return Array.from(ids);
 }

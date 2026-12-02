@@ -3,8 +3,7 @@
 import { ChevronUp, TriangleAlert } from "lucide-react";
 import { MacroLabel } from "@/components/domain/macro-label";
 import { fmtNumber } from "@/lib/format";
-import type { ResolvedPlan } from "@/lib/mock/selectors";
-import type { PlanGoal } from "@/lib/mock/types";
+import type { PlanGoal, ResolvedPlan } from "@nutrindo/core";
 
 /**
  * Resumo fixo dos totais abaixo de 1024px ("1.564 / 1.600 kcal · P 119 / 120 g"), acima da navegação inferior.

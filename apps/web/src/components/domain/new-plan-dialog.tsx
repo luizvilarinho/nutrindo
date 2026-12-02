@@ -2,19 +2,21 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { cn } from "@/lib/cn";
-import { matchesText, isPartial } from "@nutrindo/core";
+import { isPartial, matchesText, mealFoodIds, type Meal, type PlanListItem, type PlanSource, resolveMeals } from "@nutrindo/core";
+import { useFoodsMap } from "@/lib/api/foods";
+import { usePatient, usePatientList } from "@/lib/api/patients";
+import { useCreatePlan, usePlan, usePlanList } from "@/lib/api/plans";
+import { useTemplates } from "@/lib/api/templates";
 import { firstName as firstNameOf, fmtDateShort, fmtKcal, fmtNumber } from "@/lib/format";
-import { createPlan, type PlanSource } from "@/lib/mock/actions";
-import { currentGoal, getPatient, getPlan, planSummary, resolveMeals, templatesByKind } from "@/lib/mock/selectors";
-import { useDb } from "@/lib/mock/store";
-import type { Meal, Plan } from "@/lib/mock/types";
 import { Alert } from "../ui/alert";
 import { Avatar, avatarTone } from "../ui/avatar";
 import { Button, buttonClasses } from "../ui/button";
 import { Dialog } from "../ui/dialog";
 import { Field, Input, RadioGroup } from "../ui/input";
+import { Skeleton } from "../ui/skeleton";
+import { useToast } from "../ui/toast";
 import { MacroLabel } from "./macro-label";
 import { PlanStatusBadge } from "./plan-status-badge";
 
@@ -51,15 +53,39 @@ function Choice({ selected, onSelect, children }: { selected: boolean; onSelect:
   );
 }
 
+/** Lista carregando ou com falha, dentro do diálogo. */
+function ListState({ error, onRetry }: { error: boolean; onRetry: () => void }) {
+  if (error) {
+    return (
+      <p role="alert" className="flex flex-wrap items-center gap-2 type-body-sm text-text-secondary">
+        Não foi possível carregar.
+        <Button variant="ghost" size="sm" onClick={onRetry}>
+          Tentar de novo
+        </Button>
+      </p>
+    );
+  }
+  return (
+    <div className="flex flex-col gap-2" aria-busy="true">
+      <span className="sr-only">Carregando</span>
+      <Skeleton className="h-12 rounded-sm" />
+      <Skeleton className="h-12 rounded-sm" />
+      <Skeleton className="h-12 rounded-sm" />
+    </div>
+  );
+}
+
 function signed(n: number, unit: string): string {
   const r = Math.round(n);
   if (r === 0) return `0 ${unit}`;
   return `${r > 0 ? "+" : "−"}${fmtNumber(Math.abs(r))} ${unit}`;
 }
 
+const NO_IDS: string[] = [];
+
 function NewPlanFlow({ onClose, patientId: fixedPatient, templateId: fixedTemplate }: Props) {
-  const db = useDb();
   const router = useRouter();
+  const toast = useToast();
   const [patientId, setPatientId] = useState<string | null>(fixedPatient ?? null);
   const [step, setStep] = useState<Step>(fixedPatient ? (fixedTemplate ? "conferir" : "origem") : "paciente");
   const [origin, setOrigin] = useState<Origin>(fixedTemplate ? "modelo" : "zero");
@@ -68,23 +94,48 @@ function NewPlanFlow({ onClose, patientId: fixedPatient, templateId: fixedTempla
   const [sourcePlanId, setSourcePlanId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
 
-  const patient = patientId ? getPatient(db, patientId) : null;
-  const drafts = patientId ? planSummary(db, patientId).drafts : [];
-  const template = templateId ? (db.templates.find((t) => t.id === templateId) ?? null) : null;
-  const sourcePlan = sourcePlanId ? getPlan(db, sourcePlanId) : null;
-  const sourcePatient = sourcePatientId ? getPatient(db, sourcePatientId) : null;
+  // Cada consulta só roda no passo que precisa dela.
+  const activePatients = usePatientList({ situation: "ativos", sort: "nome" }, step === "paciente");
+  const patientQuery = usePatient(step === "paciente" ? null : patientId);
+  const patientPlans = usePlanList(step === "origem" ? patientId : null);
+  const needsTemplates = origin === "modelo" && step !== "paciente";
+  const templates = useTemplates("plano", needsTemplates);
+  const allPatients = usePatientList({ situation: "todos", sort: "nome" }, origin === "plano" && step !== "paciente");
+  const sourcePlans = usePlanList(origin === "plano" && step === "origem" ? sourcePatientId : null);
+  const sourcePlanQuery = usePlan(origin === "plano" && step === "conferir" ? sourcePlanId : null);
+  const createPlan = useCreatePlan();
+
+  const template = templateId ? (templates.data?.find((t) => t.id === templateId) ?? null) : null;
+  const sourcePlan = sourcePlanQuery.data?.plan ?? null;
+  const reviewMeals: Meal[] = step !== "conferir" ? [] : origin === "modelo" ? (template?.meals ?? []) : (sourcePlan?.meals ?? []);
+  const templateIds = useMemo(
+    () => (needsTemplates && step === "origem" ? (templates.data ?? []).flatMap((t) => mealFoodIds(t.meals)) : NO_IDS),
+    [needsTemplates, step, templates.data],
+  );
+  const foods = useFoodsMap(step === "conferir" ? mealFoodIds(reviewMeals) : templateIds);
+
+  const patient = patientQuery.data?.patient ?? null;
+  const drafts = patientPlans.data?.drafts ?? [];
+  const sourcePatient = sourcePatientId ? (allPatients.data?.rows.find((p) => p.id === sourcePatientId) ?? null) : null;
 
   function create() {
-    if (!patientId) return;
+    if (!patientId || createPlan.isPending) return;
     const source: PlanSource =
       origin === "modelo" && templateId
         ? { kind: "modelo", templateId }
         : origin === "plano" && sourcePlanId
           ? { kind: "plano", planId: sourcePlanId }
           : { kind: "zero" };
-    const id = createPlan({ patientId, source });
-    onClose();
-    router.push(`/planos/${id}`);
+    createPlan.mutate(
+      { patientId, source },
+      {
+        onSuccess: ({ id }) => {
+          onClose();
+          router.push(`/planos/${id}`);
+        },
+        onError: () => toast("Não foi possível criar o plano. Tente de novo.", "info"),
+      },
+    );
   }
 
   function next() {
@@ -102,12 +153,13 @@ function NewPlanFlow({ onClose, patientId: fixedPatient, templateId: fixedTempla
     else if (step === "origem") setStep("paciente");
   }
 
+  const reviewLoading = step === "conferir" && (patientQuery.isPending || foods.isPending || (origin === "modelo" ? templates.isPending : sourcePlanQuery.isPending));
   const canContinue =
     step === "paciente"
       ? Boolean(patientId)
       : step === "origem"
-        ? origin === "zero" || (origin === "modelo" && Boolean(templateId)) || (origin === "plano" && Boolean(sourcePlanId))
-        : true;
+        ? Boolean(patient) && (origin === "zero" || (origin === "modelo" && Boolean(templateId)) || (origin === "plano" && Boolean(sourcePlanId)))
+        : !reviewLoading && Boolean(patient) && (origin === "modelo" ? Boolean(template) : Boolean(sourcePlan));
   const canGoBack = (step === "origem" && !fixedPatient) || (step === "conferir" && !(fixedPatient && fixedTemplate));
   const isLast = step === "conferir" || (step === "origem" && origin === "zero");
 
@@ -116,14 +168,18 @@ function NewPlanFlow({ onClose, patientId: fixedPatient, templateId: fixedTempla
   let body: ReactNode = null;
 
   if (step === "paciente") {
-    const list = db.patients.filter((p) => p.active && matchesText(p.name, query));
+    const list = (activePatients.data?.rows ?? []).filter((p) => matchesText(p.name, query));
     body = (
       <>
         <Field label="Paciente">
           <Input type="search" placeholder="Buscar pelo nome" value={query} onChange={(e) => setQuery(e.target.value)} />
         </Field>
         <div className="flex max-h-80 flex-col gap-2 overflow-y-auto">
-          {list.length === 0 && <p className="type-body-sm text-text-secondary">Nenhum paciente ativo encontrado.</p>}
+          {!activePatients.isSuccess ? (
+            <ListState error={activePatients.isError} onRetry={() => activePatients.refetch()} />
+          ) : (
+            list.length === 0 && <p className="type-body-sm text-text-secondary">Nenhum paciente ativo encontrado.</p>
+          )}
           {list.map((p) => (
             <Choice key={p.id} selected={p.id === patientId} onSelect={() => setPatientId(p.id)}>
               <Avatar name={p.name} size="sm" tone={avatarTone(p.id)} />
@@ -140,12 +196,18 @@ function NewPlanFlow({ onClose, patientId: fixedPatient, templateId: fixedTempla
     );
   }
 
+  if (step !== "paciente" && !patient) {
+    body = <ListState error={patientQuery.isError} onRetry={() => patientQuery.refetch()} />;
+  }
+
   if (step === "origem" && patient) {
-    const planTemplates = templatesByKind(db, "plano").filter((t) => matchesText(`${t.name} ${t.description}`, origin === "modelo" ? query : ""));
-    const withPlans = db.patients.filter(
-      (p) => p.id !== patient.id && db.plans.some((pl) => pl.patientId === p.id) && matchesText(p.name, origin === "plano" ? query : ""),
+    const planTemplates = (templates.data ?? []).filter((t) => matchesText(`${t.name} ${t.description}`, origin === "modelo" ? query : ""));
+    const withPlans = (allPatients.data?.rows ?? []).filter(
+      (p) => p.id !== patient.id && (p.currentPlan !== null || p.hasDraft) && matchesText(p.name, origin === "plano" ? query : ""),
     );
-    const sourcePlans = sourcePatientId ? db.plans.filter((pl) => pl.patientId === sourcePatientId) : [];
+    const plansOfSource: PlanListItem[] = sourcePlans.data
+      ? [...(sourcePlans.data.current ? [sourcePlans.data.current] : []), ...sourcePlans.data.drafts, ...sourcePlans.data.history]
+      : [];
     body = (
       <>
         <p className="type-body-sm text-text-secondary">
@@ -177,7 +239,7 @@ function NewPlanFlow({ onClose, patientId: fixedPatient, templateId: fixedTempla
             { value: "plano", label: "Duplicar plano de outro paciente" },
           ]}
         />
-        {origin === "zero" && !currentGoal(patient) && (
+        {origin === "zero" && patient.goals.length === 0 && (
           <Alert
             tone="info"
             action={
@@ -195,26 +257,32 @@ function NewPlanFlow({ onClose, patientId: fixedPatient, templateId: fixedTempla
               <Input type="search" placeholder="Buscar modelo" value={query} onChange={(e) => setQuery(e.target.value)} />
             </Field>
             <div className="flex max-h-72 flex-col gap-2 overflow-y-auto">
-              {planTemplates.length === 0 && (
-                <p className="type-body-sm text-text-secondary">Nenhum modelo de plano. Crie no construtor, em Salvar como modelo.</p>
+              {!templates.isSuccess || foods.isPending ? (
+                <ListState error={templates.isError || foods.isError} onRetry={() => (templates.isError ? templates.refetch() : foods.refetch())} />
+              ) : (
+                <>
+                  {planTemplates.length === 0 && (
+                    <p className="type-body-sm text-text-secondary">Nenhum modelo de plano. Crie no construtor, em Salvar como modelo.</p>
+                  )}
+                  {planTemplates.map((t) => {
+                    const totals = resolveMeals(foods.map, t.meals).totals;
+                    return (
+                      <Choice key={t.id} selected={t.id === templateId} onSelect={() => setTemplateId(t.id)}>
+                        <span className="flex min-w-0 flex-1 flex-col">
+                          <span className="truncate font-medium" title={t.name}>
+                            {t.name}
+                          </span>
+                          {t.description && <span className="truncate type-body-sm text-text-tertiary">{t.description}</span>}
+                        </span>
+                        <span className="shrink-0 type-body-sm tabular-nums text-text-secondary">
+                          {t.meals.length} refeições · {fmtKcal(totals.totals.kcal)}
+                          {isPartial(totals.missing, "kcal") && " parcial"}
+                        </span>
+                      </Choice>
+                    );
+                  })}
+                </>
               )}
-              {planTemplates.map((t) => {
-                const totals = resolveMeals(db, t.meals).totals;
-                return (
-                  <Choice key={t.id} selected={t.id === templateId} onSelect={() => setTemplateId(t.id)}>
-                    <span className="flex min-w-0 flex-1 flex-col">
-                      <span className="truncate font-medium" title={t.name}>
-                        {t.name}
-                      </span>
-                      {t.description && <span className="truncate type-body-sm text-text-tertiary">{t.description}</span>}
-                    </span>
-                    <span className="shrink-0 type-body-sm tabular-nums text-text-secondary">
-                      {t.meals.length} refeições · {fmtKcal(totals.totals.kcal)}
-                      {isPartial(totals.missing, "kcal") && " parcial"}
-                    </span>
-                  </Choice>
-                );
-              })}
             </div>
           </div>
         )}
@@ -224,7 +292,11 @@ function NewPlanFlow({ onClose, patientId: fixedPatient, templateId: fixedTempla
               <Input type="search" placeholder="Buscar pelo nome" value={query} onChange={(e) => setQuery(e.target.value)} />
             </Field>
             <div className="flex max-h-72 flex-col gap-2 overflow-y-auto">
-              {withPlans.length === 0 && <p className="type-body-sm text-text-secondary">Nenhum outro paciente com plano.</p>}
+              {!allPatients.isSuccess ? (
+                <ListState error={allPatients.isError} onRetry={() => allPatients.refetch()} />
+              ) : (
+                withPlans.length === 0 && <p className="type-body-sm text-text-secondary">Nenhum outro paciente com plano.</p>
+              )}
               {withPlans.map((p) => (
                 <Choice
                   key={p.id}
@@ -261,7 +333,8 @@ function NewPlanFlow({ onClose, patientId: fixedPatient, templateId: fixedTempla
               </Button>
             </div>
             <div className="flex flex-col gap-2">
-              {sourcePlans.map((pl) => (
+              {!sourcePlans.isSuccess && <ListState error={sourcePlans.isError} onRetry={() => sourcePlans.refetch()} />}
+              {plansOfSource.map((pl) => (
                 <Choice key={pl.id} selected={pl.id === sourcePlanId} onSelect={() => setSourcePlanId(pl.id)}>
                   <span className="flex min-w-0 flex-1 flex-col">
                     <span className="truncate font-medium" title={pl.title}>
@@ -269,7 +342,7 @@ function NewPlanFlow({ onClose, patientId: fixedPatient, templateId: fixedTempla
                     </span>
                     <span className="type-body-sm tabular-nums text-text-tertiary">
                       {pl.publishedAt ? `Publicado em ${fmtDateShort(pl.publishedAt)}` : `Editado em ${fmtDateShort(pl.updatedAt)}`} ·{" "}
-                      {fmtKcal(resolveMeals(db, pl.meals).totals.totals.kcal)}
+                      {fmtKcal(pl.kcal)}
                     </span>
                   </span>
                   <PlanStatusBadge status={planBadge(pl)} />
@@ -282,11 +355,15 @@ function NewPlanFlow({ onClose, patientId: fixedPatient, templateId: fixedTempla
     );
   }
 
-  if (step === "conferir" && patient) {
-    const meals: Meal[] = origin === "modelo" ? (template?.meals ?? []) : (sourcePlan?.meals ?? []);
+  if (step === "conferir" && patient && reviewLoading) {
+    body = <ListState error={false} onRetry={() => undefined} />;
+  } else if (step === "conferir" && patient && (origin === "modelo" ? templates.isError || !template : sourcePlanQuery.isError || !sourcePlan)) {
+    body = <ListState error onRetry={() => (origin === "modelo" ? templates.refetch() : sourcePlanQuery.refetch())} />;
+  } else if (step === "conferir" && patient) {
+    const meals = reviewMeals;
     const sourceName = origin === "modelo" ? `Modelo: ${template?.name ?? ""}` : `Plano de origem: ${sourcePlan?.title ?? ""}`;
-    const totals = resolveMeals(db, meals).totals;
-    const goal = currentGoal(patient);
+    const totals = resolveMeals(foods.map, meals).totals;
+    const goal = patient.goals.at(-1) ?? null;
     const firstName = firstNameOf(patient.name);
     const rows: { key: "kcal" | "proteinG" | "carbsG" | "fatG"; value: number; goal: number | null; unit: string }[] = [
       { key: "kcal", value: totals.totals.kcal, goal: goal?.kcal ?? null, unit: "kcal" },
@@ -368,8 +445,8 @@ function NewPlanFlow({ onClose, patientId: fixedPatient, templateId: fixedTempla
               Voltar
             </Button>
           )}
-          <Button variant="primary" onClick={next} disabled={!canContinue}>
-            {isLast ? "Criar rascunho" : "Continuar"}
+          <Button variant="primary" onClick={next} disabled={!canContinue || createPlan.isPending}>
+            {isLast ? (createPlan.isPending ? "Criando…" : "Criar rascunho") : "Continuar"}
           </Button>
         </>
       }
@@ -379,7 +456,7 @@ function NewPlanFlow({ onClose, patientId: fixedPatient, templateId: fixedTempla
   );
 }
 
-function planBadge(plan: Plan) {
+function planBadge(plan: Pick<PlanListItem, "status" | "firstOpenedAt">) {
   if (plan.status === "publicado") return plan.firstOpenedAt ? "publicado" : "nao-lido";
   return plan.status;
 }

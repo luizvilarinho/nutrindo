@@ -16,12 +16,14 @@ import {
   macrosFromGoal,
   roundGoalFiber,
   roundGoalKcal,
+  type GoalValues,
   type MacroDraft,
   parseDecimal,
+  type Patient,
+  type Plan,
 } from "@nutrindo/core";
-import { setPlanGoal, syncPlanGoal } from "@/lib/mock/actions";
-import { currentGoal, latestAssessment } from "@/lib/mock/selectors";
-import type { GoalValues, Patient, Plan } from "@/lib/mock/types";
+import { currentGoal, latestAssessment } from "../../../pacientes/[id]/_lib/patient";
+import { useBuilder } from "./builder-context";
 
 type Props = { open: boolean; onClose: () => void; plan: Plan; patient: Patient | null; readOnly: boolean };
 
@@ -43,6 +45,8 @@ function toText(n: number | null | undefined): string {
 }
 
 function PlanGoalFlow({ onClose, plan, patient, readOnly }: Props) {
+  const { setGoal, syncGoal } = useBuilder();
+  const [saving, setSaving] = useState(false);
   const goal = plan.goal;
   const patientGoal = patient ? currentGoal(patient) : null;
   const inherited = goal?.inheritedFromGoalId ? patient?.goals.find((g) => g.id === goal.inheritedFromGoalId) : undefined;
@@ -64,6 +68,16 @@ function PlanGoalFlow({ onClose, plan, patient, readOnly }: Props) {
     : goal.editedInPlan
       ? "Meta própria deste plano."
       : `Copiada da meta do paciente de ${fmtDateShort(inherited?.createdAt ?? goal.createdAt)}.`;
+
+  /** Grava no servidor; o diálogo só fecha se deu certo (o construtor avisa a falha). */
+  function run(action: () => Promise<boolean>) {
+    if (saving) return;
+    setSaving(true);
+    void action().then((ok) => {
+      setSaving(false);
+      if (ok) onClose();
+    });
+  }
 
   function save() {
     const next: Partial<Record<Key, string>> = {};
@@ -88,8 +102,7 @@ function PlanGoalFlow({ onClose, plan, patient, readOnly }: Props) {
       source: keepFormula ? "formula" : "manual",
       formula: keepFormula ? goal.formula : undefined,
     };
-    setPlanGoal(plan.id, values2);
-    onClose();
+    run(() => setGoal(values2));
   }
 
   if (readOnly) {
@@ -131,7 +144,7 @@ function PlanGoalFlow({ onClose, plan, patient, readOnly }: Props) {
       footer={
         <>
           <Button onClick={onClose}>Cancelar</Button>
-          <Button variant="primary" onClick={save}>
+          <Button variant="primary" onClick={save} disabled={saving}>
             Salvar meta do plano
           </Button>
         </>
@@ -140,11 +153,8 @@ function PlanGoalFlow({ onClose, plan, patient, readOnly }: Props) {
       <p className="type-body-sm text-text-secondary">{origin}</p>
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
         <Button
-          disabled={!patientGoal}
-          onClick={() => {
-            syncPlanGoal(plan.id);
-            onClose();
-          }}
+          disabled={!patientGoal || saving}
+          onClick={() => run(syncGoal)}
         >
           Usar a meta atual do paciente
         </Button>

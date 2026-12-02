@@ -9,10 +9,13 @@ import { Button, buttonClasses } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/input";
 import { cn } from "@/lib/cn";
 import { fmtDateFull, fmtGrams, fmtKcal, fmtNumber, fmtNutrient, fmtPhone } from "@/lib/format";
-import { TACO_CITATION } from "@/lib/mock/seed/foods";
-import { getPatient, getPlan, resolvePlan, type ResolvedItem, type ResolvedPlanItem } from "@/lib/mock/selectors";
-import { useDb } from "@/lib/mock/store";
-import { isPartial, type NutrientSum } from "@nutrindo/core";
+import { Card } from "@/components/ui/card";
+import { ErrorState } from "@/components/ui/error-state";
+import { PageSkeleton } from "@/components/ui/skeleton";
+import { isNotFound } from "@/lib/api/errors";
+import { useFoodsMap } from "@/lib/api/foods";
+import { usePdfData } from "@/lib/api/plans";
+import { isPartial, mealFoodIds, type NutrientSum, resolveMeals, type ResolvedItem, type ResolvedPlanItem, TACO_CITATION } from "@nutrindo/core";
 
 function Estimate({ totals, label }: { totals: NutrientSum; label: string }) {
   const t = totals.totals;
@@ -91,12 +94,12 @@ function OptionBlock({
 
 /** Pré-visualização do plano em folha A4 e impressão pelo navegador (Salvar como PDF). */
 export function PlanPdf({ planId }: { planId: string }) {
-  const db = useDb();
-  const plan = getPlan(db, planId);
-  const patient = plan ? getPatient(db, plan.patientId) : null;
+  const query = usePdfData(planId);
+  // Versão publicada resolve pelos valores congelados; rascunho, pelos atuais do catálogo.
+  const foods = useFoodsMap(query.data ? mealFoodIds(query.data.plan.meals) : []);
   const [numbersChoice, setNumbersChoice] = useState<boolean | null>(null);
 
-  if (!plan) {
+  if (isNotFound(query.error)) {
     return (
       <PageContainer>
         <NotFoundState title="Plano não encontrado" description="Ele pode ter sido excluído." backHref="/pacientes" backLabel="Voltar para Pacientes" />
@@ -104,9 +107,20 @@ export function PlanPdf({ planId }: { planId: string }) {
     );
   }
 
-  const numbers = numbersChoice ?? !(patient?.hideNumbers ?? false);
-  const resolved = resolvePlan(db, plan, { byTime: true });
-  const n = db.nutritionist;
+  if (query.isPending || foods.isPending) return <PageSkeleton />;
+  if (query.isError || foods.isError) {
+    return (
+      <PageContainer>
+        <Card>
+          <ErrorState onRetry={() => (query.isError ? query.refetch() : foods.refetch())} />
+        </Card>
+      </PageContainer>
+    );
+  }
+
+  const { plan, patient, nutritionist: n } = query.data;
+  const numbers = numbersChoice ?? !patient.hideNumbers;
+  const resolved = resolveMeals(foods.map, plan.meals, { byTime: true });
   const contact = [n.phone ? fmtPhone(n.phone) : null, n.email].filter(Boolean).join(" · ");
 
   return (
@@ -136,7 +150,7 @@ export function PlanPdf({ planId }: { planId: string }) {
           </div>
           <div className="flex flex-col sm:text-right print:text-right">
             <span className="type-overline text-text-tertiary">Plano alimentar</span>
-            <span className="type-body font-semibold">{patient?.name ?? "Paciente"}</span>
+            <span className="type-body font-semibold">{patient.name || "Paciente"}</span>
             <span className="type-body-sm tabular-nums text-text-secondary">
               {plan.publishedAt ? `Publicado em ${fmtDateFull(plan.publishedAt)}` : `Rascunho de ${fmtDateFull(plan.updatedAt)}`}
             </span>

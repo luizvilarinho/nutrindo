@@ -1,7 +1,6 @@
 // Textos e cálculos de apresentação do construtor e do PDF.
 import { fmtNumber } from "@/lib/format";
-import type { ResolvedPlan } from "@/lib/mock/selectors";
-import type { NutrientKey } from "@/lib/mock/types";
+import type { NutrientKey, ResolvedPlan } from "@nutrindo/core";
 
 /** "+12 kcal", "−7,2 g", "0 kcal". */
 export function signed(n: number, unit: string, decimals = 0): string {

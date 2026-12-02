@@ -12,8 +12,11 @@ import { useTRPC } from "@/trpc/client";
  */
 export function useViewer({ handlesAuth = false }: { handlesAuth?: boolean } = {}) {
   const trpc = useTRPC();
-  return useQuery(trpc.viewer.me.queryOptions(undefined, handlesAuth ? { meta: { handlesAuth: true } } : {}));
+  // Muda pouco (onboarding e perfil invalidam): não busca de novo a cada tela.
+  return useQuery(trpc.viewer.me.queryOptions(undefined, { staleTime: VIEWER_STALE_MS, ...(handlesAuth ? { meta: { handlesAuth: true } } : {}) }));
 }
+
+const VIEWER_STALE_MS = 5 * 60 * 1000;
 
 export function useCompleteOnboarding() {
   const trpc = useTRPC();

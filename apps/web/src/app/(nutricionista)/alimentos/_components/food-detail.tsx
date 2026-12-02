@@ -14,13 +14,22 @@ import { Card, CardHeader } from "@/components/ui/card";
 import { Dialog } from "@/components/ui/dialog";
 import { Field, Input } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
+import { ErrorState } from "@/components/ui/error-state";
+import { PageSkeleton } from "@/components/ui/skeleton";
+import { errorMessage, isNotFound } from "@/lib/api/errors";
+import { useAddMeasure, useDeleteOwnFood, useFood, useRemoveMeasure, useReviewMeasure } from "@/lib/api/foods";
 import { fmtDateFull, fmtGrams, fmtNumber, fmtNutrient } from "@/lib/format";
-import { addHouseholdMeasure, deleteOwnFood, removeHouseholdMeasure, reviewHouseholdMeasure } from "@/lib/mock/actions";
-import { foodsById, plansUsingFood } from "@/lib/mock/selectors";
-import { TACO_CITATION } from "@/lib/mock/seed/foods";
-import { useDb } from "@/lib/mock/store";
-import type { Food, HouseholdMeasure, NutrientKey } from "@/lib/mock/types";
-import { fieldErrors, MEASURE_NAME_TAKEN, measureNameTaken, measureSchema, parseDecimal } from "@nutrindo/core";
+import {
+  type Food,
+  type HouseholdMeasure,
+  MEASURE_NAME_TAKEN,
+  type NutrientKey,
+  TACO_CITATION,
+  fieldErrors,
+  measureNameTaken,
+  measureSchema,
+  parseDecimal,
+} from "@nutrindo/core";
 import { FoodSourceBadge } from "./food-source-badge";
 
 const ROWS: { key: NutrientKey; label: string; unit: string; decimals: number }[] = [
@@ -31,6 +40,8 @@ const ROWS: { key: NutrientKey; label: string; unit: string; decimals: number }[
   { key: "fiberG", label: "Fibra", unit: "g", decimals: 1 },
 ];
 
+const SAVE_ERROR = "Não foi possível salvar. Tente de novo.";
+
 type DialogState =
   | { kind: "excluir" }
   | { kind: "nova-medida" }
@@ -39,21 +50,34 @@ type DialogState =
 
 /** Detalhe do alimento: nutrientes por 100 g, medidas caseiras e uso em planos. */
 export function FoodDetail({ foodId }: { foodId: string }) {
-  const db = useDb();
   const router = useRouter();
+  const toast = useToast();
   const [dialog, setDialog] = useState<DialogState | null>(null);
-  const food = foodsById(db).get(foodId);
+  const query = useFood(foodId);
+  const deleteFood = useDeleteOwnFood();
+  const removeMeasure = useRemoveMeasure();
 
-  if (!food) {
+  if (isNotFound(query.error)) {
     return (
       <PageContainer>
         <NotFoundState title="Alimento não encontrado" description="Ele pode ter sido excluído." backHref="/alimentos" backLabel="Voltar para Alimentos" />
       </PageContainer>
     );
   }
+  if (query.isPending) return <PageSkeleton />;
+  if (query.isError) {
+    return (
+      <PageContainer>
+        <Card>
+          <ErrorState onRetry={() => query.refetch()} />
+        </Card>
+      </PageContainer>
+    );
+  }
 
+  const { food, usage } = query.data;
   const own = food.source === "proprio";
-  const usedIn = plansUsingFood(db, food.id);
+  const usedIn = usage.plans;
   const ref = food.referenceGrams;
   const showRef = own && ref != null && ref !== 100;
   const close = () => setDialog(null);
@@ -162,11 +186,20 @@ export function FoodDetail({ foodId }: { foodId: string }) {
               <Button onClick={close}>Cancelar</Button>
               <Button
                 variant="danger"
-                onClick={() => {
-                  close();
-                  router.push("/alimentos");
-                  deleteOwnFood(food.id);
-                }}
+                disabled={deleteFood.isPending}
+                onClick={() =>
+                  deleteFood.mutate(
+                    { id: food.id },
+                    {
+                      onSuccess: () => {
+                        close();
+                        router.push("/alimentos");
+                        toast("Alimento excluído.");
+                      },
+                      onError: () => toast(SAVE_ERROR, "info"),
+                    },
+                  )
+                }
               >
                 Excluir alimento
               </Button>
@@ -194,10 +227,10 @@ export function FoodDetail({ foodId }: { foodId: string }) {
               <Button onClick={close}>Cancelar</Button>
               <Button
                 variant="danger"
-                onClick={() => {
-                  removeHouseholdMeasure(food.id, dialog.measure.id);
-                  close();
-                }}
+                disabled={removeMeasure.isPending}
+                onClick={() =>
+                  removeMeasure.mutate({ id: dialog.measure.id }, { onSuccess: close, onError: () => toast(SAVE_ERROR, "info") })
+                }
               >
                 Remover medida
               </Button>
@@ -245,12 +278,22 @@ function MeasuresCard({ food, onOpen }: { food: Food; onOpen: (d: DialogState) =
                   conferir
                 </Badge>
               )}
-              <Button variant={m.reviewed ? "ghost" : "secondary"} size="sm" onClick={() => onOpen({ kind: "conferir", measure: m })}>
-                {m.reviewed ? "Corrigir" : "Conferir"}
-              </Button>
-              <Button variant="icon" size="sm" aria-label={`Remover medida ${m.label}`} onClick={() => onOpen({ kind: "remover-medida", measure: m })}>
-                <Trash2 aria-hidden="true" className="size-4" />
-              </Button>
+              {/* Medida da tabela de referência vale para todas as nutricionistas: só as próprias são alteradas. */}
+              {m.source !== "pof" && (
+                <>
+                  <Button variant={m.reviewed ? "ghost" : "secondary"} size="sm" onClick={() => onOpen({ kind: "conferir", measure: m })}>
+                    {m.reviewed ? "Corrigir" : "Conferir"}
+                  </Button>
+                  <Button
+                    variant="icon"
+                    size="sm"
+                    aria-label={`Remover medida ${m.label}`}
+                    onClick={() => onOpen({ kind: "remover-medida", measure: m })}
+                  >
+                    <Trash2 aria-hidden="true" className="size-4" />
+                  </Button>
+                </>
+              )}
             </li>
           ))}
         </ul>
@@ -261,6 +304,7 @@ function MeasuresCard({ food, onOpen }: { food: Food; onOpen: (d: DialogState) =
 
 function NewMeasureDialog({ food, onClose }: { food: Food; onClose: () => void }) {
   const toast = useToast();
+  const addMeasure = useAddMeasure();
   const [values, setValues] = useState({ label: "", plural: "", grams: "" });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitted, setSubmitted] = useState(false);
@@ -286,9 +330,21 @@ function NewMeasureDialog({ food, onClose }: { food: Food; onClose: () => void }
       document.getElementById(errs.label ? "measure-label" : "measure-grams")?.focus();
       return;
     }
-    addHouseholdMeasure(food.id, data);
-    onClose();
-    toast("Medida caseira adicionada.");
+    if (addMeasure.isPending) return;
+    addMeasure.mutate(
+      { foodId: food.id, ...data },
+      {
+        onSuccess: () => {
+          onClose();
+          toast("Medida caseira adicionada.");
+        },
+        onError: (e) => {
+          const msg = errorMessage(e, SAVE_ERROR);
+          if (msg === MEASURE_NAME_TAKEN) setErrors({ label: msg });
+          else toast(msg, "info");
+        },
+      },
+    );
   }
 
   return (
@@ -301,7 +357,7 @@ function NewMeasureDialog({ food, onClose }: { food: Food; onClose: () => void }
       footer={
         <>
           <Button onClick={onClose}>Cancelar</Button>
-          <Button variant="primary" type="submit" form="new-measure-form">
+          <Button variant="primary" type="submit" form="new-measure-form" disabled={addMeasure.isPending}>
             Salvar medida
           </Button>
         </>
@@ -332,6 +388,7 @@ function NewMeasureDialog({ food, onClose }: { food: Food; onClose: () => void }
 
 function ReviewMeasureDialog({ food, measure, onClose }: { food: Food; measure: HouseholdMeasure; onClose: () => void }) {
   const toast = useToast();
+  const review = useReviewMeasure();
   const [grams, setGrams] = useState(String(measure.grams).replace(".", ","));
   const [error, setError] = useState<string | null>(null);
 
@@ -342,9 +399,17 @@ function ReviewMeasureDialog({ food, measure, onClose }: { food: Food; measure: 
       document.getElementById("review-grams")?.focus();
       return;
     }
-    reviewHouseholdMeasure(food.id, measure.id, n);
-    onClose();
-    toast(measure.reviewed ? "Medida corrigida." : "Medida conferida.");
+    if (review.isPending) return;
+    review.mutate(
+      { id: measure.id, grams: n },
+      {
+        onSuccess: () => {
+          onClose();
+          toast(measure.reviewed ? "Medida corrigida." : "Medida conferida.");
+        },
+        onError: () => toast(SAVE_ERROR, "info"),
+      },
+    );
   }
 
   return (
@@ -357,7 +422,7 @@ function ReviewMeasureDialog({ food, measure, onClose }: { food: Food; measure: 
       footer={
         <>
           <Button onClick={onClose}>Cancelar</Button>
-          <Button variant="primary" type="submit" form="review-measure-form">
+          <Button variant="primary" type="submit" form="review-measure-form" disabled={review.isPending}>
             {measure.reviewed ? "Salvar" : "Confirmar conversão"}
           </Button>
         </>

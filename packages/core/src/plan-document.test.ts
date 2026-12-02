@@ -23,11 +23,12 @@ describe("documento do plano", () => {
     expect(planContentSchema.safeParse(doc([meal("ml-1", [], "25:00")]))).toMatchObject({ success: false });
   });
 
-  it("quantidade: > 0 e ≤ 5.000 na versão publicada; o rascunho aceita 0 (campo vazio no construtor)", () => {
+  it("quantidade: > 0 e ≤ 5.000 na versão publicada; o rascunho aceita 0 e mais de 5.000 (o construtor grava o que foi digitado)", () => {
     expect(planContentSchema.safeParse(doc([meal("ml-1", [item("it-1", arroz, 0)])])).success).toBe(false);
     expect(planContentSchema.safeParse(doc([meal("ml-1", [item("it-1", arroz, 5001)])])).success).toBe(false);
     expect(draftContentSchema.safeParse(doc([meal("ml-1", [item("it-1", arroz, 0)])])).success).toBe(true);
     expect(draftContentSchema.safeParse(doc([meal("ml-1", [item("it-1", arroz, -1)])])).success).toBe(false);
+    expect(draftContentSchema.safeParse(doc([meal("ml-1", [item("it-1", arroz, 6000)])])).success).toBe(true);
   });
 
   it("rascunho e modelo descartam o snapshot", () => {

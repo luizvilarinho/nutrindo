@@ -9,14 +9,18 @@ import { PageContainer } from "@/components/page-container";
 import { PageHeader } from "@/components/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonClasses } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
+import { ErrorState } from "@/components/ui/error-state";
 import { Field, Input, Select } from "@/components/ui/input";
 import { Menu } from "@/components/ui/menu";
 import { Segmented } from "@/components/ui/segmented";
-import { normalize } from "@nutrindo/core";
+import { PageSkeleton } from "@/components/ui/skeleton";
+import { mealFoodIds, normalize, type Template } from "@nutrindo/core";
+import { useFoodsMap } from "@/lib/api/foods";
+import { useDrafts } from "@/lib/api/plans";
+import { useTemplates } from "@/lib/api/templates";
 import { fmtDateFull, fmtKcal, fmtNumber, plural } from "@/lib/format";
-import { useDb } from "@/lib/mock/store";
-import type { Template } from "@/lib/mock/types";
 import { summarizeTemplate, type TemplateSummary } from "../_lib/template-summary";
 import { TemplateDialogs, type TemplateAction } from "./template-dialogs";
 
@@ -52,7 +56,6 @@ function macros(s: TemplateSummary): string {
 
 /** Biblioteca de modelos: abas Planos/Refeições, busca, ordenação e tabela (cartões no celular). */
 export function TemplatesLibrary() {
-  const db = useDb();
   const router = useRouter();
   const [kind, setKind] = useState<Template["kind"]>("plano");
   const [query, setQuery] = useState("");
@@ -60,7 +63,11 @@ export function TemplatesLibrary() {
   const [visible, setVisible] = useState(PAGE);
   const [action, setAction] = useState<TemplateAction | null>(null);
 
-  const summaries = useMemo(() => db.templates.map((t) => summarizeTemplate(db, t)), [db]);
+  const list = useTemplates();
+  const templates = list.data;
+  const foods = useFoodsMap(useMemo(() => (templates ?? []).flatMap((t) => mealFoodIds(t.meals)), [templates]));
+  const summaries = useMemo(() => (templates ?? []).map((t) => summarizeTemplate(foods.map, t)), [templates, foods.map]);
+  const drafts = useDrafts(templates?.length === 0);
   const ofKind = summaries.filter((s) => s.template.kind === kind);
   const terms = normalize(query).split(" ").filter(Boolean);
   const filtered = sortSummaries(
@@ -81,8 +88,20 @@ export function TemplatesLibrary() {
     <PageHeader title="Modelos" subtitle="Modelos são cópias reutilizáveis de planos e refeições. Eles não guardam dados de pacientes." />
   );
 
+  if (list.isPending || foods.isPending || (templates?.length === 0 && drafts.isPending)) return <PageSkeleton />;
+  if (list.isError || foods.isError) {
+    return (
+      <PageContainer>
+        {header}
+        <Card>
+          <ErrorState onRetry={() => (list.isError ? list.refetch() : foods.refetch())} />
+        </Card>
+      </PageContainer>
+    );
+  }
+
   if (summaries.length === 0) {
-    const draft = [...db.plans].filter((p) => p.status === "rascunho").sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0];
+    const draft = drafts.data?.[0];
     return (
       <PageContainer>
         {header}
@@ -295,7 +314,12 @@ export function TemplatesLibrary() {
 
       <p className="type-body-sm text-text-tertiary">Valores estimados com os dados atuais do catálogo.</p>
 
-      <TemplateDialogs action={action} onClose={() => setAction(null)} />
+      <TemplateDialogs
+        action={action}
+        template={templates?.find((t) => t.id === action?.templateId)}
+        foods={foods.map}
+        onClose={() => setAction(null)}
+      />
     </PageContainer>
   );
 }
