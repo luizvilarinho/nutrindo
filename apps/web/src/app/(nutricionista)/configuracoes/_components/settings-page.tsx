@@ -15,6 +15,7 @@ import { enterDemoAsNutritionist, exportAllData, signOut, updateNutritionist, up
 import { resetDb, useDb } from "@/lib/mock/store";
 import type { Nutritionist, Settings } from "@/lib/mock/types";
 import { fieldErrors, nutritionistSchema, passwordSchema, settingsSchema } from "@/lib/validation";
+import { PlanCard } from "./plan-card";
 
 const CRN_REGIONS = Array.from({ length: 11 }, (_, i) => i + 1);
 
@@ -47,6 +48,7 @@ export function SettingsPage() {
       <PageHeader title="Configurações" />
       <div className="flex w-full max-w-[880px] flex-col gap-6">
         <ProfileCard key={`perfil-${resets}`} nutritionist={db.nutritionist} />
+        <PlanCard />
         <PreferencesCard key={`preferencias-${resets}`} settings={db.settings} />
         <ExportCard exports={db.exports} />
         <DemoCard onReset={() => setResets((n) => n + 1)} />

@@ -4,6 +4,7 @@ import { CircleCheck, Download, FileText, RefreshCw, Send, TriangleAlert, Upload
 import Link from "next/link";
 import { useState, type ChangeEvent } from "react";
 import { PageContainer } from "@/components/page-container";
+import { PlanLimitNotice } from "@/components/domain/plan-limit-notice";
 import { PageHeader } from "@/components/page-header";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -12,6 +13,7 @@ import { Card, CardHeader } from "@/components/ui/card";
 import { RadioGroup } from "@/components/ui/input";
 import { Segmented } from "@/components/ui/segmented";
 import { cn } from "@/lib/cn";
+import { usePlanLimit } from "@/lib/billing/limit";
 import { plural } from "@/lib/format";
 import { importPatients } from "@/lib/mock/actions";
 import { getDb } from "@/lib/mock/store";
@@ -150,6 +152,7 @@ function ReviewStep({
   const invalid = rows.length - valid;
   const shown = filter === "erro" ? rows.filter((r) => !r.data) : rows;
   const withoutRemoteColumn = rows.filter((r) => r.data && r.remote === null).length;
+  const overLimit = valid > usePlanLimit().remaining;
 
   return (
     <Card padding="flush" aria-labelledby="conferir-titulo">
@@ -262,6 +265,7 @@ function ReviewStep({
             </p>
           </>
         )}
+        {valid > 0 && <PlanLimitNotice adding={valid} />}
         <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
           <Button variant="ghost" onClick={onReset}>
             <RefreshCw aria-hidden="true" className="size-4" />
@@ -273,7 +277,7 @@ function ReviewStep({
               Baixar relatório de erros
             </Button>
           )}
-          <Button variant="primary" disabled={valid === 0} onClick={() => onImport(remote)}>
+          <Button variant="primary" disabled={valid === 0 || overLimit} onClick={() => onImport(remote)}>
             Importar {plural(valid, "paciente", "pacientes")}
           </Button>
         </div>

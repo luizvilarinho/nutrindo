@@ -1,0 +1,283 @@
+"use client";
+
+import { Mail } from "lucide-react";
+import Link from "next/link";
+import { useState } from "react";
+import { Alert } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button, buttonClasses } from "@/components/ui/button";
+import { Card, CardHeader } from "@/components/ui/card";
+import { Dialog } from "@/components/ui/dialog";
+import { Meter } from "@/components/ui/meter";
+import { Segmented } from "@/components/ui/segmented";
+import { usePlanLimit } from "@/lib/billing/limit";
+import {
+  CONTACT_TIER,
+  OVERDUE_GRACE_DAYS,
+  PAYMENT_METHOD_LABEL,
+  PLANS,
+  contactHref,
+  fmtPrice,
+  getPlan,
+  type Plan,
+} from "@/lib/billing/plans";
+import {
+  applyScheduledChange,
+  cancelScheduledChange,
+  schedulePlanChange,
+  setOverdue,
+  useSubscription,
+} from "@/lib/billing/subscription";
+import { cn } from "@/lib/cn";
+import { addDays, fmtDayMonth, fmtNumber } from "@/lib/format";
+
+const TIER = "flex flex-col gap-4 rounded-md border p-4";
+
+function checkoutHref(plan: Plan): string {
+  return `/configuracoes/pagamento/${plan.id}`;
+}
+
+function priceLabel(plan: Plan): string {
+  return plan.monthlyPrice === 0 ? "Sem custo" : `${fmtPrice(plan.monthlyPrice)} por mês`;
+}
+
+/** "Meu plano": faixa atual, uso de pacientes diante do limite, comparação das faixas e troca. */
+export function PlanCard() {
+  const subscription = useSubscription();
+  const { plan: current, count, level } = usePlanLimit();
+  const [target, setTarget] = useState<Plan | null>(null);
+
+  const paid = current.monthlyPrice > 0;
+  const scheduled = subscription.scheduledPlanId ? getPlan(subscription.scheduledPlanId) : null;
+  const changeDate = subscription.nextChargeAt ? fmtDayMonth(subscription.nextChargeAt) : null;
+  // Um único botão primário: a faixa logo acima da atual.
+  const nextUp = PLANS.find((p) => p.maxPatients > current.maxPatients);
+  const usage = `${fmtNumber(count)} de ${fmtNumber(current.maxPatients)} pacientes`;
+
+  return (
+    <Card id="meu-plano" aria-labelledby="meu-plano-titulo" className="scroll-mt-24">
+      <CardHeader
+        id="meu-plano-titulo"
+        title="Meu plano"
+        description="Sua assinatura do Nutrindo. Seus pacientes usam de graça."
+        action={<Badge tone="info">Simulação</Badge>}
+      />
+
+      {subscription.overdueSince && (
+        <Alert
+          tone="danger"
+          title="Não conseguimos concluir o pagamento da sua assinatura"
+          action={
+            <Link href={checkoutHref(current)} className={buttonClasses("secondary", "sm")}>
+              Regularizar pagamento
+            </Link>
+          }
+        >
+          Regularize até {fmtDayMonth(addDays(subscription.overdueSince, OVERDUE_GRACE_DAYS))} para continuar na faixa {current.name}. Até lá
+          nada muda, e seus dados continuam guardados.
+        </Alert>
+      )}
+      {scheduled && (
+        <Alert
+          tone="info"
+          title={`Mudança para a faixa ${scheduled.name} agendada${changeDate ? ` para ${changeDate}` : ""}`}
+          action={
+            <>
+              <Button size="sm" onClick={cancelScheduledChange}>
+                Desfazer
+              </Button>
+              <Button size="sm" variant="ghost" onClick={applyScheduledChange}>
+                Aplicar agora (simulação)
+              </Button>
+            </>
+          }
+        >
+          Até lá você continua na faixa {current.name}.
+          {scheduled.monthlyPrice === 0 ? " Depois dessa data não há mais cobrança." : ""}
+        </Alert>
+      )}
+
+      <div className="grid gap-4 sm:grid-cols-2 sm:gap-6">
+        <div className="flex flex-col gap-2">
+          <p className="type-caption text-text-tertiary">Faixa atual</p>
+          <p className="type-h3">{current.name}</p>
+          <p className="type-body-sm text-text-secondary tabular-nums">
+            {priceLabel(current)}
+            {paid && subscription.method ? ` · ${PAYMENT_METHOD_LABEL[subscription.method]}` : ""}
+          </p>
+          {paid && changeDate && (
+            <p className="type-body-sm text-text-secondary">
+              {scheduled ? "Válida até" : "Próxima cobrança em"} {changeDate}
+            </p>
+          )}
+        </div>
+        <div className="flex flex-col gap-2">
+          <p className="type-caption text-text-tertiary">Uso</p>
+          <p className={cn("type-body font-medium tabular-nums", level === "ok" ? "text-text" : "text-warning-text")}>
+            {usage}
+            {level === "atingido" ? " · limite atingido" : level === "perto" ? " · perto do limite" : ""}
+          </p>
+          <Meter value={count} max={current.maxPatients} colorClass={level === "ok" ? "bg-primary" : "bg-warning"} label={`Uso: ${usage}`} />
+          <p className="type-body-sm text-text-tertiary">
+            {level === "atingido"
+              ? "Para cadastrar mais pacientes, mude de faixa ou desative quem você não atende mais. "
+              : ""}
+            Contam os pacientes cadastrados e não desativados, com ou sem convite aceito.
+          </p>
+        </div>
+      </div>
+
+      <div className="flex flex-col gap-4 border-t border-border pt-4">
+        <div className="flex flex-col">
+          <h3 className="type-body font-semibold text-text">Faixas</h3>
+          <p className="type-body-sm text-text-secondary">
+            Todas têm os mesmos recursos. O que muda é o número de pacientes.
+          </p>
+        </div>
+        <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {PLANS.map((plan) => {
+            const isCurrent = plan.id === current.id;
+            const isScheduled = plan.id === scheduled?.id;
+            return (
+              <li key={plan.id} className={cn(TIER, isCurrent ? "border-primary bg-primary-subtle" : "border-border")}>
+                <div className="flex min-h-6 items-center justify-between gap-2">
+                  <p className="type-body-sm font-semibold text-text">{plan.name}</p>
+                  {isCurrent && <Badge tone="success">Faixa atual</Badge>}
+                  {isScheduled && <Badge tone="info">Agendada</Badge>}
+                </div>
+                <div className="flex flex-col">
+                  <p className="type-h3 tabular-nums">{fmtPrice(plan.monthlyPrice)}</p>
+                  <p className="type-body-sm text-text-secondary">{plan.monthlyPrice === 0 ? "sem custo" : "por mês"}</p>
+                </div>
+                <p className="flex-1 type-body-sm text-text">Até {fmtNumber(plan.maxPatients)} pacientes</p>
+                {!isCurrent &&
+                  !isScheduled &&
+                  (plan.maxPatients > current.maxPatients ? (
+                    <Link href={checkoutHref(plan)} className={buttonClasses(plan.id === nextUp?.id ? "primary" : "secondary")}>
+                      Assinar
+                    </Link>
+                  ) : (
+                    <Button onClick={() => setTarget(plan)}>Mudar para esta</Button>
+                  ))}
+              </li>
+            );
+          })}
+          <li className={cn(TIER, "border-border")}>
+            <p className="flex min-h-6 items-center type-body-sm font-semibold text-text">{CONTACT_TIER.name}</p>
+            <div className="flex flex-col">
+              <p className="type-h3">Sob consulta</p>
+              <p className="type-body-sm text-text-secondary">valor combinado</p>
+            </div>
+            <p className="flex-1 type-body-sm text-text">
+              Mais de {fmtNumber(PLANS[PLANS.length - 1]?.maxPatients ?? 0)} pacientes
+            </p>
+            <a href={contactHref()} className={buttonClasses("secondary")}>
+              <Mail aria-hidden="true" className="size-4" />
+              Falar com a equipe
+            </a>
+          </li>
+        </ul>
+        <p className="type-body-sm text-text-secondary">
+          Você muda de faixa ou cancela aqui mesmo, quando quiser, e pode exportar seus dados antes e depois. Valores em validação.
+        </p>
+      </div>
+
+      {paid && (
+        <div className="flex flex-col gap-2 border-t border-border pt-4 sm:flex-row sm:items-center sm:justify-between">
+          <p className="type-body-sm text-text-secondary">Simulação: estado do pagamento desta assinatura.</p>
+          <Segmented
+            label="Estado do pagamento (simulação)"
+            value={subscription.overdueSince ? "atraso" : "em-dia"}
+            onChange={(v) => setOverdue(v === "atraso")}
+            options={[
+              { value: "em-dia", label: "Em dia" },
+              { value: "atraso", label: "Em atraso" },
+            ]}
+          />
+        </div>
+      )}
+
+      {target && (
+        <ChangeDialog
+          current={current}
+          target={target}
+          count={count}
+          changeDate={changeDate}
+          onClose={() => setTarget(null)}
+        />
+      )}
+    </Card>
+  );
+}
+
+/** Mudança para uma faixa menor: agenda para a próxima cobrança, ou explica por que ainda não dá. */
+function ChangeDialog({
+  current,
+  target,
+  count,
+  changeDate,
+  onClose,
+}: {
+  current: Plan;
+  target: Plan;
+  count: number;
+  changeDate: string | null;
+  onClose: () => void;
+}) {
+  const excess = count - target.maxPatients;
+
+  if (excess > 0) {
+    return (
+      <Dialog
+        open
+        onClose={onClose}
+        size="sm"
+        title={`Ainda não dá para mudar para a faixa ${target.name}`}
+        footer={
+          <>
+            <Button onClick={onClose}>Fechar</Button>
+            <Link href="/pacientes" className={buttonClasses("primary")}>
+              Ver pacientes
+            </Link>
+          </>
+        }
+      >
+        <p className="type-body text-text-secondary">
+          Você tem {fmtNumber(count)} pacientes e a faixa {target.name} vai até {fmtNumber(target.maxPatients)}. Para mudar, desative{" "}
+          {excess === 1 ? "1 paciente" : `${fmtNumber(excess)} pacientes`} que você não atende mais. Paciente desativado não conta para o
+          limite e os dados dele continuam guardados.
+        </p>
+      </Dialog>
+    );
+  }
+
+  const free = target.monthlyPrice === 0;
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      size="sm"
+      title={free ? "Cancelar a assinatura paga?" : `Mudar para a faixa ${target.name}?`}
+      footer={
+        <>
+          <Button onClick={onClose}>Agora não</Button>
+          <Button
+            variant="primary"
+            onClick={() => {
+              schedulePlanChange(target.id);
+              onClose();
+            }}
+          >
+            {free ? "Cancelar assinatura" : "Agendar mudança"}
+          </Button>
+        </>
+      }
+    >
+      <p className="type-body text-text-secondary">
+        Você continua na faixa {current.name} até {changeDate ?? "a próxima cobrança"}. Depois passa para a faixa {target.name}, com até{" "}
+        {fmtNumber(target.maxPatients)} pacientes{free ? ", sem cobrança" : ` por ${fmtPrice(target.monthlyPrice)} por mês`}. Nada é apagado e
+        você pode desfazer até lá.
+      </p>
+    </Dialog>
+  );
+}

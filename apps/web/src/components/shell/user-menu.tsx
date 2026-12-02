@@ -1,6 +1,6 @@
 "use client";
 
-import { LogOut, Repeat, Settings } from "lucide-react";
+import { CreditCard, LogOut, Repeat, Settings } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { signOut } from "@/lib/mock/actions";
 import { useDb } from "@/lib/mock/store";
@@ -34,6 +34,7 @@ export function UserMenu() {
       }}
       items={[
         { label: "Configurações", href: "/configuracoes", icon: Settings },
+        { label: "Meu plano", href: "/configuracoes#meu-plano", icon: CreditCard },
         { label: "Trocar perfil (demonstração)", href: "/", icon: Repeat },
         {
           label: "Sair",
