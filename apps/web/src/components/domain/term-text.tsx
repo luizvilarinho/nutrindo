@@ -1,4 +1,4 @@
-import type { ConsentKind, Nutritionist } from "@/lib/mock/types";
+import type { ConsentKind, Nutritionist } from "@nutrindo/core";
 import { TERMS_VERSION_LABEL, termSections } from "@/lib/terms";
 
 const P = "type-body text-text [overflow-wrap:anywhere]";

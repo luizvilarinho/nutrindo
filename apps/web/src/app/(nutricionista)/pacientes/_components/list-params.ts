@@ -1,6 +1,6 @@
 // Estado inicial dos filtros da lista de pacientes a partir da URL (lido no server page).
 // Ex.: /pacientes?foco=atencao, /pacientes?acesso=sem-convite, /pacientes?plano=rascunho, /pacientes?ordem=adesao
-import type { PatientListFilter } from "@/lib/mock/selectors";
+import type { PatientListFilter } from "@nutrindo/core";
 
 export type ListParams = {
   focus: NonNullable<PatientListFilter["focus"]>;

@@ -8,34 +8,23 @@ import { TermText } from "@/components/domain/term-text";
 import { Alert } from "@/components/ui/alert";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
+import { ErrorState } from "@/components/ui/error-state";
 import { Field, Input } from "@/components/ui/input";
+import { errorMessage } from "@/lib/api/errors";
+import { useAcceptInvite, useInvitePreview } from "@/lib/api/invites";
+import { useSignOut, useViewer } from "@/lib/api/viewer";
+import { rememberNext } from "@/lib/auth/next-path";
 import { firstName, fmtDateFull, fmtPhone, fmtTime } from "@/lib/format";
-import { acceptInvite, setPatientPassword, signOut } from "@/lib/mock/actions";
-import { getPatient, inviteByToken } from "@/lib/mock/selectors";
-import { getDb, useDb, useHydrated } from "@/lib/mock/store";
-import type { ConsentKind, MockDb, Nutritionist, Patient } from "@/lib/mock/types";
+import { createClient } from "@/lib/supabase/client";
 import { crnLabel, lgpdSummary, TCLE_ITEMS, TERM_TITLES, TERMS_VERSION_LABEL } from "@/lib/terms";
-import { emailSchema } from "@nutrindo/core";
 import { whatsappUrl } from "@/lib/whatsapp";
+import { TERMS_VERSION, type ConsentKind, type InvitePreview, type Nutritionist } from "@nutrindo/core";
 import { AuthSkeleton } from "./auth-skeleton";
 import { ConsentCheckbox } from "./consent-checkbox";
 import { focusFirstError, newPasswordSchema, validate } from "./form-utils";
 import { StepIndicator } from "./step-indicator";
 
 const TITLE = "type-h2 outline-none [overflow-wrap:anywhere]";
-
-function hasConsent(patient: Patient, kind: ConsentKind): boolean {
-  return patient.consents.some((c) => c.kind === kind);
-}
-
-/** Nome de quem está conectado quando a sessão não é do paciente do convite. */
-function otherSessionName(db: MockDb, patientId: string): string | null {
-  const s = db.session;
-  if (!s) return null;
-  if (s.role === "nutricionista") return db.nutritionist.name;
-  if (s.patientId === patientId) return null;
-  return getPatient(db, s.patientId)?.name ?? "outra pessoa";
-}
 
 /** Estados finais sem fluxo (convite inexistente, expirado, revogado, já aceito). */
 function StatusView({ icon, title, text, action }: { icon: ReactNode; title: string; text: string; action: ReactNode }) {
@@ -52,21 +41,36 @@ function StatusView({ icon, title, text, action }: { icon: ReactNode; title: str
 }
 
 const ENTER_LINK = (
-  <Link href="/entrar/paciente" className={buttonClasses("secondary")}>
+  <Link href="/entrar" className={buttonClasses("secondary")}>
     Já tenho acesso, entrar
   </Link>
 );
 
-/** Aceite do convite: confirma a pessoa, consentimento LGPD e, no atendimento a distância, o TCLE. */
+/** Para onde a entrada e o cadastro voltam depois de confirmar a conta. */
+function invitePath(token: string): string {
+  return `/convite/${encodeURIComponent(token)}`;
+}
+
+/**
+ * Aceite do convite. Sem sessão: mostra o convite e leva para criar conta ou entrar (voltando aqui).
+ * Com sessão: confirma a pessoa, consentimento LGPD e, no atendimento a distância, o TCLE.
+ */
 export function InviteFlow({ token }: { token: string }) {
-  const hydrated = useHydrated();
-  const db = useDb();
-  const [completed, setCompleted] = useState<"done" | "opening" | null>(null);
+  const preview = useInvitePreview(token);
+  const viewer = useViewer({ handlesAuth: true });
+  const signOut = useSignOut();
+  const [completed, setCompleted] = useState<{ kind: "done"; consents: ConsentKind[]; at: string } | { kind: "opening" } | null>(null);
 
-  if (!hydrated) return <AuthSkeleton />;
+  if (completed?.kind === "done") return <InviteDone firstName={preview.data?.patientFirstName ?? ""} consents={completed.consents} at={completed.at} />;
+  if (completed?.kind === "opening") return <OpeningPlan />;
 
-  const found = inviteByToken(db, token);
-  if (!found) {
+  if (preview.isPending || viewer.isPending) return <AuthSkeleton />;
+  if (preview.isError) return <ErrorState compact onRetry={() => preview.refetch()} />;
+
+  const p = preview.data;
+  const next = invitePath(token);
+
+  if (p.state === "invalido") {
     return (
       <StatusView
         icon={<MailQuestion aria-hidden="true" className="size-6" strokeWidth={1.5} />}
@@ -77,13 +81,7 @@ export function InviteFlow({ token }: { token: string }) {
     );
   }
 
-  const { patient, invite } = found;
-  const nutritionist = db.nutritionist;
-
-  if (completed === "done") return <InviteDone patient={patient} />;
-  if (completed === "opening") return <OpeningPlan />;
-
-  if (!patient.active || invite.status === "revogado") {
+  if (p.state === "revogado") {
     return (
       <StatusView
         icon={<ShieldOff aria-hidden="true" className="size-6" strokeWidth={1.5} />}
@@ -94,7 +92,7 @@ export function InviteFlow({ token }: { token: string }) {
     );
   }
 
-  if (invite.status === "expirado") {
+  if (p.state === "expirado") {
     return (
       <StatusView
         icon={<Clock aria-hidden="true" className="size-6" strokeWidth={1.5} />}
@@ -105,61 +103,109 @@ export function InviteFlow({ token }: { token: string }) {
     );
   }
 
-  const tcleOnly = invite.status === "aceito";
-  if (tcleOnly && !(patient.remoteCare && !hasConsent(patient, "tcle"))) {
-    const signedIn = db.session?.role === "paciente" && db.session.patientId === patient.id;
+  const me = viewer.data ?? null;
+  // Vínculo da conta logada que ainda usa este convite para completar o aceite (termos que faltam).
+  const link = me?.patientLinks.find((l) => l.inviteToken === token) ?? null;
+  const missing = link?.missingConsents ?? [];
+
+  if (p.state === "aceito" && !(link && missing.length > 0)) {
+    const mine = me !== null && !p.wrongAccount;
     return (
       <StatusView
         icon={<CircleCheck aria-hidden="true" className="size-6" strokeWidth={1.5} />}
-        title="Seu acesso já está ativo"
-        text="Você já aceitou este convite. Entre com o link enviado para o seu e-mail."
+        title={mine || !me ? "Seu acesso já está ativo" : "Este convite já foi aceito"}
+        text={mine ? "Você já aceitou este convite." : me ? "Ele foi aceito por outra conta." : "Você já aceitou este convite. Entre com o seu e-mail."}
         action={
-          <Link href={signedIn ? "/p/hoje" : "/entrar/paciente"} className={buttonClasses("primary")}>
-            {signedIn ? "Abrir meu plano" : "Entrar"}
+          <Link href={mine ? "/p/hoje" : "/entrar"} className={buttonClasses("primary")}>
+            {mine ? "Abrir meu plano" : "Entrar"}
           </Link>
         }
       />
     );
   }
 
-  const other = otherSessionName(db, patient.id);
-  if (other) {
+  if (!me) return <InviteWelcome preview={p} next={next} />;
+
+  if (p.wrongAccount) {
     return (
       <>
         <h1 className="type-h2">Convite do Nutrindo</h1>
-        <Alert tone="warning">Você está conectado como {other}. Saia para abrir este convite.</Alert>
-        <Button variant="primary" onClick={signOut}>
-          Sair e continuar
+        <Alert tone="warning">
+          {p.maskedEmail
+            ? `Este convite foi enviado para ${p.maskedEmail}. Você entrou com outro e-mail.`
+            : "Este convite é de outra conta. Você entrou com outro e-mail."}
+        </Alert>
+        <Button variant="primary" onClick={() => void signOut(`/entrar?next=${encodeURIComponent(next)}`)}>
+          Sair e entrar com outro e-mail
         </Button>
       </>
     );
   }
 
+  // Aceito pela própria conta e faltando só o TCLE (atendimento a distância marcado depois).
+  const tcleOnly = p.state === "aceito" && missing.length === 1 && missing[0] === "tcle";
+
   return (
     <InviteSteps
-      key={patient.id}
       token={token}
-      patient={patient}
-      nutritionist={nutritionist}
+      preview={p}
+      accountEmail={me.email}
       tcleOnly={tcleOnly}
-      onComplete={setCompleted}
+      onComplete={(consents) => setCompleted(tcleOnly ? { kind: "opening" } : { kind: "done", consents, at: new Date().toISOString() })}
     />
+  );
+}
+
+/** Sem sessão: quem convidou, para quem é e os caminhos para criar a conta ou entrar. */
+function InviteWelcome({ preview, next }: { preview: InvitePreview; next: string }) {
+  const n = preview.nutritionist;
+  const query = `?next=${encodeURIComponent(next)}`;
+  return (
+    <>
+      <div className="flex flex-col gap-2">
+        <h1 className={TITLE}>Olá, {preview.patientFirstName}</h1>
+        <p className="type-body text-text-secondary">
+          {n.name}, nutricionista ({crnLabel(n)}), convidou você para acompanhar seu plano alimentar no Nutrindo.
+        </p>
+      </div>
+      <div className="flex flex-col gap-2 rounded-sm bg-surface-muted p-4">
+        <p className="type-overline text-text-tertiary">Este convite é para</p>
+        <p className="font-medium [overflow-wrap:anywhere]">{preview.patientFirstName}</p>
+        {preview.maskedEmail && <p className="type-body-sm text-text-secondary [overflow-wrap:anywhere]">{preview.maskedEmail}</p>}
+      </div>
+      <p className="type-body-sm text-text-secondary">
+        {preview.emailRequired && preview.maskedEmail
+          ? `Para aceitar, crie a conta ou entre com o e-mail ${preview.maskedEmail}.`
+          : "Para aceitar, crie a sua conta ou entre com o e-mail que você já usa no Nutrindo."}
+      </p>
+      <div className="flex flex-col gap-2">
+        <Link href={`/cadastro${query}`} onClick={() => rememberNext(next)} className={buttonClasses("primary")}>
+          Criar conta
+        </Link>
+        <Link href={`/entrar${query}`} onClick={() => rememberNext(next)} className={buttonClasses("secondary")}>
+          Já tenho conta
+        </Link>
+      </div>
+    </>
   );
 }
 
 type StepsProps = {
   token: string;
-  patient: Patient;
-  nutritionist: Nutritionist;
+  preview: InvitePreview;
+  /** E-mail da conta logada (vira o e-mail do paciente quando o cadastro não tem). */
+  accountEmail: string;
   /** Convite já aceito e o TCLE pendente (atendimento a distância marcado depois). */
   tcleOnly: boolean;
-  /** "done": mostra a conclusão; "opening": segue para Hoje (só TCLE pendente). */
-  onComplete: (next: "done" | "opening") => void;
+  onComplete: (consents: ConsentKind[]) => void;
 };
 
-function InviteSteps({ token, patient, nutritionist, tcleOnly, onComplete }: StepsProps) {
+function InviteSteps({ token, preview, accountEmail, tcleOnly, onComplete }: StepsProps) {
   const router = useRouter();
-  const total = patient.remoteCare ? 3 : 2;
+  const accept = useAcceptInvite();
+  const nutritionist = preview.nutritionist;
+  const remote = preview.remoteCare;
+  const total = remote ? 3 : 2;
   const [step, setStep] = useState(tcleOnly ? 3 : 1);
   const [notMe, setNotMe] = useState(false);
   const [presencial, setPresencial] = useState(false);
@@ -168,12 +214,6 @@ function InviteSteps({ token, patient, nutritionist, tcleOnly, onComplete }: Ste
   const [lgpdError, setLgpdError] = useState(false);
   const [tcleError, setTcleError] = useState(false);
   const [readerOpen, setReaderOpen] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [submitError, setSubmitError] = useState(false);
-  // Paciente sem e-mail no cadastro informa o e-mail no passo 1, para conseguir entrar depois.
-  const askEmail = !patient.email && !tcleOnly;
-  const [email, setEmail] = useState("");
-  const [emailError, setEmailError] = useState<string | null>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const mounted = useRef(false);
 
@@ -187,24 +227,21 @@ function InviteSteps({ token, patient, nutritionist, tcleOnly, onComplete }: Ste
   }, [step, notMe, presencial]);
 
   const nutriName = nutritionist.name;
-  const patientFirst = firstName(patient.name);
+  const patientFirst = preview.patientFirstName;
+  const submitting = accept.isPending;
 
   const finish = () => {
-    setSubmitError(false);
-    setSubmitting(true);
-    const consents: ConsentKind[] = tcleOnly ? ["tcle"] : patient.remoteCare ? ["lgpd", "tcle"] : ["lgpd"];
-    const result = acceptInvite(token, { consents, email: askEmail ? email.trim() : undefined });
-    if (!result.ok) {
-      setSubmitting(false);
-      setSubmitError(true);
-      return;
-    }
-    if (tcleOnly) {
-      onComplete("opening");
-      router.push("/p/hoje");
-      return;
-    }
-    onComplete("done");
+    if (accept.isPending) return;
+    const consents: ConsentKind[] = tcleOnly ? ["tcle"] : remote ? ["lgpd", "tcle"] : ["lgpd"];
+    accept.mutate(
+      { token, termsVersion: TERMS_VERSION, acceptTcle: remote },
+      {
+        onSuccess: () => {
+          onComplete(consents);
+          if (tcleOnly) router.push("/p/hoje");
+        },
+      },
+    );
   };
 
   const submitLgpd = () => {
@@ -213,7 +250,7 @@ function InviteSteps({ token, patient, nutritionist, tcleOnly, onComplete }: Ste
       focusFirstError({ lgpd: "erro" }, ["lgpd"], "convite");
       return;
     }
-    if (patient.remoteCare) setStep(3);
+    if (remote) setStep(3);
     else finish();
   };
 
@@ -226,7 +263,7 @@ function InviteSteps({ token, patient, nutritionist, tcleOnly, onComplete }: Ste
     finish();
   };
 
-  const errorAlert = submitError && (
+  const errorAlert = accept.isError && (
     <Alert
       tone="danger"
       action={
@@ -235,28 +272,9 @@ function InviteSteps({ token, patient, nutritionist, tcleOnly, onComplete }: Ste
         </Button>
       }
     >
-      Não foi possível registrar seu aceite. Verifique a conexão e tente de novo.
+      {errorMessage(accept.error, "Não foi possível registrar seu aceite. Verifique a conexão e tente de novo.")}
     </Alert>
   );
-
-  const confirmIdentity = () => {
-    if (askEmail) {
-      const parsed = emailSchema.safeParse(email);
-      const value = email.trim().toLowerCase();
-      const taken = parsed.success && getDb().patients.some((p) => p.id !== patient.id && p.email?.toLowerCase() === value);
-      const error = !parsed.success
-        ? parsed.error.issues[0]?.message ?? "Informe o e-mail"
-        : taken
-          ? "Este e-mail já está em outro cadastro. Use outro ou fale com quem acompanha você."
-          : null;
-      setEmailError(error);
-      if (error) {
-        document.getElementById("convite-email")?.focus();
-        return;
-      }
-    }
-    setStep(2);
-  };
 
   const back = (to: number) => (
     <Button variant="ghost" size="sm" onClick={() => setStep(to)} className="-ml-2 self-start">
@@ -279,7 +297,7 @@ function InviteSteps({ token, patient, nutritionist, tcleOnly, onComplete }: Ste
         </>
       );
     }
-    const terms = patient.remoteCare ? "2 termos. Leva cerca de 2 minutos." : "1 termo. Leva cerca de 1 minuto.";
+    const terms = remote ? "2 termos. Leva cerca de 2 minutos." : "1 termo. Leva cerca de 1 minuto.";
     return (
       <>
         <StepIndicator step={1} total={total} />
@@ -293,28 +311,13 @@ function InviteSteps({ token, patient, nutritionist, tcleOnly, onComplete }: Ste
         </div>
         <div className="flex flex-col gap-2 rounded-sm bg-surface-muted p-4">
           <p className="type-overline text-text-tertiary">Este convite é para</p>
-          <p className="font-medium [overflow-wrap:anywhere]">{patient.name}</p>
-          {patient.email && <p className="type-body-sm text-text-secondary [overflow-wrap:anywhere]">{patient.email}</p>}
+          <p className="font-medium [overflow-wrap:anywhere]">{patientFirst}</p>
+          <p className="type-body-sm text-text-secondary [overflow-wrap:anywhere]">{preview.maskedEmail ?? accountEmail}</p>
         </div>
-        {askEmail && (
-          <Field
-            label="Seu e-mail"
-            htmlFor="convite-email"
-            required
-            error={emailError}
-            hint="É por ele que você entra no Nutrindo nas próximas vezes."
-          >
-            <Input
-              type="email"
-              inputMode="email"
-              autoComplete="email"
-              value={email}
-              onChange={(e) => {
-                setEmail(e.target.value);
-                if (emailError) setEmailError(null);
-              }}
-            />
-          </Field>
+        {!preview.emailRequired && (
+          <p className="type-body-sm text-text-secondary">
+            Você vai entrar no Nutrindo com <span className="font-medium text-text [overflow-wrap:anywhere]">{accountEmail}</span>.
+          </p>
         )}
         <div className="flex flex-col gap-2">
           <p className="type-body font-semibold">O que você vai fazer aqui</p>
@@ -326,7 +329,7 @@ function InviteSteps({ token, patient, nutritionist, tcleOnly, onComplete }: Ste
         </div>
         <p className="type-body-sm text-text-secondary">Antes de começar, você vai ler e aceitar {terms}</p>
         <div className="flex flex-col gap-2">
-          <Button variant="primary" onClick={confirmIdentity}>
+          <Button variant="primary" onClick={() => setStep(2)}>
             Sou eu, continuar
           </Button>
           <Button variant="ghost" onClick={() => setNotMe(true)}>
@@ -384,7 +387,7 @@ function InviteSteps({ token, patient, nutritionist, tcleOnly, onComplete }: Ste
           Você pode não autorizar. Nesse caso, não conseguimos criar seu acesso e {firstName(nutriName)} pode combinar outra forma de entregar o plano.
         </p>
         <Button variant="primary" onClick={submitLgpd} disabled={submitting}>
-          {submitting ? "Registrando…" : patient.remoteCare ? "Autorizar e continuar" : "Autorizar e concluir"}
+          {submitting ? "Registrando…" : remote ? "Autorizar e continuar" : "Autorizar e concluir"}
         </Button>
         <Dialog
           open={readerOpen}
@@ -436,7 +439,7 @@ function InviteSteps({ token, patient, nutritionist, tcleOnly, onComplete }: Ste
   return (
     <TcleStep
       titleRef={titleRef}
-      patient={patient}
+      patientFirstName={patientFirst}
       nutritionist={nutritionist}
       tcleOnly={tcleOnly}
       header={
@@ -463,7 +466,7 @@ function InviteSteps({ token, patient, nutritionist, tcleOnly, onComplete }: Ste
 
 type TcleStepProps = {
   titleRef: RefObject<HTMLHeadingElement | null>;
-  patient: Patient;
+  patientFirstName: string;
   nutritionist: Nutritionist;
   tcleOnly: boolean;
   header: ReactNode;
@@ -478,7 +481,7 @@ type TcleStepProps = {
 
 function TcleStep({
   titleRef,
-  patient,
+  patientFirstName,
   nutritionist,
   tcleOnly,
   header,
@@ -520,7 +523,7 @@ function TcleStep({
           ))}
         </ol>
         <p className="rounded-sm bg-surface-muted p-4 type-body-sm text-text-secondary [overflow-wrap:anywhere]">
-          Paciente: {patient.name} · Nutricionista: {nutriName}, {crnLabel(nutritionist)} · {nutritionist.email} · {fmtPhone(nutritionist.phone)}
+          Paciente: {patientFirstName} · Nutricionista: {nutriName}, {crnLabel(nutritionist)} · {nutritionist.email} · {fmtPhone(nutritionist.phone)}
         </p>
       </section>
       <ConsentCheckbox id="convite-tcle" checked={checked} onChange={onCheckedChange} error={error ? "Marque a caixa para aceitar o termo." : null}>
@@ -538,12 +541,19 @@ function TcleStep({
   );
 }
 
-/** Conclusão: termos registrados, cópia por e-mail e senha opcional. */
-function InviteDone({ patient }: { patient: Patient }) {
+const CONSENT_LABELS: Record<ConsentKind, string> = {
+  lgpd: "Autorização de dados de saúde",
+  tcle: "TCLE de atendimento a distância",
+};
+
+/** Conclusão: termos registrados e senha opcional. */
+function InviteDone({ firstName: patientFirst, consents, at }: { firstName: string; consents: ConsentKind[]; at: string }) {
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [values, setValues] = useState({ password: "", confirmPassword: "" });
   const [submitted, setSubmitted] = useState(false);
-  const [saved, setSaved] = useState(patient.hasPassword);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const errors = submitted ? validate(newPasswordSchema, values) : {};
 
@@ -551,20 +561,22 @@ function InviteDone({ patient }: { patient: Patient }) {
   useEffect(() => {
     titleRef.current?.focus();
   }, []);
-  const labels: Record<ConsentKind, string> = {
-    lgpd: "Autorização de dados de saúde",
-    tcle: "TCLE de atendimento a distância",
-  };
-  const consents = (["lgpd", "tcle"] as const).map((k) => patient.consents.find((c) => c.kind === k)).filter((c) => c !== undefined);
 
-  const savePassword = () => {
+  const savePassword = async () => {
     setSubmitted(true);
     const errs = validate(newPasswordSchema, values);
     if (Object.keys(errs).length) {
       focusFirstError(errs, ["password", "confirmPassword"], "convite-senha");
       return;
     }
-    setPatientPassword(patient.id);
+    setSaving(true);
+    setSaveError(null);
+    const { error } = await createClient().auth.updateUser({ password: values.password });
+    setSaving(false);
+    if (error) {
+      setSaveError(error.code === "same_password" ? "Esta já é a sua senha." : "Não foi possível salvar a senha. Tente de novo.");
+      return;
+    }
     setSaved(true);
   };
 
@@ -574,29 +586,22 @@ function InviteDone({ patient }: { patient: Patient }) {
         <CircleCheck aria-hidden="true" className="size-6" strokeWidth={1.5} />
       </span>
       <h1 ref={titleRef} tabIndex={-1} className={TITLE}>
-        Tudo certo, {firstName(patient.name)}
+        Tudo certo{patientFirst ? `, ${patientFirst}` : ""}
       </h1>
       <ul className="flex flex-col gap-2">
-        {consents.map((c) => (
-          <li key={c.kind} className="flex items-start gap-2 type-body">
+        {consents.map((kind) => (
+          <li key={kind} className="flex items-start gap-2 type-body">
             <CircleCheck aria-hidden="true" className="mt-1 size-4 shrink-0 text-success" />
             <span>
-              {labels[c.kind]} · v{c.version} ·{" "}
+              {CONSENT_LABELS[kind]} · v{TERMS_VERSION} ·{" "}
               <span className="tabular-nums">
-                {fmtDateFull(c.acceptedAt)}, {fmtTime(c.acceptedAt)}
+                {fmtDateFull(at)}, {fmtTime(at)}
               </span>
             </span>
           </li>
         ))}
       </ul>
-      <p className="type-body text-text-secondary">
-        {patient.email ? (
-          <>
-            Enviamos uma cópia para <span className="font-medium text-text [overflow-wrap:anywhere]">{patient.email}</span>.{" "}
-          </>
-        ) : null}
-        Você também encontra os termos em Perfil.
-      </p>
+      <p className="type-body text-text-secondary">Você encontra os termos em Perfil.</p>
       <Link href="/p/hoje" className={buttonClasses("primary")}>
         Abrir meu plano
       </Link>
@@ -604,7 +609,7 @@ function InviteDone({ patient }: { patient: Patient }) {
         {saved ? (
           <p role="status" className="flex items-center gap-2 type-body-sm text-success">
             <CircleCheck aria-hidden="true" className="size-4" />
-            Senha criada
+            Senha salva
           </p>
         ) : (
           <>
@@ -615,13 +620,14 @@ function InviteDone({ patient }: { patient: Patient }) {
               onClick={() => setPasswordOpen((o) => !o)}
               className="inline-flex min-h-12 items-center self-start type-body-sm font-medium text-primary underline-offset-4 hover:underline sm:min-h-10"
             >
-              Criar uma senha (opcional)
+              Criar ou trocar a senha (opcional)
             </button>
             {passwordOpen && (
               <div id="convite-senha" className="flex flex-col gap-4">
                 <p className="type-body-sm text-text-secondary">
                   Você pode entrar sempre pelo link que enviamos por e-mail. A senha é só uma alternativa.
                 </p>
+                {saveError && <Alert tone="danger">{saveError}</Alert>}
                 <Field label="Senha" htmlFor="convite-senha-password" error={errors.password} hint="Pelo menos 8 caracteres.">
                   <Input
                     type="password"
@@ -638,8 +644,8 @@ function InviteDone({ patient }: { patient: Patient }) {
                     onChange={(e) => setValues((v) => ({ ...v, confirmPassword: e.target.value }))}
                   />
                 </Field>
-                <Button variant="secondary" onClick={savePassword}>
-                  Salvar senha
+                <Button variant="secondary" onClick={() => void savePassword()} disabled={saving}>
+                  {saving ? "Salvando…" : "Salvar senha"}
                 </Button>
               </div>
             )}

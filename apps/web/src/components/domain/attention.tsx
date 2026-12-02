@@ -3,64 +3,84 @@ import type { ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { firstName, fmtDateShort, fmtNumber, fmtPercent, plural } from "@/lib/format";
 import { appOrigin, inviteUrl } from "@/lib/links";
-import { accessStatus, adherence, type AttentionEntry } from "@/lib/mock/selectors";
-import type { MockDb } from "@/lib/mock/types";
+import { accessStatus, type Adherence, type AttentionEntry, type AttentionReason, type Patient } from "@nutrindo/core";
 
-/** Linha de apoio e selo do motivo de atenção (Início e lista de pacientes). */
-export function attentionDetail(db: MockDb, entry: AttentionEntry): { line: string; badge: ReactNode } {
-  const { reason, value, since, patient } = entry;
+/** O que o selo, a linha e a mensagem leem do paciente. */
+type AttentionPatient = Pick<Patient, "name" | "active" | "invite">;
+
+/** Selo do motivo de atenção (lista de pacientes e Início). */
+export function attentionBadge({ reason, value }: { reason: AttentionReason; value: number }): ReactNode {
+  switch (reason) {
+    case "sem-checkin":
+      return (
+        <Badge tone="warning" icon={TriangleAlert}>
+          Sem check-in há {plural(value, "dia", "dias")}
+        </Badge>
+      );
+    case "pouco-registro":
+      return <Badge tone="warning">Pouco registro: {fmtPercent(value)} em 7 dias</Badge>;
+    case "adesao-baixa":
+      return (
+        <Badge tone="warning" title="Em parte conta como meia">
+          Seguidas {fmtPercent(value)} em 7 dias
+        </Badge>
+      );
+    case "nao-lido":
+      return (
+        <Badge tone="info" icon={Eye}>
+          Ainda não abriu o plano
+        </Badge>
+      );
+    case "convite-pendente":
+      return <Badge tone="neutral">Convite pendente</Badge>;
+    default:
+      return <Badge tone="warning">Convite expirado</Badge>;
+  }
+}
+
+/** Linha de apoio e selo do motivo de atenção (Início). `a7`: adesão de 7 dias do paciente. */
+export function attentionDetail(entry: AttentionEntry<AttentionPatient>, a7: Adherence): { line: string; badge: ReactNode } {
+  const { reason, since } = entry;
   switch (reason) {
     case "sem-checkin":
       return {
         line: since ? `Último check-in em ${fmtDateShort(since)}` : "Nenhum check-in desde a leitura do plano",
-        badge: (
-          <Badge tone="warning" icon={TriangleAlert}>
-            Sem check-in há {plural(value, "dia", "dias")}
-          </Badge>
-        ),
+        badge: attentionBadge(entry),
       };
     case "pouco-registro": {
-      const a = adherence(db, patient.id, 7);
+      const a = a7;
       return {
         line: `${fmtNumber(a.checkIns)} de ${plural(a.expected, "refeição prevista registrada", "refeições previstas registradas")}`,
-        badge: <Badge tone="warning">Pouco registro: {fmtPercent(value)} em 7 dias</Badge>,
+        badge: attentionBadge(entry),
       };
     }
     case "adesao-baixa": {
-      const a = adherence(db, patient.id, 7);
+      const a = a7;
       return {
         line: `${fmtNumber(a.followed)} seguidas e ${fmtNumber(a.partial)} em parte de ${plural(a.checkIns, "registrada", "registradas")}`,
-        badge: (
-          <Badge tone="warning" title="Em parte conta como meia">
-            Seguidas {fmtPercent(value)} em 7 dias
-          </Badge>
-        ),
+        badge: attentionBadge(entry),
       };
     }
     case "nao-lido":
       return {
         line: since ? `Plano publicado em ${fmtDateShort(since)}` : "Plano publicado",
-        badge: (
-          <Badge tone="info" icon={Eye}>
-            Ainda não abriu o plano
-          </Badge>
-        ),
+        badge: attentionBadge(entry),
       };
     case "convite-pendente":
       return {
         line: since ? `Convite enviado em ${fmtDateShort(since)}` : "Convite enviado",
-        badge: <Badge tone="neutral">Convite pendente</Badge>,
+        badge: attentionBadge(entry),
       };
     default:
       return {
         line: since ? `Convite enviado em ${fmtDateShort(since)}` : "Convite enviado",
-        badge: <Badge tone="warning">Convite expirado</Badge>,
+        badge: attentionBadge(entry),
       };
   }
 }
 
 /** Mensagem pronta de WhatsApp por motivo, sem tom de cobrança. Convite pendente usa o link do convite. */
-export function attentionMessage(db: MockDb, entry: AttentionEntry): string {
+export function attentionMessage(entry: AttentionEntry<AttentionPatient>, nutritionistName: string): string {
   const { patient, reason } = entry;
   const name = firstName(patient.name);
   const invite = patient.invite;
@@ -80,7 +100,7 @@ export function attentionMessage(db: MockDb, entry: AttentionEntry): string {
     case "convite-pendente":
       return inviteLink
         ? `Oi, ${name}! Passando para lembrar do convite do Nutrindo, onde vai ficar o seu plano. É só abrir este link: ${inviteLink}`
-        : `Oi, ${name}! Aqui é ${db.nutritionist.name}.`;
+        : `Oi, ${name}! Aqui é ${nutritionistName}.`;
     default:
       return `Oi, ${name}! O convite do Nutrindo que enviei expirou. Vou mandar um novo link por aqui.`;
   }

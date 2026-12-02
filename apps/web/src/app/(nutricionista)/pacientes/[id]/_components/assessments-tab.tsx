@@ -9,29 +9,34 @@ import { Card, CardHeader } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Field, Input } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
+import { useAddAssessment } from "@/lib/api/clinical";
+import { errorMessage } from "@/lib/api/errors";
+import { usePatient } from "@/lib/api/patients";
 import { fmtDateFull, fmtNumber, toISODate } from "@/lib/format";
-import { addAssessment } from "@/lib/mock/actions";
-import { getPatient, latestAssessment } from "@/lib/mock/selectors";
-import { useDb } from "@/lib/mock/store";
 import { bmi, assessmentSchema, fieldErrors, parseDecimal } from "@nutrindo/core";
 import { fmtSigned } from "../_lib/energy";
+import { latestAssessment } from "../_lib/patient";
+import { TabSkeleton } from "./tab-skeleton";
 
 const FIELD_ORDER = ["date", "weightKg", "heightM"];
 
 export function AssessmentsTab({ patientId }: { patientId: string }) {
-  const db = useDb();
-  const patient = getPatient(db, patientId);
+  const query = usePatient(patientId);
+  const add = useAddAssessment();
+  const loaded = query.data?.patient;
   const formRef = useRef<HTMLFormElement>(null);
+  // A aba só aparece depois que o cabeçalho carregou o paciente (mesma consulta em cache).
   const [values, setValues] = useState(() => ({
     date: toISODate(),
     weightKg: "",
-    heightM: patient ? fmtHeightInput(latestAssessment(patient)?.heightM) : "",
+    heightM: loaded ? fmtHeightInput(latestAssessment(loaded)?.heightM) : "",
   }));
   const [submitted, setSubmitted] = useState(false);
   /** Depois da primeira avaliação: ponte para a meta por fórmula. */
   const [firstSaved, setFirstSaved] = useState(false);
   const toast = useToast();
-  if (!patient) return null;
+  if (!loaded) return query.isPending ? <TabSkeleton /> : null;
+  const patient = loaded;
 
   const result = assessmentSchema.safeParse(values);
   const errors = result.success ? {} : fieldErrors(result.error);
@@ -54,12 +59,19 @@ export function AssessmentsTab({ patientId }: { patientId: string }) {
       formRef.current?.querySelector<HTMLElement>(`[name="${first ?? "date"}"]`)?.focus();
       return;
     }
-    if (!patient) return;
-    if (patient.assessments.length === 0) setFirstSaved(true);
-    addAssessment(patient.id, result.data);
-    setValues((v) => ({ ...v, date: toISODate(), weightKg: "" }));
-    setSubmitted(false);
-    toast("Avaliação registrada. A mais recente é usada no cálculo das metas.");
+    if (add.isPending) return;
+    const first = patient.assessments.length === 0;
+    add.mutate(
+      { patientId: patient.id, ...values },
+      {
+        onSuccess: () => {
+          if (first) setFirstSaved(true);
+          setValues((v) => ({ ...v, date: toISODate(), weightKg: "" }));
+          setSubmitted(false);
+          toast("Avaliação registrada. A mais recente é usada no cálculo das metas.");
+        },
+      },
+    );
   }
 
   return (
@@ -95,8 +107,9 @@ export function AssessmentsTab({ patientId }: { patientId: string }) {
             <span className="text-text-secondary">IMC calculado</span>
             <span className="font-medium tabular-nums">{previewBmi ? fmtNumber(previewBmi, 1) : "—"}</span>
           </p>
-          <Button variant="primary" type="submit">
-            Registrar avaliação
+          {add.isError && <Alert tone="danger">{errorMessage(add.error, "Não foi possível salvar. Tente de novo.")}</Alert>}
+          <Button variant="primary" type="submit" disabled={add.isPending}>
+            {add.isPending ? "Registrando…" : "Registrar avaliação"}
           </Button>
         </form>
       </Card>

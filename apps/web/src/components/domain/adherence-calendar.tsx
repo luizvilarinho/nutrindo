@@ -1,37 +1,43 @@
 "use client";
 
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { useState } from "react";
+import type { DayStatus } from "@nutrindo/core";
 import { cn } from "@/lib/cn";
 import { addDays, fmtDateShort, fmtMonthYear, toISODate } from "@/lib/format";
-import { dayStatus } from "@/lib/mock/selectors";
-import { useDb } from "@/lib/mock/store";
 import { Button } from "../ui/button";
 import { DAY_STATUS_LABELS, DayGlyph, DayLegend, WEEKDAY_LETTERS, dayCellClasses } from "./adherence-days";
 
 type Props = {
-  patientId: string;
+  /** Estado de adesão de cada dia ("AAAA-MM-DD"), inclusive dos dias vizinhos que completam as semanas. */
+  statusOf: (date: string) => DayStatus;
+  /** Mês exibido, "AAAA-MM". */
+  month: string;
+  onMonthChange: (month: string) => void;
   /** Torna os dias clicáveis. */
   onSelectDay?: (date: string) => void;
   selectedDate?: string | null;
   showLegend?: boolean;
 };
 
-/** Mês em que o calendário abre: o anterior enquanto o mês corrente tem menos de 7 dias decorridos. */
-function initialMonth(now: Date): { y: number; m: number } {
-  const d = now.getDate() < 7 ? new Date(now.getFullYear(), now.getMonth() - 1, 1) : now;
-  return { y: d.getFullYear(), m: d.getMonth() };
+/** "AAAA-MM" somado de `delta` meses. */
+function shiftMonth(month: string, delta: number): string {
+  const d = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)) - 1 + delta, 1));
+  return d.toISOString().slice(0, 7);
+}
+
+/** Mês em que o calendário abre ("AAAA-MM"): o anterior enquanto o mês corrente tem menos de 7 dias decorridos. */
+export function initialCalendarMonth(now: Date = new Date()): string {
+  const today = toISODate(now);
+  return Number(today.slice(8, 10)) < 7 ? shiftMonth(today.slice(0, 7), -1) : today.slice(0, 7);
 }
 
 /**
  * Calendário do mês com o estado de adesão de cada dia e navegação entre meses.
  * Completa as semanas com os dias dos meses vizinhos, esmaecidos.
  */
-export function AdherenceCalendar({ patientId, onSelectDay, selectedDate, showLegend = true }: Props) {
-  const db = useDb();
-  const now = new Date();
-  const today = toISODate(now);
-  const [month, setMonth] = useState(() => initialMonth(now));
+export function AdherenceCalendar({ statusOf, month: monthKey, onMonthChange, onSelectDay, selectedDate, showLegend = true }: Props) {
+  const today = toISODate();
+  const month = { y: Number(monthKey.slice(0, 4)), m: Number(monthKey.slice(5, 7)) - 1 };
   const first = new Date(month.y, month.m, 1);
   const firstIso = `${month.y}-${String(month.m + 1).padStart(2, "0")}-01`;
   const daysInMonth = new Date(month.y, month.m + 1, 0).getDate();
@@ -40,7 +46,7 @@ export function AdherenceCalendar({ patientId, onSelectDay, selectedDate, showLe
   // Dias dos meses vizinhos: só mostram o estado, sem seleção.
   const outside = (offset: number) => {
     const date = addDays(firstIso, offset - 1);
-    const status = dayStatus(db, patientId, date);
+    const status = statusOf(date);
     const label = `${fmtDateShort(date)}: ${DAY_STATUS_LABELS[status]}`;
     return (
       <li key={date}>
@@ -52,14 +58,10 @@ export function AdherenceCalendar({ patientId, onSelectDay, selectedDate, showLe
       </li>
     );
   };
-  const isCurrentMonth = month.y === now.getFullYear() && month.m === now.getMonth();
+  const isCurrentMonth = monthKey === today.slice(0, 7);
   const title = fmtMonthYear(firstIso);
 
-  const shift = (delta: number) =>
-    setMonth(({ y, m }) => {
-      const d = new Date(y, m + delta, 1);
-      return { y: d.getFullYear(), m: d.getMonth() };
-    });
+  const shift = (delta: number) => onMonthChange(shiftMonth(monthKey, delta));
 
   return (
     <div className="flex flex-col gap-4">
@@ -85,7 +87,7 @@ export function AdherenceCalendar({ patientId, onSelectDay, selectedDate, showLe
         {Array.from({ length: blanks }, (_, i) => outside(i - blanks + 1))}
         {Array.from({ length: daysInMonth }, (_, i) => {
           const date = addDays(firstIso, i);
-          const status = dayStatus(db, patientId, date);
+          const status = statusOf(date);
           const isToday = date === today;
           const label = `${fmtDateShort(date)}: ${DAY_STATUS_LABELS[status]}`;
           const cell = dayCellClasses(status, isToday);

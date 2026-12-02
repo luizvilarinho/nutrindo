@@ -166,6 +166,23 @@ export const patientSchema = z
 export type PatientFormValues = z.input<typeof patientSchema>;
 export type PatientInput = z.output<typeof patientSchema>;
 
+/**
+ * Dados do paciente já convertidos (saída do `patientSchema` sem o convite, ou linha do CSV).
+ * É o que a API recebe no cadastro, na edição e na importação; o e-mail vai em minúsculas.
+ */
+export const patientDataSchema = z.object({
+  name: z.string().trim().min(2, "Informe o nome do paciente").max(200, "Use até 200 caracteres"),
+  email: z.string().trim().toLowerCase().pipe(z.email(MSG.email)).nullable(),
+  phone: z.string().regex(/^\d{10,11}$/, MSG.phone).nullable(),
+  birthDate: z.iso
+    .date("Data de nascimento inválida")
+    .refine((v) => v <= today(), "A data de nascimento não pode estar no futuro")
+    .nullable(),
+  sex: z.enum(["F", "M"]).nullable(),
+  objective: z.string().trim().max(120, "Use até 120 caracteres"),
+  remoteCare: z.boolean(),
+});
+
 export const assessmentSchema = z.object({
   date: z
     .string()

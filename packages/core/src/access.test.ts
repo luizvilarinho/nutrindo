@@ -47,6 +47,13 @@ describe("resolveNextPath", () => {
     expect(resolveNextPath("/p/hoje", ["patient"])).toBe("/p/hoje");
     expect(resolveNextPath("/inicio", ["patient", "nutritionist"])).toBe("/inicio");
   });
+
+  it("aceita o convite para qualquer pessoa logada, mesmo sem área", () => {
+    expect(resolveNextPath("/convite/abc123", [])).toBe("/convite/abc123");
+    expect(resolveNextPath("/convite/abc123", ["nutritionist"])).toBe("/convite/abc123");
+    expect(resolveNextPath("/convite", [])).toBeNull();
+    expect(resolveNextPath("/convitex/abc", ["patient"])).toBeNull();
+  });
 });
 
 describe("navegador embutido", () => {

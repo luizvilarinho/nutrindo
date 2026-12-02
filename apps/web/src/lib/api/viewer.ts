@@ -6,10 +6,13 @@ import { useCallback } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { useTRPC } from "@/trpc/client";
 
-/** Quem está logado: perfil, nutricionista e vínculos como paciente. */
-export function useViewer() {
+/**
+ * Quem está logado: perfil, nutricionista e vínculos como paciente.
+ * `handlesAuth`: em página pública, sem sessão a consulta só falha (não manda para a entrada).
+ */
+export function useViewer({ handlesAuth = false }: { handlesAuth?: boolean } = {}) {
   const trpc = useTRPC();
-  return useQuery(trpc.viewer.me.queryOptions());
+  return useQuery(trpc.viewer.me.queryOptions(undefined, handlesAuth ? { meta: { handlesAuth: true } } : {}));
 }
 
 export function useCompleteOnboarding() {
@@ -22,14 +25,17 @@ export function useCompleteOnboarding() {
   );
 }
 
-/** Sai da conta: encerra a sessão do Supabase, limpa os dados em cache e volta para a entrada. */
+/** Sai da conta: encerra a sessão do Supabase, limpa os dados em cache e volta para a entrada (ou `to`). */
 export function useSignOut() {
   const queryClient = useQueryClient();
   const router = useRouter();
-  return useCallback(async () => {
-    await createClient().auth.signOut();
-    queryClient.clear();
-    router.push("/entrar");
-    router.refresh();
-  }, [queryClient, router]);
+  return useCallback(
+    async (to = "/entrar") => {
+      await createClient().auth.signOut();
+      queryClient.clear();
+      router.push(to);
+      router.refresh();
+    },
+    [queryClient, router],
+  );
 }

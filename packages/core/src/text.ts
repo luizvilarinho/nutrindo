@@ -10,6 +10,13 @@ export function normalize(text: string): string {
     .trim();
 }
 
+/** "marina@exemplo.com" → "m•••@exemplo.com". */
+export function maskEmail(email: string): string {
+  const [user, domain] = email.split("@");
+  if (!domain) return email;
+  return `${user?.charAt(0) ?? ""}•••@${domain}`;
+}
+
 /** Todos os termos da busca aparecem no texto (sem acento/maiúscula). Busca vazia casa tudo. */
 export function matchesText(text: string, query: string): boolean {
   const terms = normalize(query).split(" ").filter(Boolean);

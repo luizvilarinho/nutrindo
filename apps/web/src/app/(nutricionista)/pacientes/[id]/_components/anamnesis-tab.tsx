@@ -8,11 +8,12 @@ import { Card, CardHeader } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Field, Textarea } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
+import { useSaveAnamnesis } from "@/lib/api/clinical";
+import { errorMessage } from "@/lib/api/errors";
+import { usePatient } from "@/lib/api/patients";
 import { fmtDateFull } from "@/lib/format";
-import { saveAnamnesis } from "@/lib/mock/actions";
-import { getPatient } from "@/lib/mock/selectors";
-import { useDb } from "@/lib/mock/store";
-import type { Anamnesis } from "@/lib/mock/types";
+import type { Anamnesis } from "@nutrindo/core";
+import { TabSkeleton } from "./tab-skeleton";
 
 type AnamnesisData = Omit<Anamnesis, "updatedAt">;
 
@@ -26,6 +27,9 @@ const FIELDS: { key: keyof AnamnesisData; label: string; hint?: string }[] = [
   { key: "professionalNotes", label: "Observações profissionais" },
 ];
 
+/** Limite por campo (o mesmo da API). */
+const MAX_CHARS = 5000;
+
 const EMPTY: AnamnesisData = {
   objectives: "",
   routine: "",
@@ -37,26 +41,34 @@ const EMPTY: AnamnesisData = {
 };
 
 export function AnamnesisTab({ patientId }: { patientId: string }) {
-  const db = useDb();
-  const patient = getPatient(db, patientId);
+  const query = usePatient(patientId);
+  const save = useSaveAnamnesis();
   const [draft, setDraft] = useState<AnamnesisData | null>(null);
   const toast = useToast();
-  if (!patient) return null;
+  if (!query.data) return query.isPending ? <TabSkeleton /> : null;
+  const { patient } = query.data;
   const anamnesis = patient.anamnesis;
 
   function startEdit() {
     const { updatedAt: _u, ...data } = anamnesis ?? { ...EMPTY, updatedAt: "" };
     void _u;
+    save.reset();
     setDraft(data);
   }
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
-    if (!draft || !patient) return;
+    if (!draft || save.isPending) return;
     const trimmed = Object.fromEntries(Object.entries(draft).map(([k, v]) => [k, v.trim()])) as AnamnesisData;
-    saveAnamnesis(patient.id, trimmed);
-    setDraft(null);
-    toast("Anamnese salva.");
+    save.mutate(
+      { patientId: patient.id, data: trimmed },
+      {
+        onSuccess: () => {
+          setDraft(null);
+          toast("Anamnese salva.");
+        },
+      },
+    );
   }
 
   const privacy = (
@@ -80,17 +92,19 @@ export function AnamnesisTab({ patientId }: { patientId: string }) {
                 <Textarea
                   name={f.key}
                   rows={3}
+                  maxLength={MAX_CHARS}
                   value={draft[f.key]}
                   onChange={(e) => setDraft({ ...draft, [f.key]: e.target.value })}
                 />
               </Field>
             ))}
+            {save.isError && <Alert tone="danger">{errorMessage(save.error, "Não foi possível salvar. Tente de novo.")}</Alert>}
             <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
               <Button variant="secondary" onClick={() => setDraft(null)}>
                 Cancelar
               </Button>
-              <Button variant="primary" type="submit">
-                Salvar anamnese
+              <Button variant="primary" type="submit" disabled={save.isPending}>
+                {save.isPending ? "Salvando…" : "Salvar anamnese"}
               </Button>
             </div>
           </form>

@@ -1,8 +1,7 @@
 import { MacroLabel } from "@/components/domain/macro-label";
 import { cn } from "@/lib/cn";
 import { fmtPercent } from "@/lib/format";
-import type { GoalValues } from "@/lib/mock/types";
-import { MACRO_KEYS, fromGrams } from "@nutrindo/core";
+import { MACRO_KEYS, fromGrams, type GoalValues } from "@nutrindo/core";
 import { fmtMacro } from "../_lib/energy";
 
 /** Proteína, carboidrato e gordura da meta: gramas, % das kcal (a salva, com 1 casa, como no editor) e, com peso, g/kg. */

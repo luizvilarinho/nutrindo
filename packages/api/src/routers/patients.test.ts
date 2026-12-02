@@ -1,0 +1,133 @@
+import { schema } from "@nutrindo/db";
+import { eq } from "drizzle-orm";
+import { afterAll, describe, expect, it } from "vitest";
+import { callerFor, closeTestDb, createNutritionist, createPatient, createProfile, createUser, hasDb, linkPatient, withRollback } from "../test/harness";
+
+const DATA = {
+  name: "Marina Lopes",
+  email: "Marina.Lopes@Exemplo.test",
+  phone: "11987654321",
+  birthDate: "1990-03-15",
+  sex: "F" as const,
+  objective: "Emagrecimento",
+  remoteCare: false,
+};
+
+describe.skipIf(!hasDb)("patients", () => {
+  afterAll(closeTestDb);
+
+  it("anônimo recebe UNAUTHORIZED e paciente recebe FORBIDDEN", () =>
+    withRollback(async (tx) => {
+      await expect(callerFor(tx, null).patients.count()).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+      const nutri = await createNutritionist(tx);
+      const user = await createUser(tx);
+      await createProfile(tx, user, { defaultArea: "patient" });
+      await linkPatient(tx, await createPatient(tx, nutri.id), user);
+      await expect(callerFor(tx, user).patients.list({})).rejects.toMatchObject({ code: "FORBIDDEN" });
+    }));
+
+  it("create grava o e-mail em minúsculas e devolve o convite por link", () =>
+    withRollback(async (tx) => {
+      const nutri = await createNutritionist(tx);
+      const { id, invite } = await callerFor(tx, nutri).patients.create({ data: DATA, invite: "link" });
+      expect(invite).toMatchObject({ status: "pendente", emailSent: false });
+      expect(invite?.url).toBe(`http://127.0.0.1:3200/convite/${invite?.token}`);
+      const { patient, overview } = await callerFor(tx, nutri).patients.get({ id });
+      expect(patient).toMatchObject({ email: "marina.lopes@exemplo.test", hideNumbers: false, invite: { status: "pendente", channel: "link" } });
+      expect(overview.access).toBe("convite-pendente");
+      expect(overview.plans.listStatus).toBe("sem-plano");
+    }));
+
+  it("create com e-mail repetido na mesma nutricionista responde CONFLICT", () =>
+    withRollback(async (tx) => {
+      const nutri = await createNutritionist(tx);
+      await callerFor(tx, nutri).patients.create({ data: DATA, invite: "nenhum" });
+      await expect(callerFor(tx, nutri).patients.create({ data: { ...DATA, name: "Outra" }, invite: "nenhum" })).rejects.toMatchObject({
+        code: "CONFLICT",
+        message: "Já existe um paciente com este e-mail.",
+      });
+      // Outra nutricionista pode cadastrar o mesmo e-mail.
+      const other = await createNutritionist(tx);
+      await expect(callerFor(tx, other).patients.create({ data: DATA, invite: "nenhum" })).resolves.toMatchObject({ invite: null });
+    }));
+
+  it("list aplica busca, situação e ordem; count conta total e ativos", () =>
+    withRollback(async (tx) => {
+      const nutri = await createNutritionist(tx);
+      await createPatient(tx, nutri.id, { name: "Bruno Alves" });
+      await createPatient(tx, nutri.id, { name: "Ana Souza" });
+      await createPatient(tx, nutri.id, { name: "Carla Dias", active: false });
+      const other = await createNutritionist(tx);
+      await createPatient(tx, other.id, { name: "Ana de Outra" });
+
+      const caller = callerFor(tx, nutri);
+      const ativos = await caller.patients.list({});
+      expect(ativos.rows.map((r) => r.name)).toEqual(["Ana Souza", "Bruno Alves"]);
+      expect(ativos.inactivityDays).toBe(3);
+      const todos = await caller.patients.list({ situation: "todos", query: "ana" });
+      expect(todos.rows.map((r) => r.name)).toEqual(["Ana Souza"]);
+      const inativos = await caller.patients.list({ situation: "inativos" });
+      expect(inativos.rows.map((r) => r.name)).toEqual(["Carla Dias"]);
+      const semConvite = await caller.patients.list({ access: "sem-convite" });
+      expect(semConvite.rows).toHaveLength(2);
+      expect(await caller.patients.count()).toEqual({ total: 3, active: 2 });
+    }));
+
+  it("get, update, setActive e setHideNumbers de paciente de outra nutricionista respondem NOT_FOUND", () =>
+    withRollback(async (tx) => {
+      const a = await createNutritionist(tx);
+      const b = await createNutritionist(tx);
+      const patient = await createPatient(tx, b.id);
+      const caller = callerFor(tx, a);
+      await expect(caller.patients.get({ id: patient.id })).rejects.toMatchObject({ code: "NOT_FOUND" });
+      await expect(caller.patients.update({ id: patient.id, data: DATA })).rejects.toMatchObject({ code: "NOT_FOUND" });
+      await expect(caller.patients.setActive({ id: patient.id, active: false })).rejects.toMatchObject({ code: "NOT_FOUND" });
+      await expect(caller.patients.setHideNumbers({ id: patient.id, hide: true })).rejects.toMatchObject({ code: "NOT_FOUND" });
+      await expect(caller.patients.get({ id: "nao-e-uuid" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    }));
+
+  it("setActive grava a data, audita e reativa; setHideNumbers muda a visão do paciente", () =>
+    withRollback(async (tx) => {
+      const nutri = await createNutritionist(tx);
+      const patient = await createPatient(tx, nutri.id);
+      const caller = callerFor(tx, nutri);
+      await caller.patients.setActive({ id: patient.id, active: false });
+      const [row] = await tx.select().from(schema.patients).where(eq(schema.patients.id, patient.id));
+      expect(row?.deactivatedAt).toBeInstanceOf(Date);
+      await caller.patients.setActive({ id: patient.id, active: true });
+      const events = await tx.select().from(schema.auditEvents).where(eq(schema.auditEvents.patientId, patient.id));
+      expect(events.map((e) => e.action).sort()).toEqual(["patient.deactivated", "patient.reactivated"]);
+
+      await caller.patients.setHideNumbers({ id: patient.id, hide: true });
+      expect((await caller.patients.get({ id: patient.id })).patient.hideNumbers).toBe(true);
+    }));
+
+  it("importBatch grava em lote, registra a importação e audita contagens", () =>
+    withRollback(async (tx) => {
+      const nutri = await createNutritionist(tx);
+      const { created } = await callerFor(tx, nutri).patients.importBatch({
+        fileName: "pacientes.csv",
+        rows: [DATA, { ...DATA, name: "Rafael Lima", email: null }],
+        rejectedRows: 1,
+      });
+      expect(created.map((c) => c.name)).toEqual(["Marina Lopes", "Rafael Lima"]);
+      const [record] = await tx.select().from(schema.patientImports).where(eq(schema.patientImports.nutritionistId, nutri.id));
+      expect(record).toMatchObject({ fileName: "pacientes.csv", totalRows: 3, acceptedRows: 2, rejectedRows: 1 });
+      const events = await tx.select().from(schema.auditEvents).where(eq(schema.auditEvents.actorUserId, nutri.id));
+      expect(events).toMatchObject([{ action: "import.completed", metadata: { accepted: 2, rejected: 1 } }]);
+    }));
+
+  it("importBatch com linha inválida ou e-mail já cadastrado responde BAD_REQUEST sem gravar nada", () =>
+    withRollback(async (tx) => {
+      const nutri = await createNutritionist(tx);
+      const caller = callerFor(tx, nutri);
+      await expect(
+        caller.patients.importBatch({ fileName: "a.csv", rows: [DATA, { ...DATA, email: "x@exemplo.test", name: "" }] }),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      await createPatient(tx, nutri.id, { email: "marina.lopes@exemplo.test" });
+      await expect(caller.patients.importBatch({ fileName: "a.csv", rows: [{ ...DATA, name: "Nova" }] })).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+      });
+      expect(await caller.patients.count()).toEqual({ total: 1, active: 1 });
+    }));
+});

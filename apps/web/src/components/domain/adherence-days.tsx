@@ -3,8 +3,7 @@
 import { Check, Dot, Minus } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { addDays, fmtDateShort, parseDate, toISODate } from "@/lib/format";
-import { dayStatus, type DayStatus } from "@/lib/mock/selectors";
-import { useDb } from "@/lib/mock/store";
+import type { DayStatus } from "@nutrindo/core";
 
 export const WEEKDAY_LETTERS = ["S", "T", "Q", "Q", "S", "S", "D"];
 const WEEKDAY_SHORT = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"];
@@ -74,15 +73,15 @@ export function DayLegend({ className }: { className?: string }) {
 }
 
 type Props = {
-  patientId: string;
+  /** Estado de adesão de cada dia ("AAAA-MM-DD"). */
+  statusOf: (date: string) => DayStatus;
   /** Semana atual (1) ou as duas últimas (2). */
   weeks?: 1 | 2;
   showLegend?: boolean;
 };
 
 /** Grade da semana (segunda a domingo) com o estado de adesão de cada dia. */
-export function AdherenceDays({ patientId, weeks = 1, showLegend = false }: Props) {
-  const db = useDb();
+export function AdherenceDays({ statusOf, weeks = 1, showLegend = false }: Props) {
   const today = toISODate();
   const start = addDays(mondayOf(today), -7 * (weeks - 1));
   const days = Array.from({ length: 7 * weeks }, (_, i) => addDays(start, i));
@@ -97,7 +96,7 @@ export function AdherenceDays({ patientId, weeks = 1, showLegend = false }: Prop
       </div>
       <ul className="grid grid-cols-7 gap-2">
         {days.map((date, i) => {
-          const status = dayStatus(db, patientId, date);
+          const status = statusOf(date);
           const isToday = date === today;
           const label = `${WEEKDAY_SHORT[i % 7]} ${fmtDateShort(date)}: ${isToday && status === "empty" ? "hoje, sem registro ainda" : DAY_STATUS_LABELS[status]}`;
           return (

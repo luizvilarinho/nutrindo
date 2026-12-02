@@ -2,14 +2,14 @@
 
 import Link from "next/link";
 import { useId, useState } from "react";
-import { AdherenceCalendar } from "@/components/domain/adherence-calendar";
+import { AdherenceCalendar, initialCalendarMonth } from "@/components/domain/adherence-calendar";
 import { mondayOf } from "@/components/domain/adherence-days";
 import { CheckInBadge } from "@/components/domain/checkin-badge";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { addDays, daysBetween, firstName, fmtDateLong, fmtDateShort, fmtDayMonth, fmtTime, toISODate } from "@/lib/format";
-import { adherence, checkInsFor, checkInsOf } from "@/lib/mock/selectors";
+import { adherence, checkInsFor, checkInsOf, dayStatus } from "@/lib/mock/selectors";
 import { usePatientArea } from "../_lib/patient-area";
 import { CheckInControl } from "./check-in-control";
 import { NoPlanState } from "./plan-blocks";
@@ -24,6 +24,7 @@ export function ProgressView() {
   const dayId = useId();
   const today = toISODate();
   const [selected, setSelected] = useState(today);
+  const [calendarMonth, setCalendarMonth] = useState(initialCalendarMonth);
   /** Dia anterior aberto para registro. */
   const [registering, setRegistering] = useState<string | null>(null);
   if (!patient) return null;
@@ -101,7 +102,13 @@ export function ProgressView() {
           </h2>
           <p className="type-body-sm text-text-secondary">Toque em um dia para ver o que você registrou.</p>
         </div>
-        <AdherenceCalendar patientId={patient.id} onSelectDay={setSelected} selectedDate={selected} />
+        <AdherenceCalendar
+          statusOf={(date) => dayStatus(db, patient.id, date)}
+          month={calendarMonth}
+          onMonthChange={setCalendarMonth}
+          onSelectDay={setSelected}
+          selectedDate={selected}
+        />
       </Card>
 
       <Card aria-labelledby={dayId}>

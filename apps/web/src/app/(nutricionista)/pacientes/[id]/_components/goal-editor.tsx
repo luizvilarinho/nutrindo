@@ -31,12 +31,16 @@ import {
   parseDecimal,
   roundGoalFiber,
   roundGoalKcal,
+  type EnergyFormulaMethod,
+  type GoalValues,
   type MacroDraft,
+  type Patient,
+  type PatientGoal,
 } from "@nutrindo/core";
-import { savePatientGoal } from "@/lib/mock/actions";
-import { latestAssessment } from "@/lib/mock/selectors";
-import type { EnergyFormulaMethod, GoalValues, Patient, PatientGoal } from "@/lib/mock/types";
+import { useSaveGoal } from "@/lib/api/clinical";
+import { errorMessage } from "@/lib/api/errors";
 import { ACTIVITY_HINTS, fmtFactor, fmtSigned, parseSigned, toInputText } from "../_lib/energy";
+import { latestAssessment } from "../_lib/patient";
 import { EditPatientDialog } from "./patient-dialogs";
 
 type EnergyMode = "formula" | "manual";
@@ -117,6 +121,7 @@ export function GoalEditor({ patient, initial, recalc, onSaved, onCancel }: Prop
   const [submitted, setSubmitted] = useState(false);
   const [discardOpen, setDiscardOpen] = useState(false);
   const [editPatientOpen, setEditPatientOpen] = useState(false);
+  const save = useSaveGoal();
 
   const base = `/pacientes/${patient.id}`;
   const inputs = patientFormulaInputs(patient);
@@ -167,6 +172,7 @@ export function GoalEditor({ patient, initial, recalc, onSaved, onCancel }: Prop
 
   function handleSubmit(e: FormEvent) {
     e.preventDefault();
+    if (save.isPending) return;
     setSubmitted(true);
     const order = ["customFactor", "adjustment", "kcal", "fiber"];
     const first = order.find((k) => errors[k]) ?? (errors.macros ? "proteinG-pct" : null);
@@ -202,8 +208,7 @@ export function GoalEditor({ patient, initial, recalc, onSaved, onCancel }: Prop
         suggestedKcal: energy.suggestedKcal,
       };
     }
-    savePatientGoal(patient.id, values);
-    onSaved();
+    save.mutate({ patientId: patient.id, values }, { onSuccess: onSaved });
   }
 
   function cancel() {
@@ -457,11 +462,12 @@ export function GoalEditor({ patient, initial, recalc, onSaved, onCancel }: Prop
             <Button variant="secondary" onClick={cancel}>
               Cancelar
             </Button>
-            <Button variant="primary" type="submit">
-              Salvar meta
+            <Button variant="primary" type="submit" disabled={save.isPending}>
+              {save.isPending ? "Salvando…" : "Salvar meta"}
             </Button>
           </div>
         </div>
+        {save.isError && <Alert tone="danger">{errorMessage(save.error, "Não foi possível salvar. Tente de novo.")}</Alert>}
       </form>
 
       <ConfirmDialog

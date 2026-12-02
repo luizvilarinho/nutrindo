@@ -1,7 +1,6 @@
 // Metas: textos de apresentação (as regras e os cálculos ficam em @nutrindo/core).
-import { ENERGY_FORMULA_LABELS, parseDecimal, type MacroUnit } from "@nutrindo/core";
+import { ENERGY_FORMULA_LABELS, parseDecimal, type GoalValues, type MacroUnit } from "@nutrindo/core";
 import { fmtDateShort, fmtNumber } from "@/lib/format";
-import type { GoalValues } from "@/lib/mock/types";
 
 export const ACTIVITY_HINTS: Record<number, string> = {
   1.2: "pouco ou nenhum exercício",

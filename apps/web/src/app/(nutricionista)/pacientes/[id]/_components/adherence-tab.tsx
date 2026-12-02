@@ -1,17 +1,20 @@
 "use client";
 
 import { useState } from "react";
-import { AdherenceCalendar } from "@/components/domain/adherence-calendar";
+import { AdherenceCalendar, initialCalendarMonth } from "@/components/domain/adherence-calendar";
 import { CheckInBadge } from "@/components/domain/checkin-badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
+import { ErrorState } from "@/components/ui/error-state";
 import { Meter } from "@/components/ui/meter";
 import { Segmented } from "@/components/ui/segmented";
+import { Skeleton } from "@/components/ui/skeleton";
+import { useAdherence, useAdherenceCalendar, useCheckIns } from "@/lib/api/follow-up";
+import { usePatient } from "@/lib/api/patients";
 import { daysSince, fmtDateLong, fmtDateShort, fmtNumber, fmtPercent, fmtTime } from "@/lib/format";
-import { adherence, checkInsOf, getPatient, planSummary, type Adherence } from "@/lib/mock/selectors";
-import { useDb } from "@/lib/mock/store";
-import type { CheckIn } from "@/lib/mock/types";
+import type { Adherence, CheckIn, DayStatus } from "@nutrindo/core";
+import { TabSkeleton } from "./tab-skeleton";
 
 const DAYS_PAGE = 14;
 
@@ -20,6 +23,18 @@ function dayTitle(date: string): string {
   if (d === 0) return "Hoje";
   if (d === 1) return "Ontem";
   return fmtDateLong(date);
+}
+
+/** Indicador de 7 ou 30 dias, com o próprio carregamento e erro. */
+function IndicatorCard({ title, days, patientId }: { title: string; days: 7 | 30; patientId: string }) {
+  const q = useAdherence(patientId, days);
+  if (q.data) return <Indicator title={title} days={days} a={q.data} />;
+  return (
+    <Card>
+      <CardHeader title={title} />
+      {q.isError ? <ErrorState compact onRetry={() => q.refetch()} /> : <Skeleton className="h-28 w-full" />}
+    </Card>
+  );
 }
 
 function Indicator({ title, days, a }: { title: string; days: number; a: Adherence }) {
@@ -72,14 +87,28 @@ function Indicator({ title, days, a }: { title: string; days: number; a: Adheren
 }
 
 export function AdherenceTab({ patientId }: { patientId: string }) {
-  const db = useDb();
-  const patient = getPatient(db, patientId);
+  const query = usePatient(patientId);
+  const checkIns = useCheckIns(patientId);
+  const [month, setMonth] = useState(initialCalendarMonth);
+  const calendar = useAdherenceCalendar(patientId, month);
   const [filter, setFilter] = useState<"todos" | "nota">("todos");
   const [daysShown, setDaysShown] = useState(DAYS_PAGE);
-  if (!patient) return null;
+  if (!query.data) return query.isPending ? <TabSkeleton /> : null;
+  if (checkIns.isPending) return <TabSkeleton />;
+  if (checkIns.isError) {
+    return (
+      <Card>
+        <ErrorState onRetry={() => checkIns.refetch()} />
+      </Card>
+    );
+  }
 
-  const { current } = planSummary(db, patient.id);
-  const all = checkInsOf(db, patient.id);
+  const { patient, overview } = query.data;
+  const current = overview.plans.current;
+  // Do dia mais recente para o mais antigo; no mesmo dia, o registro mais recente primeiro.
+  const all = [...checkIns.data].sort((a, b) => b.date.localeCompare(a.date) || b.at.localeCompare(a.at));
+  const days = new Map((calendar.data ?? []).map((d) => [d.date, d.status]));
+  const statusOf = (date: string): DayStatus => days.get(date) ?? "before";
 
   if (!current && all.length === 0) {
     return (
@@ -94,7 +123,7 @@ export function AdherenceTab({ patientId }: { patientId: string }) {
   }
 
   const byMeal = current
-    ? [...current.meals]
+    ? [...overview.currentMeals]
         .sort((x, y) => x.time.localeCompare(y.time))
         .map((m) => {
           const list = all.filter((c) => c.planId === current.id && c.mealId === m.id);
@@ -116,14 +145,20 @@ export function AdherenceTab({ patientId }: { patientId: string }) {
   return (
     <div className="flex flex-col gap-4 lg:gap-6">
       <div className="grid gap-4 lg:grid-cols-2 lg:gap-6">
-        <Indicator title="Últimos 7 dias" days={7} a={adherence(db, patient.id, 7)} />
-        <Indicator title="Últimos 30 dias" days={30} a={adherence(db, patient.id, 30)} />
+        <IndicatorCard title="Últimos 7 dias" days={7} patientId={patient.id} />
+        <IndicatorCard title="Últimos 30 dias" days={30} patientId={patient.id} />
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2 lg:gap-6">
         <Card aria-labelledby="adesao-calendario">
           <CardHeader id="adesao-calendario" title="Calendário" />
-          <AdherenceCalendar patientId={patient.id} />
+          {calendar.isError ? (
+            <ErrorState compact onRetry={() => calendar.refetch()} />
+          ) : calendar.isPending ? (
+            <Skeleton className="h-72 w-full" />
+          ) : (
+            <AdherenceCalendar statusOf={statusOf} month={month} onMonthChange={setMonth} />
+          )}
         </Card>
 
         <Card aria-labelledby="adesao-refeicao">

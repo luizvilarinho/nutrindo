@@ -11,10 +11,12 @@ import { Button, buttonClasses } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { RadioGroup } from "@/components/ui/input";
 import { Segmented } from "@/components/ui/segmented";
+import { ErrorState } from "@/components/ui/error-state";
+import { Skeleton } from "@/components/ui/skeleton";
+import { errorMessage } from "@/lib/api/errors";
+import { useImportPatients, usePatientList } from "@/lib/api/patients";
 import { cn } from "@/lib/cn";
 import { plural } from "@/lib/format";
-import { importPatients } from "@/lib/mock/actions";
-import { getDb } from "@/lib/mock/store";
 import { APP_TIME_ZONE, CSV_COLUMNS, readPatientsCsv, todayIn, type ImportRow } from "@nutrindo/core";
 import { EXAMPLE_CSV, TEMPLATE_CSV, downloadCsv, errorReportCsv } from "../_lib/csv";
 
@@ -63,19 +65,31 @@ function Stepper({ step }: { step: Step }) {
   );
 }
 
-function takenEmails(): Set<string> {
-  return new Set(
-    getDb()
-      .patients.map((p) => p.email?.toLowerCase())
-      .filter((e): e is string => Boolean(e)),
-  );
+/** E-mails já cadastrados (ativos e inativos), para marcar as linhas repetidas na conferência. */
+function useTakenEmails() {
+  const list = usePatientList({ situation: "todos" });
+  const emails = list.data
+    ? new Set(list.data.rows.map((p) => p.email?.toLowerCase()).filter((e): e is string => Boolean(e)))
+    : null;
+  return { emails, isError: list.isError, retry: () => list.refetch() };
 }
 
 function FileStep({ onRead }: { onRead: (fileName: string, rows: ImportRow[]) => void }) {
   const [error, setError] = useState<string | null>(null);
+  const taken = useTakenEmails();
+
+  if (taken.isError) {
+    return (
+      <Card>
+        <ErrorState onRetry={taken.retry} />
+      </Card>
+    );
+  }
+  if (!taken.emails) return <Skeleton className="h-64 w-full rounded-md" />;
+  const emails = taken.emails;
 
   function read(fileName: string, text: string) {
-    const result = readPatientsCsv(text, takenEmails(), todayIn(APP_TIME_ZONE, new Date()));
+    const result = readPatientsCsv(text, emails, todayIn(APP_TIME_ZONE, new Date()));
     if (!result.ok) {
       setError(result.error);
       return;
@@ -139,11 +153,15 @@ function ReviewStep({
   rows,
   onImport,
   onReset,
+  pending,
+  error,
 }: {
   fileName: string;
   rows: ImportRow[];
   onImport: (remote: RemoteAnswer) => void;
   onReset: () => void;
+  pending: boolean;
+  error: unknown;
 }) {
   const [filter, setFilter] = useState<"todas" | "erro">("todas");
   const [remote, setRemote] = useState<RemoteAnswer>("nao");
@@ -263,8 +281,9 @@ function ReviewStep({
             </p>
           </>
         )}
+        {error != null && <Alert tone="danger">{errorMessage(error, "Não foi possível importar. Tente de novo.")}</Alert>}
         <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-          <Button variant="ghost" onClick={onReset}>
+          <Button variant="ghost" onClick={onReset} disabled={pending}>
             <RefreshCw aria-hidden="true" className="size-4" />
             Trocar arquivo
           </Button>
@@ -274,8 +293,8 @@ function ReviewStep({
               Baixar relatório de erros
             </Button>
           )}
-          <Button variant="primary" disabled={valid === 0} onClick={() => onImport(remote)}>
-            Importar {plural(valid, "paciente", "pacientes")}
+          <Button variant="primary" disabled={valid === 0 || pending} onClick={() => onImport(remote)}>
+            {pending ? "Importando…" : `Importar ${plural(valid, "paciente", "pacientes")}`}
           </Button>
         </div>
       </div>
@@ -289,17 +308,27 @@ export function ImportWizard() {
   const [fileName, setFileName] = useState("");
   const [rows, setRows] = useState<ImportRow[]>([]);
   const [imported, setImported] = useState(0);
+  const importBatch = useImportPatients();
 
   function reset() {
+    importBatch.reset();
     setRows([]);
     setFileName("");
     setStep("arquivo");
   }
 
   function handleImport(remote: RemoteAnswer) {
+    if (importBatch.isPending) return;
     const data = rows.flatMap((r) => (r.data ? [{ ...r.data, remoteCare: r.remote ?? remote === "sim" }] : []));
-    setImported(importPatients(data));
-    setStep("pronto");
+    importBatch.mutate(
+      { fileName, rows: data, rejectedRows: rows.length - data.length },
+      {
+        onSuccess: (r) => {
+          setImported(r.created.length);
+          setStep("pronto");
+        },
+      },
+    );
   }
 
   return (
@@ -321,7 +350,16 @@ export function ImportWizard() {
         />
       )}
 
-      {step === "conferir" && <ReviewStep fileName={fileName} rows={rows} onImport={handleImport} onReset={reset} />}
+      {step === "conferir" && (
+        <ReviewStep
+          fileName={fileName}
+          rows={rows}
+          onImport={handleImport}
+          onReset={reset}
+          pending={importBatch.isPending}
+          error={importBatch.error}
+        />
+      )}
 
       {step === "pronto" && (
         <Card className="items-center py-12 text-center sm:py-12">

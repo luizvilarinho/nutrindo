@@ -48,12 +48,14 @@ export const AREA_PREFIXES: Record<AppArea, string[]> = {
 
 /**
  * Caminho `next` aceito depois de entrar: interno (começa com "/" e não com "//"), sem esquema
- * e dentro de uma das áreas da pessoa. Qualquer outro caso devolve null (vai para o destino padrão).
+ * e dentro de uma das áreas da pessoa, ou o convite (`/convite/<token>`), que vale para qualquer
+ * pessoa logada. Qualquer outro caso devolve null (vai para o destino padrão).
  */
 export function resolveNextPath(next: string | null | undefined, areas: AppArea[]): string | null {
   if (!next || !next.startsWith("/") || next.startsWith("//") || next.includes("\\")) return null;
   if (/^\/[^/?#]*:/.test(next)) return null;
   const path = next.split(/[?#]/)[0] ?? "";
+  if (/^\/convite\/[^/]+$/.test(path)) return next;
   const ok = areas.some((area) => AREA_PREFIXES[area].some((prefix) => path === prefix || path.startsWith(`${prefix}/`)));
   return ok ? next : null;
 }

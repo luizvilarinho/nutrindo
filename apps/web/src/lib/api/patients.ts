@@ -1,0 +1,64 @@
+"use client";
+
+import type { PatientListFilter } from "@nutrindo/core";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useTRPC } from "@/trpc/client";
+
+/** Lista filtrada e ordenada no servidor. Ao trocar o filtro, mantém a lista anterior até a nova chegar. */
+export function usePatientList(filter: PatientListFilter) {
+  const trpc = useTRPC();
+  return useQuery(trpc.patients.list.queryOptions(filter, { placeholderData: keepPreviousData }));
+}
+
+/** Paciente com convite, consentimentos, anamnese, avaliações, metas e o resumo do acompanhamento. */
+export function usePatient(id: string) {
+  const trpc = useTRPC();
+  return useQuery(trpc.patients.get.queryOptions({ id }));
+}
+
+/**
+ * Total de pacientes e quantos estão ativos. Contrato com a Equipe Beta ("Meu plano"):
+ * `{ total, active, isPending }` (zeros enquanto carrega).
+ */
+export function usePatientCount() {
+  const trpc = useTRPC();
+  const q = useQuery(trpc.patients.count.queryOptions());
+  return { total: q.data?.total ?? 0, active: q.data?.active ?? 0, isPending: q.isPending };
+}
+
+/** Invalida tudo de `patients` (lista, página, contagem). */
+function useInvalidatePatients() {
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
+  return () => queryClient.invalidateQueries({ queryKey: trpc.patients.pathKey() });
+}
+
+export function useCreatePatient() {
+  const trpc = useTRPC();
+  const invalidate = useInvalidatePatients();
+  return useMutation(trpc.patients.create.mutationOptions({ onSuccess: invalidate }));
+}
+
+export function useUpdatePatient() {
+  const trpc = useTRPC();
+  const invalidate = useInvalidatePatients();
+  return useMutation(trpc.patients.update.mutationOptions({ onSuccess: invalidate }));
+}
+
+export function useSetPatientActive() {
+  const trpc = useTRPC();
+  const invalidate = useInvalidatePatients();
+  return useMutation(trpc.patients.setActive.mutationOptions({ onSuccess: invalidate }));
+}
+
+export function useSetHideNumbers() {
+  const trpc = useTRPC();
+  const invalidate = useInvalidatePatients();
+  return useMutation(trpc.patients.setHideNumbers.mutationOptions({ onSuccess: invalidate }));
+}
+
+export function useImportPatients() {
+  const trpc = useTRPC();
+  const invalidate = useInvalidatePatients();
+  return useMutation(trpc.patients.importBatch.mutationOptions({ onSuccess: invalidate }));
+}

@@ -176,12 +176,7 @@ export function addDays(value: DateInput, days: number): string {
   return addDaysIso(toISODate(value), days);
 }
 
-/** "marina@exemplo.com" → "m•••@exemplo.com". */
-export function maskEmail(email: string): string {
-  const [user, domain] = email.split("@");
-  if (!domain) return email;
-  return `${user.charAt(0)}•••@${domain}`;
-}
+export { maskEmail } from "@nutrindo/core";
 
 /** Só os dígitos de um telefone formatado como "(11) 98765-4321". */
 export function fmtPhone(phone: string | null | undefined): string {

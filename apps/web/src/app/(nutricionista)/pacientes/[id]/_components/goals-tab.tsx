@@ -10,15 +10,15 @@ import { Card, CardHeader } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { useToast } from "@/components/ui/toast";
 import { cn } from "@/lib/cn";
+import { usePatient } from "@/lib/api/patients";
 import { firstName as firstNameOf, fmtDateFull, fmtDateShort, fmtGrams, fmtKcal, fmtNumber } from "@/lib/format";
-import { currentGoal, getPatient, latestAssessment, planSummary } from "@/lib/mock/selectors";
-import { useDb } from "@/lib/mock/store";
-import type { MockDb, Patient, PatientGoal } from "@/lib/mock/types";
-import { goalWeight } from "@nutrindo/core";
+import { goalWeight, type Patient, type PatientGoal, type PlanHeader } from "@nutrindo/core";
 import { fmtFactor, goalOriginText } from "../_lib/energy";
 import { draftsWithOldGoal } from "../_lib/goal-drafts";
+import { currentGoal, latestAssessment } from "../_lib/patient";
 import { GoalEditor } from "./goal-editor";
 import { GoalMacroList } from "./goal-macros";
+import { TabSkeleton } from "./tab-skeleton";
 
 type Editing = null | "edit" | "recalc";
 
@@ -26,18 +26,21 @@ const HISTORY_PAGE = 5;
 
 /** `startEditing`: abre o editor ao chegar (recalcular, se já houver meta). */
 export function GoalsTab({ patientId, startEditing = false }: { patientId: string; startEditing?: boolean }) {
-  const db = useDb();
-  const patient = getPatient(db, patientId);
-  const [editing, setEditing] = useState<Editing>(() => (startEditing && patient ? (currentGoal(patient) ? "recalc" : "edit") : null));
+  const query = usePatient(patientId);
+  const loaded = query.data?.patient;
+  // A aba só aparece depois que o cabeçalho carregou o paciente (mesma consulta em cache).
+  const [editing, setEditing] = useState<Editing>(() => (startEditing && loaded ? (currentGoal(loaded) ? "recalc" : "edit") : null));
   const [saved, setSaved] = useState(false);
   const [newPlanOpen, setNewPlanOpen] = useState(false);
   const toast = useToast();
-  if (!patient) return null;
+  if (!query.data) return query.isPending ? <TabSkeleton /> : null;
 
+  const { patient, overview } = query.data;
   const goal = currentGoal(patient);
-  const { current } = planSummary(db, patient.id);
+  const { current, drafts, history } = overview.plans;
+  const plans = [...(current ? [current] : []), ...drafts, ...history];
   const latest = latestAssessment(patient);
-  const outdatedDrafts = draftsWithOldGoal(db, patient);
+  const outdatedDrafts = draftsWithOldGoal(drafts, goal);
   const firstName = firstNameOf(patient.name);
 
   function open(mode: Exclude<Editing, null>) {
@@ -164,19 +167,19 @@ export function GoalsTab({ patientId, startEditing = false }: { patientId: strin
         </Alert>
       )}
       {main}
-      <GoalHistory db={db} patient={patient} />
+      <GoalHistory patient={patient} plans={plans} />
       <NewPlanDialog open={newPlanOpen} onClose={() => setNewPlanOpen(false)} patientId={patient.id} />
     </div>
   );
 }
 
-function GoalHistory({ db, patient }: { db: MockDb; patient: Patient }) {
+function GoalHistory({ patient, plans: allPlans }: { patient: Patient; plans: PlanHeader[] }) {
   const [showAll, setShowAll] = useState(false);
   const [expanded, setExpanded] = useState<string | null>(null);
   const previous = patient.goals.slice(0, -1).reverse();
   if (previous.length === 0) return null;
   const visible = showAll ? previous : previous.slice(0, HISTORY_PAGE);
-  const plansOf = (g: PatientGoal) => db.plans.filter((p) => p.patientId === patient.id && p.goal?.inheritedFromGoalId === g.id && !p.goal.editedInPlan);
+  const plansOf = (g: PatientGoal) => allPlans.filter((p) => p.goal?.inheritedFromGoalId === g.id && !p.goal.editedInPlan);
 
   return (
     <Card padding="flush" aria-labelledby="metas-anteriores">

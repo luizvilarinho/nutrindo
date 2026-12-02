@@ -1,5 +1,5 @@
 import { Check, Minus, X } from "lucide-react";
-import type { CheckInStatus } from "@/lib/mock/types";
+import type { CheckInStatus } from "@nutrindo/core";
 import { Badge } from "../ui/badge";
 
 export const CHECKIN_LABELS: Record<CheckInStatus, string> = {

@@ -1,10 +1,10 @@
 "use client";
 
 import { useRef, useState, type FormEvent } from "react";
+import { errorMessage, isConflict } from "@/lib/api/errors";
 import { fmtPhone, toISODate } from "@/lib/format";
-import { useDb } from "@/lib/mock/store";
-import type { PatientData } from "@/lib/mock/actions";
-import { fieldErrors, patientSchema, type PatientFormValues, type PatientInput } from "@nutrindo/core";
+import { fieldErrors, patientSchema, type PatientData, type PatientFormValues, type PatientInput } from "@nutrindo/core";
+import { Alert } from "../ui/alert";
 import { Button } from "../ui/button";
 import { Checkbox, Field, Input, RadioGroup, Select } from "../ui/input";
 
@@ -12,18 +12,19 @@ type Props = {
   initial?: Partial<PatientData>;
   /** Mostra o grupo "Convite" (cadastro novo). */
   showInviteOptions?: boolean;
-  /** Paciente em edição, ignorado na checagem de e-mail repetido. */
-  patientId?: string;
   onSubmit: (values: PatientInput) => void;
   onCancel: () => void;
   submitLabel: string;
+  /** Gravando: botão desligado com "Salvando…". */
+  pending?: boolean;
+  /** Erro da gravação. E-mail repetido (CONFLICT) aparece no campo; o resto, no alerta. */
+  error?: unknown;
 };
 
 const FIELD_ORDER = ["name", "email", "phone", "birthDate", "sex", "objective"];
 
 /** Formulário de cadastro/edição do paciente com validação (`patientSchema`). */
-export function PatientForm({ initial, showInviteOptions = false, patientId, onSubmit, onCancel, submitLabel }: Props) {
-  const db = useDb();
+export function PatientForm({ initial, showInviteOptions = false, onSubmit, onCancel, submitLabel, pending = false, error }: Props) {
   const formRef = useRef<HTMLFormElement>(null);
   const [values, setValues] = useState<PatientFormValues>({
     name: initial?.name ?? "",
@@ -38,12 +39,15 @@ export function PatientForm({ initial, showInviteOptions = false, patientId, onS
   });
   const hasEmail = values.email.trim() !== "";
   const [submitted, setSubmitted] = useState(false);
+  /** E-mail da última gravação: com CONFLICT, o erro fica no campo até o e-mail mudar. */
+  const [sentEmail, setSentEmail] = useState<string | null>(null);
+  const conflict = isConflict(error);
+  const takenEmail = conflict ? sentEmail : null;
 
   function validate(v: PatientFormValues) {
     const result = patientSchema.safeParse(v);
     const errors = result.success ? {} : fieldErrors(result.error);
-    const email = v.email.trim().toLowerCase();
-    if (!errors.email && email && db.patients.some((p) => p.id !== patientId && p.email?.toLowerCase() === email)) {
+    if (!errors.email && takenEmail && v.email.trim().toLowerCase() === takenEmail) {
       errors.email = "Este e-mail já está no cadastro de outro paciente";
     }
     return { result, errors };
@@ -73,10 +77,12 @@ export function PatientForm({ initial, showInviteOptions = false, patientId, onS
     setSubmitted(true);
     const { result, errors: errs } = validate(values);
     const first = FIELD_ORDER.find((k) => errs[k]);
+    if (pending) return;
     if (first || !result.success) {
       formRef.current?.querySelector<HTMLElement>(`[name="${first ?? "name"}"]`)?.focus();
       return;
     }
+    setSentEmail(values.email.trim().toLowerCase());
     onSubmit(result.data);
   }
 
@@ -131,12 +137,13 @@ export function PatientForm({ initial, showInviteOptions = false, patientId, onS
           ]}
         />
       )}
+      {error != null && !conflict && <Alert tone="danger">{errorMessage(error, "Não foi possível salvar. Tente de novo.")}</Alert>}
       <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
         <Button variant="secondary" onClick={onCancel}>
           Cancelar
         </Button>
-        <Button variant="primary" type="submit">
-          {submitLabel}
+        <Button variant="primary" type="submit" disabled={pending}>
+          {pending ? "Salvando…" : submitLabel}
         </Button>
       </div>
     </form>

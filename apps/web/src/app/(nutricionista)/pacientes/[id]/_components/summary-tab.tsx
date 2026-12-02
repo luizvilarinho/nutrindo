@@ -8,15 +8,18 @@ import { CheckInBadge } from "@/components/domain/checkin-badge";
 import { NewPlanDialog } from "@/components/domain/new-plan-dialog";
 import { Card, CardHeader } from "@/components/ui/card";
 import { Button, buttonClasses } from "@/components/ui/button";
+import { ErrorState } from "@/components/ui/error-state";
+import { Skeleton } from "@/components/ui/skeleton";
+import { useAdherence, useCheckIns } from "@/lib/api/follow-up";
+import { usePatient } from "@/lib/api/patients";
 import { cn } from "@/lib/cn";
 import { fmtDateFull, fmtDateShort, fmtNumber, fmtPercent, fmtRelative } from "@/lib/format";
-import { adherence, checkInsOf, currentGoal, getPatient, planSummary, type Adherence } from "@/lib/mock/selectors";
-import { useDb } from "@/lib/mock/store";
-import type { Anamnesis, MockDb, Patient } from "@/lib/mock/types";
-import { bmi } from "@nutrindo/core";
+import { bmi, type Adherence, type Anamnesis, type Patient, type PatientOverview } from "@nutrindo/core";
 import { goalOriginText } from "../_lib/energy";
+import { currentGoal, dayStatusFrom, firstPublishedOf } from "../_lib/patient";
 import { GoalMacroList } from "./goal-macros";
 import { InviteDialog } from "./patient-dialogs";
+import { TabSkeleton } from "./tab-skeleton";
 
 const linkClass = "type-body-sm font-medium text-primary hover:underline";
 
@@ -60,11 +63,11 @@ function StepButton({ action, primary }: { action: NonNullable<StepAction>; prim
 }
 
 /** Passos do cadastro ao plano publicado (Convite → Avaliação → Meta → Plano → Publicar). Some com plano publicado. */
-function FirstSteps({ db, patient }: { db: MockDb; patient: Patient }) {
+function FirstSteps({ patient, overview }: { patient: Patient; overview: PatientOverview }) {
   const [inviteOpen, setInviteOpen] = useState(false);
   const [newPlanOpen, setNewPlanOpen] = useState(false);
   const base = `/pacientes/${patient.id}`;
-  const { drafts } = planSummary(db, patient.id);
+  const { drafts } = overview.plans;
   const goal = currentGoal(patient);
   const lastAssessment = [...patient.assessments].sort((x, y) => y.date.localeCompare(x.date))[0];
   const invite = patient.invite;
@@ -153,19 +156,29 @@ function expectedLine(a: Adherence, days: number): string {
 }
 
 export function SummaryTab({ patientId }: { patientId: string }) {
-  const db = useDb();
-  const patient = getPatient(db, patientId);
-  if (!patient) return null;
+  const query = usePatient(patientId);
+  const checkInsQuery = useCheckIns(patientId);
+  const a30Query = useAdherence(patientId, 30);
+  // Sem dados: carregando, ou o cabeçalho (mesma consulta) já mostra o erro ou o "não encontrado".
+  if (!query.data) return query.isPending ? <TabSkeleton /> : null;
 
+  const { patient, overview } = query.data;
   const base = `/pacientes/${patient.id}`;
   const goal = currentGoal(patient);
-  const a7 = adherence(db, patient.id, 7);
-  const a30 = adherence(db, patient.id, 30);
-  const { current } = planSummary(db, patient.id);
+  const a7 = overview.adherence7;
+  const a30 = a30Query.data;
+  const { current } = overview.plans;
   const assessments = [...patient.assessments].sort((x, y) => y.date.localeCompare(x.date));
   const last = assessments[0];
   const anamnesis = patient.anamnesis;
-  const checkIns = checkInsOf(db, patient.id).slice(0, 5);
+  const allCheckIns = checkInsQuery.data ?? [];
+  const checkIns = allCheckIns.slice(0, 5);
+  const statusOf = dayStatusFrom(allCheckIns, firstPublishedOf(overview.plans));
+  const followUpError = checkInsQuery.isError || a30Query.isError;
+  const retryFollowUp = () => {
+    void checkInsQuery.refetch();
+    void a30Query.refetch();
+  };
 
   const goalCard = (
     <Card aria-labelledby="resumo-meta">
@@ -204,17 +217,28 @@ export function SummaryTab({ patientId }: { patientId: string }) {
           <span className="type-caption text-text-tertiary">seguidas</span>
         </p>
       </div>
-      {current && (
-        <p className="type-caption text-text-tertiary tabular-nums">
-          {expectedLine(a7, 7)}. Em parte conta como meia. Em 30 dias: registro {fmtPercent(a30.coverage)} · seguidas{" "}
-          {fmtPercent(a30.followedPct)}.
-        </p>
-      )}
-      <AdherenceDays patientId={patient.id} weeks={2} showLegend />
-      {a30.checkIns === 0 && (
-        <p className="type-body-sm text-text-secondary">
-          {current ? "Nenhum check-in nos últimos 30 dias." : "Publique um plano para o paciente começar a registrar."}
-        </p>
+      {followUpError ? (
+        <ErrorState compact onRetry={retryFollowUp} />
+      ) : !a30 || checkInsQuery.isPending ? (
+        <div className="flex flex-col gap-2" aria-busy="true">
+          <Skeleton className="h-4 w-3/4" />
+          <Skeleton className="h-16 w-full" />
+        </div>
+      ) : (
+        <>
+          {current && (
+            <p className="type-caption text-text-tertiary tabular-nums">
+              {expectedLine(a7, 7)}. Em parte conta como meia. Em 30 dias: registro {fmtPercent(a30.coverage)} · seguidas{" "}
+              {fmtPercent(a30.followedPct)}.
+            </p>
+          )}
+          <AdherenceDays statusOf={statusOf} weeks={2} showLegend />
+          {a30.checkIns === 0 && (
+            <p className="type-body-sm text-text-secondary">
+              {current ? "Nenhum check-in nos últimos 30 dias." : "Publique um plano para o paciente começar a registrar."}
+            </p>
+          )}
+        </>
       )}
     </Card>
   );
@@ -292,7 +316,16 @@ export function SummaryTab({ patientId }: { patientId: string }) {
         title="Check-ins recentes"
         action={checkIns.length > 0 && <Link href={`${base}/adesao`} className={linkClass}>Ver todos</Link>}
       />
-      {checkIns.length > 0 ? (
+      {checkInsQuery.isError ? (
+        <div className="border-t border-border px-4 py-4 sm:px-6">
+          <ErrorState compact onRetry={() => checkInsQuery.refetch()} />
+        </div>
+      ) : checkInsQuery.isPending ? (
+        <div className="flex flex-col gap-2 border-t border-border px-4 py-4 sm:px-6" aria-busy="true">
+          <Skeleton className="h-12 w-full" />
+          <Skeleton className="h-12 w-full" />
+        </div>
+      ) : checkIns.length > 0 ? (
         <ul className="flex flex-col">
           {checkIns.map((c) => (
             <li key={c.id} className="flex items-start gap-4 border-t border-border px-4 py-4 sm:px-6">
@@ -334,7 +367,7 @@ export function SummaryTab({ patientId }: { patientId: string }) {
 
   return (
     <div className="flex flex-col gap-4 lg:gap-6">
-      <FirstSteps db={db} patient={patient} />
+      <FirstSteps patient={patient} overview={overview} />
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 lg:gap-6">
         {goalCard}
         {adherenceCard}

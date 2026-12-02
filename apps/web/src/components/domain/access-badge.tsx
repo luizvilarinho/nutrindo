@@ -1,4 +1,4 @@
-import type { AccessStatus } from "@/lib/mock/selectors";
+import type { AccessStatus } from "@nutrindo/core";
 import { Badge, type BadgeTone } from "../ui/badge";
 
 export const ACCESS_LABELS: Record<AccessStatus, string> = {

@@ -138,7 +138,7 @@ function Attention({ db }: { db: MockDb }) {
       ) : (
         <ul className="border-t border-border">
           {shown.map((entry) => {
-            const { line, badge } = attentionDetail(db, entry);
+            const { line, badge } = attentionDetail(entry, adherence(db, entry.patient.id, 7));
             return (
               <li key={entry.patient.id} className="flex items-center gap-2 border-b border-border pr-4 last:border-b-0 sm:pr-6">
                 <Link
@@ -156,7 +156,7 @@ function Attention({ db }: { db: MockDb }) {
                   <ChevronRight aria-hidden="true" className="hidden size-6 shrink-0 text-text-tertiary sm:block" strokeWidth={1.5} />
                 </Link>
                 <a
-                  href={whatsappUrl(entry.patient.phone, attentionMessage(db, entry))}
+                  href={whatsappUrl(entry.patient.phone, attentionMessage(entry, db.nutritionist.name))}
                   target="_blank"
                   rel="noreferrer"
                   aria-label={`Mandar mensagem para ${entry.patient.name} no WhatsApp`}

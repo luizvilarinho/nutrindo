@@ -13,20 +13,29 @@ import { Avatar, avatarTone } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { ErrorState } from "@/components/ui/error-state";
 import { Menu, type MenuItem } from "@/components/ui/menu";
+import { PageSkeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/components/ui/toast";
 import { TabsNav, TabsNavView, type TabItem } from "@/components/ui/tabs-nav";
+import { isNotFound } from "@/lib/api/errors";
+import { useCreateInvite, useRevokeInvite } from "@/lib/api/invites";
+import { usePatient, useSetHideNumbers, useSetPatientActive } from "@/lib/api/patients";
+import { useViewer } from "@/lib/api/viewer";
 import { ageFromBirth, firstName, fmtDateShort, fmtMonthYear, fmtTime } from "@/lib/format";
 import { inviteUrl } from "@/lib/links";
-import { revokeInvite, sendInvite, setHideNumbers, setPatientActive } from "@/lib/mock/actions";
-import { accessStatus, getPatient, planSummary } from "@/lib/mock/selectors";
-import { useDb } from "@/lib/mock/store";
 import { genericShareText, planShareText, whatsappUrl } from "@/lib/whatsapp";
 import { EditPatientDialog, InviteDialog } from "./patient-dialogs";
 
-/** `?convite=1`: o diálogo de convite abre sozinho depois do cadastro com convite (fluxo de "Novo paciente"). */
-function hasInviteParam(): boolean {
-  return new URLSearchParams(window.location.search).get("convite") === "1";
+const SAVE_ERROR = "Não foi possível salvar. Tente de novo.";
+
+/**
+ * `?convite=1`: o diálogo de convite abre sozinho depois do cadastro com convite (fluxo de "Novo paciente").
+ * `?convite=sem-email`: idem, com o aviso de que o e-mail não saiu.
+ */
+function inviteParam(): "1" | "sem-email" | null {
+  const v = new URLSearchParams(window.location.search).get("convite");
+  return v === "1" || v === "sem-email" ? v : null;
 }
 
 /** Tira o `?convite=1` da URL sem navegar, para um recarregamento não reabrir o diálogo. */
@@ -39,10 +48,17 @@ function clearInviteParam() {
 
 /** Cabeçalho, avisos, ações e abas da página do paciente. */
 export function PatientLayout({ patientId, children }: { patientId: string; children: ReactNode }) {
-  const db = useDb();
-  const patient = getPatient(db, patientId);
+  const query = usePatient(patientId);
+  const viewer = useViewer();
+  const nutritionistName = viewer.data?.nutritionist?.name ?? "";
+  const setActive = useSetPatientActive();
+  const setHide = useSetHideNumbers();
+  const createInvite = useCreateInvite();
+  const revoke = useRevokeInvite();
   // Só renderiza no cliente (DbGate), então dá para ler a URL no estado inicial.
-  const [inviteOpen, setInviteOpen] = useState(hasInviteParam);
+  const [initialInvite] = useState(inviteParam);
+  const [inviteOpen, setInviteOpen] = useState(initialInvite !== null);
+  const [inviteEmailFailed, setInviteEmailFailed] = useState(initialInvite === "sem-email");
   const [editOpen, setEditOpen] = useState(false);
   const [newPlanOpen, setNewPlanOpen] = useState(false);
   const [deactivateOpen, setDeactivateOpen] = useState(false);
@@ -51,7 +67,17 @@ export function PatientLayout({ patientId, children }: { patientId: string; chil
 
   useEffect(clearInviteParam, []);
 
-  if (!patient) {
+  if (query.isPending) return <PageSkeleton />;
+
+  if (query.isError && !isNotFound(query.error)) {
+    return (
+      <PageContainer>
+        <ErrorState onRetry={() => query.refetch()} />
+      </PageContainer>
+    );
+  }
+
+  if (!query.data) {
     return (
       <PageContainer>
         <NotFoundState
@@ -64,8 +90,9 @@ export function PatientLayout({ patientId, children }: { patientId: string; chil
     );
   }
 
-  const { current, drafts } = planSummary(db, patient.id);
-  const status = accessStatus(patient);
+  const { patient, overview } = query.data;
+  const { current, drafts } = overview.plans;
+  const status = overview.access;
   const invite = patient.invite;
   const age = ageFromBirth(patient.birthDate);
   const subtitle = [
@@ -75,7 +102,7 @@ export function PatientLayout({ patientId, children }: { patientId: string; chil
   ]
     .filter(Boolean)
     .join(" · ");
-  const shareText = current ? planShareText(patient, db.nutritionist.name) : genericShareText(patient, db.nutritionist.name);
+  const shareText = current ? planShareText(patient, nutritionistName) : genericShareText(patient, nutritionistName);
   const base = `/pacientes/${patient.id}`;
   const tabs: TabItem[] = [
     { href: base, label: "Resumo", exact: true },
@@ -86,10 +113,29 @@ export function PatientLayout({ patientId, children }: { patientId: string; chil
     { href: `${base}/adesao`, label: "Adesão" },
   ];
 
+  /** Ação de um clique: em erro, o aviso padrão. */
+  const onError = () => toast(SAVE_ERROR, "info");
+
   function resendInvite() {
-    if (!patient) return;
-    sendInvite(patient.id, patient.email ? (invite?.channel ?? "email") : "link");
-    setInviteOpen(true);
+    const channel = patient.email ? (invite?.channel ?? "email") : "link";
+    createInvite.mutate(
+      { patientId: patient.id, channel },
+      {
+        onSuccess: (r) => {
+          setInviteEmailFailed(channel === "email" && !r.emailSent);
+          setInviteOpen(true);
+        },
+        onError,
+      },
+    );
+  }
+
+  function changeActive(active: boolean) {
+    setActive.mutate({ id: patient.id, active }, { onError });
+  }
+
+  function changeHideNumbers(hide: boolean) {
+    setHide.mutate({ id: patient.id, hide }, { onError });
   }
 
   const menuItems: MenuItem[] = [{ label: "Editar dados", onSelect: () => setEditOpen(true) }];
@@ -106,11 +152,11 @@ export function PatientLayout({ patientId, children }: { patientId: string; chil
   }
   menuItems.push(
     patient.hideNumbers
-      ? { label: "Mostrar calorias e macros para este paciente", icon: Eye, onSelect: () => setHideNumbers(patient.id, false) }
-      : { label: "Ocultar calorias e macros para este paciente", icon: EyeOff, onSelect: () => setHideNumbers(patient.id, true) },
+      ? { label: "Mostrar calorias e macros para este paciente", icon: Eye, onSelect: () => changeHideNumbers(false) }
+      : { label: "Ocultar calorias e macros para este paciente", icon: EyeOff, onSelect: () => changeHideNumbers(true) },
     patient.active
       ? { label: "Desativar paciente", tone: "danger", onSelect: () => setDeactivateOpen(true) }
-      : { label: "Reativar paciente", onSelect: () => setPatientActive(patient.id, true) },
+      : { label: "Reativar paciente", onSelect: () => changeActive(true) },
   );
 
   return (
@@ -179,8 +225,8 @@ export function PatientLayout({ patientId, children }: { patientId: string; chil
           tone="info"
           title="Paciente inativo"
           action={
-            <Button variant="secondary" size="sm" onClick={() => setPatientActive(patient.id, true)}>
-              Reativar
+            <Button variant="secondary" size="sm" disabled={setActive.isPending} onClick={() => changeActive(true)}>
+              {setActive.isPending ? "Reativando…" : "Reativar"}
             </Button>
           }
         >
@@ -192,8 +238,8 @@ export function PatientLayout({ patientId, children }: { patientId: string; chil
           tone="info"
           action={
             <>
-              <Button variant="secondary" size="sm" onClick={resendInvite}>
-                Reenviar convite
+              <Button variant="secondary" size="sm" disabled={createInvite.isPending} onClick={resendInvite}>
+                {createInvite.isPending ? "Reenviando…" : "Reenviar convite"}
               </Button>
               <Button
                 variant="ghost"
@@ -217,8 +263,8 @@ export function PatientLayout({ patientId, children }: { patientId: string; chil
         <Alert
           tone="warning"
           action={
-            <Button variant="secondary" size="sm" onClick={resendInvite}>
-              Reenviar convite
+            <Button variant="secondary" size="sm" disabled={createInvite.isPending} onClick={resendInvite}>
+              {createInvite.isPending ? "Reenviando…" : "Reenviar convite"}
             </Button>
           }
         >
@@ -233,7 +279,16 @@ export function PatientLayout({ patientId, children }: { patientId: string; chil
       {children}
 
       <EditPatientDialog open={editOpen} onClose={() => setEditOpen(false)} patient={patient} />
-      <InviteDialog open={inviteOpen} onClose={() => setInviteOpen(false)} patient={patient} />
+      <InviteDialog
+        key={inviteOpen ? `aberto-${inviteEmailFailed}` : "fechado"}
+        open={inviteOpen}
+        onClose={() => {
+          setInviteOpen(false);
+          setInviteEmailFailed(false);
+        }}
+        patient={patient}
+        emailFailed={inviteEmailFailed}
+      />
       <NewPlanDialog open={newPlanOpen} onClose={() => setNewPlanOpen(false)} patientId={patient.id} />
       <ConfirmDialog
         open={deactivateOpen}
@@ -242,7 +297,7 @@ export function PatientLayout({ patientId, children }: { patientId: string; chil
         description="O paciente sai da lista de ativos e deixa de entrar no Nutrindo. Os dados e planos ficam guardados e você pode reativar quando quiser."
         confirmLabel="Desativar"
         tone="danger"
-        onConfirm={() => setPatientActive(patient.id, false)}
+        onConfirm={() => changeActive(false)}
       />
       <ConfirmDialog
         open={revokeOpen}
@@ -251,7 +306,7 @@ export function PatientLayout({ patientId, children }: { patientId: string; chil
         description={`O link enviado a ${patient.name} deixa de funcionar. Você pode gerar um convite novo quando quiser.`}
         confirmLabel="Revogar convite"
         tone="danger"
-        onConfirm={() => revokeInvite(patient.id)}
+        onConfirm={() => revoke.mutate({ patientId: patient.id }, { onError })}
       />
     </PageContainer>
   );

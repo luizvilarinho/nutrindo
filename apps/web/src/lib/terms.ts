@@ -1,6 +1,5 @@
-import { TERMS_VERSION } from "@nutrindo/core";
+import { TERMS_VERSION, type ConsentKind, type Nutritionist } from "@nutrindo/core";
 import { fmtPhone } from "./format";
-import type { ConsentKind, Nutritionist } from "./mock/types";
 
 // Fonte única dos termos aceitos pelo paciente (convite e perfil). Rascunho de produto:
 // precisa de revisão jurídica antes do piloto.

@@ -3,9 +3,9 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Suspense } from "react";
+import { usePatientCount } from "@/lib/api/patients";
 import { cn } from "@/lib/cn";
 import { fmtNumber } from "@/lib/format";
-import { useDb } from "@/lib/mock/store";
 import { Logo } from "../domain/logo";
 import { NUTRITIONIST_NAV, SETTINGS_NAV, isNavActive, type NavItem } from "./nav-config";
 import { UserMenu } from "./user-menu";
@@ -32,8 +32,8 @@ function NavLink({ item, active, count }: { item: NavItem; active: boolean; coun
 }
 
 function NavLinks({ pathname }: { pathname: string | null }) {
-  const db = useDb();
-  const activePatients = db.patients.filter((p) => p.active).length;
+  const count = usePatientCount();
+  const activePatients = count.isPending ? undefined : count.active;
   return (
     <ul className="flex flex-col gap-2">
       {NUTRITIONIST_NAV.map((item) => (

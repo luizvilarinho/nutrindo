@@ -9,7 +9,7 @@ import { Card } from "@/components/ui/card";
 import { Meter } from "@/components/ui/meter";
 import { cn } from "@/lib/cn";
 import { addDays, firstName, fmtDateLong, fmtDayMonth, fmtTime, toISODate } from "@/lib/format";
-import { checkInsFor, resolvePlan } from "@/lib/mock/selectors";
+import { checkInsFor, dayStatus, resolvePlan } from "@/lib/mock/selectors";
 import type { CheckIn } from "@/lib/mock/types";
 import { useMarkPlanRead, usePatientArea } from "../_lib/patient-area";
 import { CheckInControl } from "./check-in-control";
@@ -149,7 +149,7 @@ export function TodayView() {
         </div>
         {weekOpen && (
           <div id={weekId} className="flex flex-col gap-4">
-            <AdherenceDays patientId={patient.id} />
+            <AdherenceDays statusOf={(date) => dayStatus(db, patient.id, date)} />
             <p className="type-body-sm text-text-secondary">{phrase}</p>
           </div>
         )}

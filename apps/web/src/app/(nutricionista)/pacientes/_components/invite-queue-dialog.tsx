@@ -4,12 +4,14 @@ import { Check, Copy, MessageCircle } from "lucide-react";
 import { useState } from "react";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
+import { ErrorState } from "@/components/ui/error-state";
 import { Field, Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useCopy } from "@/components/ui/use-copy";
+import { useInviteQueue } from "@/lib/api/invites";
+import { useViewer } from "@/lib/api/viewer";
 import { fmtNumber, fmtPhone } from "@/lib/format";
 import { inviteUrl } from "@/lib/links";
-import { getPatient } from "@/lib/mock/selectors";
-import { useDb } from "@/lib/mock/store";
 import { inviteShareText, whatsappUrl } from "@/lib/whatsapp";
 
 type Props = {
@@ -21,13 +23,15 @@ type Props = {
 
 /** Fila de convites: um paciente por vez, com WhatsApp, copiar link e "Próximo". */
 export function InviteQueueDialog({ patientIds, open, onClose }: Props) {
-  const db = useDb();
+  const queue = useInviteQueue(open ? patientIds : []);
+  const viewer = useViewer();
+  const nutritionistName = viewer.data?.nutritionist?.name ?? "";
   const [index, setIndex] = useState(0);
   const [copied, copy] = useCopy();
   const total = patientIds.length;
   const current = Math.min(index, Math.max(total - 1, 0));
-  const patient = total ? getPatient(db, patientIds[current]) : null;
-  const token = patient?.invite?.status === "pendente" ? patient.invite.token : null;
+  const patient = total ? (queue.data?.find((r) => r.patientId === patientIds[current]) ?? null) : null;
+  const token = patient?.token ?? null;
   const last = current >= total - 1;
 
   return (
@@ -53,7 +57,14 @@ export function InviteQueueDialog({ patientIds, open, onClose }: Props) {
       <p aria-live="polite" className="type-body-sm text-text-secondary tabular-nums">
         {fmtNumber(current + 1)} de {fmtNumber(total)}
       </p>
-      {patient && token ? (
+      {queue.isPending ? (
+        <div className="flex flex-col gap-4" aria-busy="true">
+          <Skeleton className="h-6 w-48" />
+          <Skeleton className="h-10 w-full" />
+        </div>
+      ) : queue.isError ? (
+        <ErrorState compact onRetry={() => queue.refetch()} />
+      ) : patient && token ? (
         <>
           <div className="flex min-w-0 flex-col">
             <span className="type-h4 break-words">{patient.name}</span>
@@ -66,7 +77,7 @@ export function InviteQueueDialog({ patientIds, open, onClose }: Props) {
           </Field>
           <div className="flex flex-col gap-2 sm:flex-row">
             <a
-              href={whatsappUrl(patient.phone, inviteShareText(patient, db.nutritionist.name, token))}
+              href={whatsappUrl(patient.phone, inviteShareText(patient, nutritionistName, token))}
               target="_blank"
               rel="noreferrer"
               className={buttonClasses("secondary")}

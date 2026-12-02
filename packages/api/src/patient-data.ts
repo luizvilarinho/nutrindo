@@ -1,0 +1,129 @@
+import {
+  accessStatus,
+  adherence,
+  APP_TIME_ZONE,
+  firstPublishedAt,
+  planSummary,
+  recentNote,
+  type Adherence,
+  type CheckIn,
+  type Invite,
+  type Meal,
+  type PatientOverview,
+  type PlanHeader,
+} from "@nutrindo/core";
+import { schema, type InviteRow } from "@nutrindo/db";
+import { and, desc, eq, gte, inArray, sql } from "drizzle-orm";
+import type { DbExecutor } from "./db";
+import { toDomainCheckIn } from "./mappers/check-in";
+import { toDomainPlanHeader } from "./mappers/plan";
+
+// Leituras em lote dos dados de acompanhamento de vários pacientes (lista, página do paciente e
+// followUp). Uma consulta por tipo de dado, nunca uma por paciente.
+
+const { checkIns, invites, planReads, plans } = schema;
+
+type MealHead = Pick<Meal, "id" | "name" | "time">;
+
+/** Plano sem o documento; `meals` só no vigente (para adesão e "Por refeição"). */
+export type PlanHead = PlanHeader & { meals: MealHead[] | null };
+
+function group<T>(ids: string[], rows: T[], key: (row: T) => string): Map<string, T[]> {
+  const map = new Map<string, T[]>(ids.map((id) => [id, []]));
+  for (const row of rows) map.get(key(row))?.push(row);
+  return map;
+}
+
+/** Planos dos pacientes, com a primeira leitura e as refeições (id, nome, horário) do vigente. */
+export async function loadPlanHeads(db: DbExecutor, patientIds: string[]): Promise<Map<string, PlanHead[]>> {
+  if (patientIds.length === 0) return new Map();
+  const rows = await db
+    .select({
+      id: plans.id,
+      patientId: plans.patientId,
+      title: plans.title,
+      status: plans.status,
+      goal: plans.goal,
+      basedOn: plans.basedOn,
+      publishedAt: plans.publishedAt,
+      archivedAt: plans.archivedAt,
+      createdAt: plans.createdAt,
+      updatedAt: plans.updatedAt,
+      firstOpenedAt: planReads.firstOpenedAt,
+      meals: sql<MealHead[] | null>`case when ${plans.status} = 'published' then (
+        select coalesce(jsonb_agg(jsonb_build_object('id', m.value->>'id', 'name', m.value->>'name', 'time', m.value->>'time') order by m.idx), '[]'::jsonb)
+        from jsonb_array_elements(${plans.content}->'meals') with ordinality as m(value, idx)
+      ) end`,
+    })
+    .from(plans)
+    .leftJoin(planReads, and(eq(planReads.planId, plans.id), eq(planReads.patientId, plans.patientId)))
+    .where(inArray(plans.patientId, patientIds));
+  const heads = rows.map(({ firstOpenedAt, meals, ...row }) => ({ ...toDomainPlanHeader(row, firstOpenedAt), meals }));
+  return group(patientIds, heads, (p) => p.patientId);
+}
+
+/** Convite mais recente de cada paciente (qualquer status). */
+export async function loadLatestInvites(db: DbExecutor, patientIds: string[]): Promise<Map<string, InviteRow>> {
+  if (patientIds.length === 0) return new Map();
+  const rows = await db
+    .selectDistinctOn([invites.patientId])
+    .from(invites)
+    .where(inArray(invites.patientId, patientIds))
+    .orderBy(invites.patientId, desc(invites.createdAt));
+  return new Map(rows.map((r) => [r.patientId, r]));
+}
+
+/** Último check-in de cada paciente. */
+export async function loadLastCheckIns(db: DbExecutor, patientIds: string[]): Promise<Map<string, CheckIn>> {
+  if (patientIds.length === 0) return new Map();
+  const rows = await db
+    .selectDistinctOn([checkIns.patientId])
+    .from(checkIns)
+    .where(inArray(checkIns.patientId, patientIds))
+    .orderBy(checkIns.patientId, desc(checkIns.updatedAt));
+  return new Map(rows.map((r) => [r.patientId, toDomainCheckIn(r)]));
+}
+
+/** Check-ins dos pacientes a partir de uma data ("AAAA-MM-DD", inclusive). */
+export async function loadCheckInsSince(db: DbExecutor, patientIds: string[], from: string): Promise<Map<string, CheckIn[]>> {
+  if (patientIds.length === 0) return new Map();
+  const rows = await db
+    .select()
+    .from(checkIns)
+    .where(and(inArray(checkIns.patientId, patientIds), gte(checkIns.date, from)))
+    .orderBy(desc(checkIns.updatedAt));
+  return group(patientIds, rows.map(toDomainCheckIn), (c) => c.patientId);
+}
+
+/** Adesão de um paciente a partir dos planos dele e dos check-ins do período. */
+export function adherenceOf(plans: PlanHead[], recent: CheckIn[], days: number, now: Date): Adherence {
+  const current = plans.find((p) => p.status === "publicado") ?? null;
+  return adherence({
+    checkIns: recent,
+    firstPublishedAt: firstPublishedAt(plans),
+    mealTimes: current?.meals?.map((m) => m.time) ?? [],
+    days,
+    now,
+    tz: APP_TIME_ZONE,
+  });
+}
+
+/** Cabeçalho e resumo da página do paciente. `recent`: check-ins dos últimos 7 dias. */
+export function buildOverview(input: {
+  plans: PlanHead[];
+  recent: CheckIn[];
+  lastCheckIn: CheckIn | null;
+  patient: { active: boolean; invite: Pick<Invite, "status"> | null };
+  now: Date;
+}): PatientOverview {
+  const headers = input.plans.map(({ meals: _meals, ...p }) => p);
+  const current = input.plans.find((p) => p.status === "publicado");
+  return {
+    plans: planSummary(headers),
+    currentMeals: current?.meals ?? [],
+    lastCheckIn: input.lastCheckIn,
+    adherence7: adherenceOf(input.plans, input.recent, 7, input.now),
+    recentNote: recentNote(input.recent, 7, input.now, APP_TIME_ZONE),
+    access: accessStatus(input.patient),
+  };
+}

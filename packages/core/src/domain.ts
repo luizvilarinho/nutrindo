@@ -306,6 +306,8 @@ export type PlanHeader = Omit<Plan, "meals" | "generalNotes">;
 /** O que a página do paciente mostra no cabeçalho e no resumo. */
 export type PatientOverview = {
   plans: PlanSummary<PlanHeader>;
+  /** Refeições do plano vigente (sem itens), na ordem do plano; vazio sem plano vigente. */
+  currentMeals: Pick<Meal, "id" | "name" | "time">[];
   lastCheckIn: CheckIn | null;
   adherence7: Adherence;
   recentNote: CheckIn | null;
@@ -320,14 +322,20 @@ export type InviteResult = {
   emailSent: boolean;
 };
 
-/** Prévia pública do convite: nada clínico. */
+/**
+ * Prévia pública do convite: nada clínico. `nutritionist` traz o contato profissional que o TCLE exige.
+ * Convite de paciente desativado aparece como "revogado".
+ */
 export type InvitePreview = {
   state: InviteStatus | "invalido";
   patientFirstName: string;
-  nutritionist: { name: string; crn: string };
+  nutritionist: Nutritionist;
   maskedEmail: string | null;
   remoteCare: boolean;
+  /** O convite exige a conta com o e-mail cadastrado para o paciente. */
   emailRequired: boolean;
+  /** Com sessão: a conta logada não pode aceitar (e-mail diferente ou vínculo de outra conta). */
+  wrongAccount: boolean;
 };
 
 /** Área do paciente: plano vigente congelado e check-ins de hoje. */

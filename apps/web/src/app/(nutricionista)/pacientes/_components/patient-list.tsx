@@ -14,28 +14,20 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Select } from "@/components/ui/input";
 import { Meter } from "@/components/ui/meter";
 import { Segmented } from "@/components/ui/segmented";
+import { ErrorState } from "@/components/ui/error-state";
+import { PageSkeleton } from "@/components/ui/skeleton";
+import { useToast } from "@/components/ui/toast";
+import { useCreateInvite } from "@/lib/api/invites";
+import { usePatientCount, usePatientList } from "@/lib/api/patients";
 import { cn } from "@/lib/cn";
 import { ageFromBirth, daysSince, fmtDateShort, fmtNumber, fmtPercent, fmtRelative } from "@/lib/format";
-import { sendInvite } from "@/lib/mock/actions";
-import {
-  accessStatus,
-  adherence,
-  attentionList,
-  lastCheckIn,
-  listPatients,
-  planSummary,
-  recentNote,
-  type AttentionEntry,
-  type PatientListFilter,
-} from "@/lib/mock/selectors";
-import { useDb } from "@/lib/mock/store";
-import type { MockDb, Patient } from "@/lib/mock/types";
-import { attentionDetail } from "@/components/domain/attention";
+import { attentionBadge } from "@/components/domain/attention";
+import type { Adherence, PatientListFilter, PatientRow as Row } from "@nutrindo/core";
 import { InviteQueueDialog } from "./invite-queue-dialog";
 import type { ListParams } from "./list-params";
 
 const PAGE_SIZE = 20;
-/** Observação de check-in nos últimos N dias ganha o ícone de mensagem na linha. */
+/** Observação de check-in nos últimos N dias ganha o ícone de mensagem na linha (a API manda só essas). */
 const NOTE_DAYS = 3;
 
 type Situation = NonNullable<PatientListFilter["situation"]>;
@@ -81,13 +73,12 @@ function countLabel(n: number, one: string, many: string): string {
 }
 
 /** Paciente que pode receber convite pela fila (sem acesso ativo). */
-function invitable(patient: Patient): boolean {
-  const s = accessStatus(patient);
+function invitable(patient: Row): boolean {
+  const s = patient.access;
   return s === "sem-convite" || s === "convite-expirado" || s === "convite-pendente";
 }
 
-function AdherenceCell({ db, patient, hasPlan }: { db: MockDb; patient: Patient; hasPlan: boolean }) {
-  const a = adherence(db, patient.id, 7);
+function AdherenceCell({ a, hasPlan }: { a: Adherence; hasPlan: boolean }) {
   if (!hasPlan && a.followedPct === null) return <span className="type-body-sm text-text-tertiary">—</span>;
   const lowCoverage = a.coverage !== null && a.coverage < 40;
   const coverageLine = a.coverage !== null && (
@@ -120,29 +111,30 @@ function AdherenceCell({ db, patient, hasPlan }: { db: MockDb; patient: Patient;
 }
 
 type RowProps = {
-  db: MockDb;
-  patient: Patient;
-  /** Motivo de atenção, mostrado no lugar da linha de apoio. */
-  entry: AttentionEntry | undefined;
+  patient: Row;
+  /** Mostra o motivo de atenção no lugar da linha de apoio. */
+  showReason: boolean;
+  /** Dias sem check-in que contam como atraso (configuração da nutricionista). */
+  inactivityDays: number;
   selected: boolean;
-  onToggle: (id: string) => void;
+  onToggle: (patient: Row) => void;
 };
 
-function PatientRow({ db, patient, entry, selected, onToggle }: RowProps) {
-  const summary = planSummary(db, patient.id);
-  const last = lastCheckIn(db, patient.id);
-  const note = recentNote(db, patient.id, NOTE_DAYS);
+function PatientRow({ patient, showReason, inactivityDays, selected, onToggle }: RowProps) {
+  const lastAt = patient.lastCheckInAt;
+  const note = patient.recentNote;
   const age = ageFromBirth(patient.birthDate);
   const about = [age !== null ? `${age} anos` : null, patient.objective || null].filter(Boolean).join(" · ") || "—";
-  const access = accessStatus(patient);
-  const lastDays = last ? daysSince(last.at) : 0;
-  const lastLate = last !== null && lastDays >= db.settings.inactivityDays;
+  const access = patient.access;
+  const lastDays = lastAt ? daysSince(lastAt) : 0;
+  const lastLate = lastAt !== null && lastDays >= inactivityDays;
+  const entry = showReason ? patient.attention : null;
 
   return (
     <li className="flex border-b border-border last:border-b-0">
       {invitable(patient) ? (
         <label className={cn(SELECT_CELL, "cursor-pointer")}>
-          <input type="checkbox" checked={selected} onChange={() => onToggle(patient.id)} className="size-4 accent-primary" />
+          <input type="checkbox" checked={selected} onChange={() => onToggle(patient)} className="size-4 accent-primary" />
           <span className="sr-only">Selecionar {patient.name}</span>
         </label>
       ) : (
@@ -167,7 +159,7 @@ function PatientRow({ db, patient, entry, selected, onToggle }: RowProps) {
               )}
             </span>
             {entry ? (
-              <span className="flex min-w-0">{attentionDetail(db, entry).badge}</span>
+              <span className="flex min-w-0">{attentionBadge(entry)}</span>
             ) : (
               <span className="truncate type-body-sm text-text-tertiary" title={about}>
                 {about}
@@ -176,13 +168,13 @@ function PatientRow({ db, patient, entry, selected, onToggle }: RowProps) {
           </span>
         </span>
         <span className="flex [grid-area:plan] sm:[grid-area:auto]">
-          <PlanStatusBadge status={summary.listStatus} />
+          <PlanStatusBadge status={patient.listStatus} />
         </span>
         <span className="flex min-w-0 items-center [grid-area:adh] sm:[grid-area:auto]">
-          <AdherenceCell db={db} patient={patient} hasPlan={summary.current !== null} />
+          <AdherenceCell a={patient.adherence7} hasPlan={patient.currentPlan !== null} />
         </span>
-        <span className={cn("hidden type-body-sm tabular-nums sm:block", !last ? "text-text-tertiary" : lastLate ? "text-warning-text" : "text-text-secondary")}>
-          {!last ? "—" : lastLate ? `${fmtDateShort(last.at)} · há ${lastDays} dias` : fmtRelative(last.at)}
+        <span className={cn("hidden type-body-sm tabular-nums sm:block", !lastAt ? "text-text-tertiary" : lastLate ? "text-warning-text" : "text-text-secondary")}>
+          {!lastAt ? "—" : lastLate ? `${fmtDateShort(lastAt)} · há ${lastDays} dias` : fmtRelative(lastAt)}
         </span>
         <span
           className={cn(
@@ -203,7 +195,6 @@ function PatientRow({ db, patient, entry, selected, onToggle }: RowProps) {
  * Seleção múltipla dos pacientes sem acesso ativo para convidar em lote.
  */
 export function PatientList({ initial }: { initial: ListParams }) {
-  const db = useDb();
   const [query, setQuery] = useState("");
   const [situation, setSituation] = useState<Situation>("ativos");
   const [plan, setPlan] = useState(initial.plan);
@@ -211,8 +202,14 @@ export function PatientList({ initial }: { initial: ListParams }) {
   const [access, setAccess] = useState(initial.access);
   const [sort, setSort] = useState(initial.sort);
   const [page, setPage] = useState(0);
-  const [selected, setSelected] = useState<Set<string>>(() => new Set());
+  /** Selecionados para convidar (ficam mesmo se o filtro esconder a linha). */
+  const [selected, setSelected] = useState<Map<string, Row>>(() => new Map());
   const [queue, setQueue] = useState<string[] | null>(null);
+  const [inviting, setInviting] = useState(false);
+  const list = usePatientList({ query, situation, plan, focus, access, sort });
+  const count = usePatientCount();
+  const createInvite = useCreateInvite();
+  const toast = useToast();
 
   // Mantém foco, acesso, plano e ordem na URL (sem navegar), para recarregar ou compartilhar a mesma visão.
   useEffect(() => {
@@ -231,11 +228,11 @@ export function PatientList({ initial }: { initial: ListParams }) {
     if (next !== window.location.pathname + window.location.search) window.history.replaceState(null, "", next);
   }, [focus, access, plan, sort]);
 
-  const activeCount = db.patients.filter((p) => p.active).length;
-  const inactiveCount = db.patients.length - activeCount;
-  const attention = attentionList(db);
-  const reasons = REASON_FOCUS.includes(focus) ? new Map(attention.map((e) => [e.patient.id, e])) : null;
-  const filtered = listPatients(db, { query, situation, plan, focus, access, sort });
+  const activeCount = count.active;
+  const inactiveCount = count.total - activeCount;
+  const inactivityDays = list.data?.inactivityDays ?? 3;
+  const showReason = REASON_FOCUS.includes(focus);
+  const filtered = list.data?.rows ?? [];
   const pages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
   const current = Math.min(page, pages - 1);
   const start = current * PAGE_SIZE;
@@ -243,12 +240,12 @@ export function PatientList({ initial }: { initial: ListParams }) {
   const filtersOn = query.trim() !== "" || situation !== "ativos" || plan !== "todos" || focus !== "todos" || access !== "todos";
   const pageInvitable = rows.filter(invitable);
   const allPageSelected = pageInvitable.length > 0 && pageInvitable.every((p) => selected.has(p.id));
-  const selectedPatients = db.patients.filter((p) => selected.has(p.id) && invitable(p));
+  const selectedPatients = [...selected.values()];
 
   const focusOptions: { value: ListParams["focus"]; label: string }[] = [
     { value: "todos", label: "Foco: todos" },
-    { value: "atencao", label: `Precisa de atenção (${fmtNumber(attention.length)})` },
-    { value: "sem-checkin", label: `Sem check-in há ${db.settings.inactivityDays}+ dias` },
+    { value: "atencao", label: `Precisa de atenção (${fmtNumber(list.data?.attentionCount ?? 0)})` },
+    { value: "sem-checkin", label: `Sem check-in há ${inactivityDays}+ dias` },
     { value: "pouco-registro", label: "Pouco registro" },
     { value: "nao-lido", label: "Plano não lido" },
     { value: "sem-plano", label: "Sem plano publicado" },
@@ -271,36 +268,43 @@ export function PatientList({ initial }: { initial: ListParams }) {
     setPage(0);
   }
 
-  function toggle(id: string) {
+  function toggle(patient: Row) {
     setSelected((s) => {
-      const next = new Set(s);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
+      const next = new Map(s);
+      if (next.has(patient.id)) next.delete(patient.id);
+      else next.set(patient.id, patient);
       return next;
     });
   }
 
   function togglePage() {
     setSelected((s) => {
-      const next = new Set(s);
+      const next = new Map(s);
       for (const p of pageInvitable) {
         if (allPageSelected) next.delete(p.id);
-        else next.add(p.id);
+        else next.set(p.id, p);
       }
       return next;
     });
   }
 
   /** Gera o link de quem não tem convite pendente e abre a fila na ordem da lista. */
-  function inviteSelected() {
+  async function inviteSelected() {
     const order = new Map(filtered.map((p, i) => [p.id, i]));
     const ids = selectedPatients
       .sort((a, b) => (order.get(a.id) ?? Infinity) - (order.get(b.id) ?? Infinity))
       .map((p) => p.id);
-    for (const p of selectedPatients) {
-      if (accessStatus(p) !== "convite-pendente") sendInvite(p.id, "link");
+    setInviting(true);
+    try {
+      for (const p of selectedPatients) {
+        if (p.access !== "convite-pendente") await createInvite.mutateAsync({ patientId: p.id, channel: "link" });
+      }
+      setQueue(ids);
+    } catch {
+      toast("Não foi possível salvar. Tente de novo.", "info");
+    } finally {
+      setInviting(false);
     }
-    setQueue(ids);
   }
 
   const header = (
@@ -322,7 +326,20 @@ export function PatientList({ initial }: { initial: ListParams }) {
     />
   );
 
-  if (db.patients.length === 0) {
+  if (list.isPending || count.isPending) return <PageSkeleton />;
+
+  if (list.isError) {
+    return (
+      <PageContainer>
+        {header}
+        <Card>
+          <ErrorState onRetry={() => list.refetch()} />
+        </Card>
+      </PageContainer>
+    );
+  }
+
+  if (count.total === 0) {
     return (
       <PageContainer>
         {header}
@@ -414,11 +431,11 @@ export function PatientList({ initial }: { initial: ListParams }) {
               {countLabel(selectedPatients.length, "selecionado", "selecionados")}
             </span>
             <div className="flex flex-wrap gap-2">
-              <Button variant="primary" size="sm" onClick={inviteSelected}>
+              <Button variant="primary" size="sm" onClick={() => void inviteSelected()} disabled={inviting}>
                 <Send aria-hidden="true" className="size-4" />
-                Convidar selecionados
+                {inviting ? "Gerando convites…" : "Convidar selecionados"}
               </Button>
-              <Button variant="ghost" size="sm" onClick={() => setSelected(new Set())}>
+              <Button variant="ghost" size="sm" onClick={() => setSelected(new Map())}>
                 Limpar seleção
               </Button>
             </div>
@@ -460,7 +477,14 @@ export function PatientList({ initial }: { initial: ListParams }) {
             </div>
             <ul>
               {rows.map((p) => (
-                <PatientRow key={p.id} db={db} patient={p} entry={reasons?.get(p.id)} selected={selected.has(p.id)} onToggle={toggle} />
+                <PatientRow
+                  key={p.id}
+                  patient={p}
+                  showReason={showReason}
+                  inactivityDays={inactivityDays}
+                  selected={selected.has(p.id)}
+                  onToggle={toggle}
+                />
               ))}
             </ul>
             <div className="flex flex-wrap items-center justify-between gap-4 border-t border-border px-4 py-4 sm:px-6">
@@ -488,7 +512,7 @@ export function PatientList({ initial }: { initial: ListParams }) {
         patientIds={queue ?? []}
         onClose={() => {
           setQueue(null);
-          setSelected(new Set());
+          setSelected(new Map());
         }}
       />
     </PageContainer>
