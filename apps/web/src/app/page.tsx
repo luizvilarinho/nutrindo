@@ -1,8 +1,6 @@
-import type { Metadata } from "next";
-import { DemoEntry } from "./_components/demo-entry";
+import { redirect } from "next/navigation";
 
-export const metadata: Metadata = { title: "Demonstração" };
-
+/** A entrada é `/entrar`; quem já entrou é levado pelo proxy para a sua área. */
 export default function Home() {
-  return <DemoEntry />;
+  redirect("/entrar");
 }

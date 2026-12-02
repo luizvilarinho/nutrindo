@@ -6,19 +6,21 @@ import { useState, type FormEvent } from "react";
 import { z } from "zod";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/input";
+import { createClient } from "@/lib/supabase/client";
 import { emailSchema } from "@nutrindo/core";
 import { focusFirstError, TEXT_LINK, validate } from "./form-utils";
 
 const schema = z.object({ email: emailSchema });
 
-/** Pedido de redefinição de senha da nutricionista (envio simulado). */
+/** Pedido de redefinição de senha. Mesma mensagem para qualquer e-mail (não revela quem tem conta). */
 export function RecoverForm() {
   const [email, setEmail] = useState("");
   const [submitted, setSubmitted] = useState(false);
   const [sent, setSent] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const errors = submitted ? validate(schema, { email }) : {};
 
-  const onSubmit = (e: FormEvent) => {
+  const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setSubmitted(true);
     const errs = validate(schema, { email });
@@ -26,6 +28,10 @@ export function RecoverForm() {
       focusFirstError(errs, ["email"], "recuperar");
       return;
     }
+    setSubmitting(true);
+    // O link do e-mail passa por /auth/confirm (type=recovery) e abre a tela de nova senha.
+    await createClient().auth.resetPasswordForEmail(email.trim());
+    setSubmitting(false);
     setSent(true);
   };
 
@@ -38,17 +44,12 @@ export function RecoverForm() {
         <div className="flex flex-col gap-2" role="status">
           <h1 className="type-h2">Confira seu e-mail</h1>
           <p className="type-body text-text-secondary">
-            Se houver uma conta com este e-mail, enviamos um link para redefinir a senha.
+            Se houver uma conta com este e-mail, enviamos um link para criar uma senha nova. Ele vale por 15 minutos.
           </p>
         </div>
-        <div className="flex flex-col gap-2">
-          <Link href="/recuperar-acesso/nova-senha" className={buttonClasses("primary")}>
-            Abrir link (simulação)
-          </Link>
-          <Link href="/entrar" className={buttonClasses("ghost")}>
-            Voltar para entrar
-          </Link>
-        </div>
+        <Link href="/entrar" className={buttonClasses("ghost")}>
+          Voltar para entrar
+        </Link>
       </>
     );
   }
@@ -63,8 +64,8 @@ export function RecoverForm() {
         <Field label="E-mail" htmlFor="recuperar-email" error={errors.email}>
           <Input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
         </Field>
-        <Button type="submit" variant="primary">
-          Enviar link
+        <Button type="submit" variant="primary" disabled={submitting}>
+          {submitting ? "Enviando…" : "Enviar link"}
         </Button>
       </form>
       <Link href="/entrar" className={TEXT_LINK}>

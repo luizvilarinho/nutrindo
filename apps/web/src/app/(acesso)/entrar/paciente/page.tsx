@@ -1,13 +1,6 @@
-import type { Metadata } from "next";
-import { AuthShell } from "@/components/shell/auth-shell";
-import { PatientLogin } from "../../_components/patient-login";
+import { redirect } from "next/navigation";
 
-export const metadata: Metadata = { title: "Entrar no Nutrindo" };
-
+/** A entrada agora é única. */
 export default function Page() {
-  return (
-    <AuthShell>
-      <PatientLogin />
-    </AuthShell>
-  );
+  redirect("/entrar");
 }

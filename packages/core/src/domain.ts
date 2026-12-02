@@ -288,7 +288,15 @@ export type Viewer = {
   email: string;
   profile: { fullName: string; phone: string | null; defaultArea: AppArea | null; onboarded: boolean } | null;
   nutritionist: Nutritionist | null;
-  patientLinks: { patientId: string; nutritionistName: string; active: boolean; accepted: boolean; missingConsents: ConsentKind[] }[];
+  /** Vínculos como paciente, do aceito mais recente para o mais antigo. `inviteToken`: convite que ainda serve para completar o aceite. */
+  patientLinks: {
+    patientId: string;
+    nutritionistName: string;
+    active: boolean;
+    accepted: boolean;
+    missingConsents: ConsentKind[];
+    inviteToken: string | null;
+  }[];
   areas: AppArea[];
 };
 

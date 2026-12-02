@@ -1,7 +1,7 @@
 import { foodSearchInputSchema } from "@nutrindo/core";
 import { schema } from "@nutrindo/db";
 import { and, asc, eq, ilike } from "drizzle-orm";
-import { createTRPCRouter, protectedProcedure } from "../trpc";
+import { createTRPCRouter, nutritionistProcedure } from "../trpc";
 
 const { foods } = schema;
 
@@ -12,7 +12,7 @@ function escapeLike(s: string) {
 
 export const foodsRouter = createTRPCRouter({
   // Busca simples por nome. Quando a TACO for importada, troca por pg_trgm + unaccent.
-  search: protectedProcedure.input(foodSearchInputSchema).query(({ ctx, input }) =>
+  search: nutritionistProcedure.input(foodSearchInputSchema).query(({ ctx, input }) =>
     ctx.db
       .select({
         id: foods.id,

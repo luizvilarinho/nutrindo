@@ -40,7 +40,8 @@ export function canEnterPatientArea(link: { active: boolean; accepted: boolean; 
   return link.active && link.accepted && link.missingConsents.length === 0;
 }
 
-const AREA_PREFIXES: Record<AppArea, string[]> = {
+/** Prefixos de caminho de cada área (o proxy usa para saber o que exige sessão). */
+export const AREA_PREFIXES: Record<AppArea, string[]> = {
   nutritionist: ["/inicio", "/pacientes", "/planos", "/alimentos", "/modelos", "/configuracoes"],
   patient: ["/p"],
 };

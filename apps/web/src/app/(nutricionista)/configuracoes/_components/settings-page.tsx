@@ -1,7 +1,6 @@
 "use client";
 
 import { Download, LogOut } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import { PageContainer } from "@/components/page-container";
 import { PageHeader } from "@/components/page-header";
@@ -11,7 +10,8 @@ import { Dialog } from "@/components/ui/dialog";
 import { Checkbox, Field, Input, Select } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
 import { fmtDateFull, fmtPhone, fmtTime } from "@/lib/format";
-import { enterDemoAsNutritionist, exportAllData, signOut, updateNutritionist, updateSettings } from "@/lib/mock/actions";
+import { useSignOut } from "@/lib/api/viewer";
+import { enterDemoAsNutritionist, exportAllData, updateNutritionist, updateSettings } from "@/lib/mock/actions";
 import { resetDb, useDb } from "@/lib/mock/store";
 import type { Nutritionist, Settings } from "@/lib/mock/types";
 import { fieldErrors, nutritionistSchema, passwordSchema, settingsSchema } from "@nutrindo/core";
@@ -368,7 +368,7 @@ function DemoCard({ onReset }: { onReset: () => void }) {
 }
 
 function AccountCard() {
-  const router = useRouter();
+  const signOut = useSignOut();
   return (
     <Card>
       <CardHeader title="Conta" />
@@ -382,10 +382,7 @@ function AccountCard() {
       </div>
       <div>
         <Button
-          onClick={() => {
-            signOut();
-            router.push("/entrar");
-          }}
+          onClick={() => void signOut()}
         >
           <LogOut aria-hidden="true" className="size-4" />
           Sair

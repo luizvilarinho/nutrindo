@@ -1,7 +1,6 @@
 "use client";
 
 import { FileText, LogOut, MessageCircle } from "lucide-react";
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { TermText } from "@/components/domain/term-text";
 import { Avatar, avatarTone } from "@/components/ui/avatar";
@@ -10,9 +9,9 @@ import { Card, CardHeader } from "@/components/ui/card";
 import { Dialog } from "@/components/ui/dialog";
 import { useToast } from "@/components/ui/toast";
 import { firstName, fmtDateFull, fmtTime } from "@/lib/format";
-import { signOut } from "@/lib/mock/actions";
 import type { ConsentKind } from "@/lib/mock/types";
 import { crnLabel, TERM_TITLES } from "@/lib/terms";
+import { useSignOut } from "@/lib/api/viewer";
 import { whatsappUrl } from "@/lib/whatsapp";
 import { usePatientArea } from "../_lib/patient-area";
 import { PasswordDialog } from "./password-dialog";
@@ -25,7 +24,7 @@ const CONSENT_LABELS: Record<ConsentKind, string> = {
 /** `/p/perfil`: dados, nutricionista, acesso, termos aceitos e sair. */
 export function ProfileView() {
   const { db, patient } = usePatientArea();
-  const router = useRouter();
+  const signOut = useSignOut();
   const [passwordOpen, setPasswordOpen] = useState(false);
   const toast = useToast();
   const [term, setTerm] = useState<ConsentKind | null>(null);
@@ -110,10 +109,7 @@ export function ProfileView() {
       <Button
         variant="secondary"
         className="self-start"
-        onClick={() => {
-          signOut();
-          router.push("/entrar/paciente");
-        }}
+        onClick={() => void signOut()}
       >
         <LogOut aria-hidden="true" className="size-4" />
         Sair

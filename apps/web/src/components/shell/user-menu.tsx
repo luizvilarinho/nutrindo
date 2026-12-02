@@ -1,21 +1,20 @@
 "use client";
 
 import { LogOut, Repeat, Settings } from "lucide-react";
-import { useRouter } from "next/navigation";
-import { signOut } from "@/lib/mock/actions";
-import { useDb } from "@/lib/mock/store";
+import { useSignOut, useViewer } from "@/lib/api/viewer";
 import { Avatar } from "../ui/avatar";
 import { Menu } from "../ui/menu";
 
 /** Avatar + nome + CRN no rodapé da barra lateral, com menu (Configurações, troca de perfil, Sair). */
 export function UserMenu() {
-  const db = useDb();
-  const router = useRouter();
-  const { name, crnRegion, crnNumber } = db.nutritionist;
+  const nutritionist = useViewer().data?.nutritionist;
+  const signOut = useSignOut();
+  const name = nutritionist?.name ?? "";
+  const crn = nutritionist ? `CRN-${nutritionist.crnRegion} ${nutritionist.crnNumber}` : "";
 
   return (
     <Menu
-      label={`${name}, CRN-${crnRegion} ${crnNumber}. Abrir menu da conta`}
+      label={`${name}, ${crn}. Abrir menu da conta`}
       side="top"
       align="start"
       trigger={{
@@ -25,9 +24,7 @@ export function UserMenu() {
             <Avatar name={name || "N"} tone="green" />
             <span className="hidden min-w-0 flex-col lg:flex">
               <span className="truncate type-body-sm font-medium">{name}</span>
-              <span className="type-caption text-text-tertiary">
-                CRN-{crnRegion} {crnNumber}
-              </span>
+              <span className="type-caption text-text-tertiary">{crn}</span>
             </span>
           </>
         ),
@@ -38,10 +35,7 @@ export function UserMenu() {
         {
           label: "Sair",
           icon: LogOut,
-          onSelect: () => {
-            signOut();
-            router.push("/entrar");
-          },
+          onSelect: () => void signOut(),
         },
       ]}
     />
