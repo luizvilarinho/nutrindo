@@ -7,14 +7,16 @@ import { Avatar, avatarTone } from "@/components/ui/avatar";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { Dialog } from "@/components/ui/dialog";
+import { ErrorState } from "@/components/ui/error-state";
 import { useToast } from "@/components/ui/toast";
 import { firstName, fmtDateFull, fmtTime } from "@/lib/format";
-import type { ConsentKind } from "@/lib/mock/types";
+import type { ConsentKind } from "@nutrindo/core";
 import { crnLabel, TERM_TITLES } from "@/lib/terms";
+import { usePatientProfile } from "@/lib/api/patient-area";
 import { useSignOut } from "@/lib/api/viewer";
 import { whatsappUrl } from "@/lib/whatsapp";
-import { usePatientArea } from "../_lib/patient-area";
 import { PasswordDialog } from "./password-dialog";
+import { PatientPageSkeleton } from "./plan-blocks";
 
 const CONSENT_LABELS: Record<ConsentKind, string> = {
   lgpd: "Consentimento LGPD",
@@ -23,47 +25,51 @@ const CONSENT_LABELS: Record<ConsentKind, string> = {
 
 /** `/p/perfil`: dados, nutricionista, acesso, termos aceitos e sair. */
 export function ProfileView() {
-  const { db, patient } = usePatientArea();
+  const query = usePatientProfile();
   const signOut = useSignOut();
   const [passwordOpen, setPasswordOpen] = useState(false);
   const toast = useToast();
   const [term, setTerm] = useState<ConsentKind | null>(null);
-  if (!patient) return null;
+  if (query.isPending) return <PatientPageSkeleton />;
+  if (query.isError) return <ErrorState onRetry={() => query.refetch()} />;
 
-  const nutritionist = db.nutritionist;
+  const patient = query.data;
+  const nutritionist = patient.nutritionist;
   const consents = [...patient.consents].sort((a, b) => (a.kind === b.kind ? 0 : a.kind === "lgpd" ? -1 : 1));
-  const whatsappText = `Olá, ${firstName(nutritionist.name)}! Aqui é ${firstName(patient.name)}.`;
+  const whatsappText = nutritionist ? `Olá, ${firstName(nutritionist.name)}! Aqui é ${firstName(patient.name)}.` : "";
 
   return (
     <>
       <div className="flex items-center gap-4">
-        <Avatar name={patient.name} size="lg" tone={avatarTone(patient.id)} />
+        <Avatar name={patient.name} size="lg" tone={avatarTone(patient.patientId ?? patient.email)} />
         <div className="flex min-w-0 flex-col">
           <h1 className="type-h2 break-words">{patient.name}</h1>
-          <p className="type-body break-words text-text-secondary">{patient.email ?? "Sem e-mail cadastrado"}</p>
+          <p className="type-body break-words text-text-secondary">{patient.email || "Sem e-mail cadastrado"}</p>
         </div>
       </div>
 
-      <Card>
-        <CardHeader title="Quem acompanha você" />
-        <div className="flex flex-col">
-          <span className="type-body font-medium text-text">{nutritionist.name}</span>
-          <span className="type-body-sm text-text-secondary tabular-nums">
-            Nutricionista · {crnLabel(nutritionist)}
-          </span>
-        </div>
-        {nutritionist.phone && (
-          <a
-            href={whatsappUrl(nutritionist.phone, whatsappText)}
-            target="_blank"
-            rel="noopener noreferrer"
-            className={buttonClasses("secondary", "md", "self-start")}
-          >
-            <MessageCircle aria-hidden="true" className="size-4" />
-            Falar no WhatsApp
-          </a>
-        )}
-      </Card>
+      {nutritionist && (
+        <Card>
+          <CardHeader title="Quem acompanha você" />
+          <div className="flex flex-col">
+            <span className="type-body font-medium text-text">{nutritionist.name}</span>
+            <span className="type-body-sm text-text-secondary tabular-nums">
+              Nutricionista · {crnLabel(nutritionist)}
+            </span>
+          </div>
+          {nutritionist.phone && (
+            <a
+              href={whatsappUrl(nutritionist.phone, whatsappText)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={buttonClasses("secondary", "md", "self-start")}
+            >
+              <MessageCircle aria-hidden="true" className="size-4" />
+              Falar no WhatsApp
+            </a>
+          )}
+        </Card>
+      )}
 
       <Card>
         <CardHeader title="Acesso" />
@@ -96,10 +102,12 @@ export function ProfileView() {
                     Aceito em {fmtDateFull(c.acceptedAt)}, às {fmtTime(c.acceptedAt)}
                   </span>
                 </div>
-                <Button variant="ghost" className="self-start sm:self-auto" onClick={() => setTerm(c.kind)}>
-                  <FileText aria-hidden="true" className="size-4" />
-                  Ver termo
-                </Button>
+                {nutritionist && (
+                  <Button variant="ghost" className="self-start sm:self-auto" onClick={() => setTerm(c.kind)}>
+                    <FileText aria-hidden="true" className="size-4" />
+                    Ver termo
+                  </Button>
+                )}
               </li>
             ))}
           </ul>
@@ -119,7 +127,6 @@ export function ProfileView() {
         open={passwordOpen}
         onClose={() => setPasswordOpen(false)}
         onSaved={() => toast("Senha salva.")}
-        patientId={patient.id}
         hasPassword={patient.hasPassword}
       />
 
@@ -135,7 +142,7 @@ export function ProfileView() {
           </Button>
         }
       >
-        {term && <TermText kind={term} nutritionist={nutritionist} />}
+        {term && nutritionist && <TermText kind={term} nutritionist={nutritionist} />}
       </Dialog>
     </>
   );

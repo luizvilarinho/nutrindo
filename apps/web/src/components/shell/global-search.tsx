@@ -3,11 +3,10 @@
 import { Search } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useGlobalSearch } from "@/lib/api/follow-up";
 import { cn } from "@/lib/cn";
-import { matchesText } from "@nutrindo/core";
-import { searchFoods } from "@/lib/mock/food-search";
 import { fmtKcal } from "@/lib/format";
-import { useDb } from "@/lib/mock/store";
+import { useDebounced } from "@/lib/use-debounced";
 import { Avatar, avatarTone } from "../ui/avatar";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -15,40 +14,45 @@ import { Dialog } from "../ui/dialog";
 
 type Result = { id: string; href: string; label: string; detail: string; kind: "paciente" | "alimento" };
 
-function useResults(query: string): Result[] {
-  const db = useDb();
-  if (!query.trim()) return [];
-  const patients = db.patients
-    .filter((p) => matchesText(p.name, query))
-    .slice(0, 5)
-    .map<Result>((p) => ({
-      id: `p-${p.id}`,
-      href: `/pacientes/${p.id}`,
-      label: p.name,
-      detail: p.active ? p.objective || "Paciente" : "Inativo",
-      kind: "paciente",
-    }));
-  const foods = searchFoods(db.foods, query, { limit: 5 }).map<Result>((f) => ({
+type Status = "ok" | "buscando" | "erro";
+
+/** Resultados da busca no servidor, 250 ms depois da última tecla. */
+function useResults(query: string): { results: Result[]; status: Status } {
+  const search = useGlobalSearch(useDebounced(query.trim(), 250));
+  if (!query.trim()) return { results: [], status: "ok" };
+  if (!search.data) return { results: [], status: search.isError ? "erro" : "buscando" };
+  const patients = search.data.patients.map<Result>((p) => ({
+    id: `p-${p.id}`,
+    href: `/pacientes/${p.id}`,
+    label: p.name,
+    detail: p.active ? p.objective || "Paciente" : "Inativo",
+    kind: "paciente",
+  }));
+  const foods = search.data.foods.map<Result>((f) => ({
     id: `f-${f.id}`,
     href: `/alimentos/${f.id}`,
     label: f.name,
-    detail: `${f.source === "taco" ? "TACO" : "Próprio"} · ${fmtKcal(f.per100g.kcal)} em 100 g`,
+    detail: `${f.source === "taco" ? "TACO" : "Próprio"} · ${fmtKcal(f.kcal)} em 100 g`,
     kind: "alimento",
   }));
-  return [...patients, ...foods];
+  return { results: [...patients, ...foods], status: "ok" };
 }
 
 function ResultList({
   results,
+  status,
   activeIndex,
   listId,
   onPick,
 }: {
   results: Result[];
+  status: Status;
   activeIndex: number;
   listId: string;
   onPick: (r: Result) => void;
 }) {
+  if (status === "buscando") return <p className="px-4 py-4 type-body-sm text-text-secondary">Buscando…</p>;
+  if (status === "erro") return <p className="px-4 py-4 type-body-sm text-text-secondary">Não foi possível buscar. Tente de novo.</p>;
   if (results.length === 0) return <p className="px-4 py-4 type-body-sm text-text-secondary">Nada encontrado.</p>;
   const groups: [string, Result[]][] = [
     ["Pacientes", results.filter((r) => r.kind === "paciente")],
@@ -107,7 +111,7 @@ function SearchBox({ autoFocus = false, onNavigate, inputRef }: { autoFocus?: bo
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
   const listId = useId();
-  const results = useResults(query);
+  const { results, status } = useResults(query);
 
   useLayoutEffect(() => () => setOpen(false), []);
 
@@ -161,7 +165,7 @@ function SearchBox({ autoFocus = false, onNavigate, inputRef }: { autoFocus?: bo
       </label>
       {open && query.trim() !== "" && (
         <div className="absolute top-full right-0 left-0 z-30 mt-2 max-h-[70dvh] overflow-y-auto rounded-md border border-border bg-surface shadow-md">
-          <ResultList results={results} activeIndex={active} listId={listId} onPick={pick} />
+          <ResultList results={results} status={status} activeIndex={active} listId={listId} onPick={pick} />
         </div>
       )}
     </div>

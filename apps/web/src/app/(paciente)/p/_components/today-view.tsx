@@ -2,18 +2,19 @@
 
 import { ChevronDown } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ComponentProps } from "react";
-import { AdherenceDays, mondayOf } from "@/components/domain/adherence-days";
+import { AdherenceDays } from "@/components/domain/adherence-days";
 import { PatientMealCard } from "@/components/domain/patient-meal-card";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Meter } from "@/components/ui/meter";
 import { cn } from "@/lib/cn";
-import { addDays, firstName, fmtDateLong, fmtDayMonth, fmtTime, toISODate } from "@/lib/format";
-import { checkInsFor, dayStatus, resolvePlan } from "@/lib/mock/selectors";
-import type { CheckIn } from "@/lib/mock/types";
+import { ErrorState } from "@/components/ui/error-state";
+import { usePatientProgress } from "@/lib/api/patient-area";
+import { firstName, fmtDateLong, fmtDayMonth, fmtTime, toISODate } from "@/lib/format";
+import { resolveMeals, type CheckIn } from "@nutrindo/core";
 import { useMarkPlanRead, usePatientArea } from "../_lib/patient-area";
 import { CheckInControl } from "./check-in-control";
-import { NoPlanState, NutritionistNote, PlanEstimate } from "./plan-blocks";
+import { NoLinkState, NoPlanState, NutritionistNote, PatientPageSkeleton, PlanEstimate } from "./plan-blocks";
 
 /** Antes disso (em minutos até o horário), a próxima refeição pede para registrar depois de comer. */
 const EARLY_MINUTES = 60;
@@ -61,32 +62,37 @@ function EarlyCheckIn(props: ComponentProps<typeof CheckInControl>) {
 
 /** `/p/hoje`: resumo do dia em uma linha, refeições em ordem de horário, check-in de um toque, recado e estimativa. */
 export function TodayView() {
-  const { db, patient, current } = usePatientArea();
+  const home = usePatientArea();
+  const now = new Date();
+  const today = toISODate(now);
+  const progress = usePatientProgress(today.slice(0, 7), home.data?.state === "ok");
   const dayTitleId = useId();
   const weekId = useId();
   const [weekOpen, setWeekOpen] = useState(false);
   const nextRef = useRef<HTMLDivElement>(null);
-  useMarkPlanRead(current?.id);
+  const current = home.data?.plan ?? null;
+  const ready = home.isSuccess;
+  useMarkPlanRead(current);
 
-  // Ao abrir, rola até a próxima refeição (só na montagem, para não pular a tela depois de um registro).
+  // Quando o plano aparece, rola até a próxima refeição (só uma vez, para não pular a tela depois de um registro).
   useEffect(() => {
-    nextRef.current?.scrollIntoView({ block: "start" });
-  }, []);
+    if (ready) nextRef.current?.scrollIntoView({ block: "start" });
+  }, [ready]);
 
-  if (!patient) return null;
+  if (home.isPending) return <PatientPageSkeleton />;
+  if (home.isError) return <ErrorState onRetry={() => home.refetch()} />;
+  if (home.data.state === "sem-vinculo") return <NoLinkState />;
 
-  const now = new Date();
-  const today = toISODate(now);
-  const nutritionist = db.nutritionist;
-  const nutriFirst = firstName(nutritionist.name);
+  const { patientName, nutritionistName } = home.data;
+  const nutriFirst = firstName(nutritionistName);
 
   const header = (
     <div className="flex flex-col gap-2">
       <span className="type-body-sm text-text-tertiary">{fmtDateLong(now)}</span>
-      <h1 className="type-h1">Olá, {firstName(patient.name)}</h1>
+      <h1 className="type-h1">Olá, {firstName(patientName)}</h1>
       {current?.publishedAt && (
         <p className="type-body-lg text-text-secondary">
-          Seu plano com {nutritionist.name}, atualizado em {fmtDayMonth(current.publishedAt)}.
+          Seu plano com {nutritionistName}, atualizado em {fmtDayMonth(current.publishedAt)}.
         </p>
       )}
     </div>
@@ -101,16 +107,17 @@ export function TodayView() {
     );
   }
 
-  const plan = resolvePlan(db, current, { byTime: true });
-  const byMeal = new Map<string, CheckIn>(checkInsFor(db, patient.id, today).map((c) => [c.mealId, c]));
+  // Versão publicada: os itens trazem a cópia do alimento, então não precisa do catálogo.
+  const plan = resolveMeals(new Map(), current.meals, { byTime: true });
+  const byMeal = new Map<string, CheckIn>(home.data.checkInsToday.map((c) => [c.mealId, c]));
   const nowHM = fmtTime(now);
   const nowMinutes = minutesOf(nowHM);
   const nextIdx = plan.meals.findIndex((m) => m.meal.time > nowHM);
   const registered = plan.meals.filter((m) => byMeal.has(m.meal.id)).length;
 
-  const monday = mondayOf(today);
-  const weekDays = Array.from({ length: 7 }, (_, i) => addDays(monday, i)).filter((d) => d <= today);
-  const daysWithRecord = weekDays.filter((d) => checkInsFor(db, patient.id, d).length > 0).length;
+  const week = new Map((progress.data?.week ?? []).map((d) => [d.date, d.status]));
+  const weekDays = [...week.keys()].filter((d) => d <= today);
+  const daysWithRecord = weekDays.filter((d) => ["ok", "part", "miss"].includes(week.get(d)!)).length;
   const phrase =
     daysWithRecord === 0
       ? "Registre como foi cada refeição com um toque."
@@ -149,7 +156,7 @@ export function TodayView() {
         </div>
         {weekOpen && (
           <div id={weekId} className="flex flex-col gap-4">
-            <AdherenceDays statusOf={(date) => dayStatus(db, patient.id, date)} />
+            <AdherenceDays statusOf={(date) => week.get(date) ?? (date > today ? "future" : "empty")} />
             <p className="type-body-sm text-text-secondary">{phrase}</p>
           </div>
         )}
@@ -162,7 +169,6 @@ export function TodayView() {
         // Mantém o mesmo componente depois do registro, para o foco voltar a "Alterar registro".
         const early = isNext && minutesOf(m.meal.time) - nowMinutes > EARLY_MINUTES;
         const control = {
-          patientId: patient.id,
           planId: current.id,
           mealId: m.meal.id,
           mealName: m.meal.name,
@@ -184,9 +190,9 @@ export function TodayView() {
         );
       })}
 
-      <NutritionistNote nutritionistName={nutritionist.name} firstName={nutriFirst} text={current.generalNotes} />
+      <NutritionistNote nutritionistName={nutritionistName} firstName={nutriFirst} text={current.generalNotes} />
 
-      {!patient.hideNumbers && <PlanEstimate title="O plano de hoje soma cerca de" sum={plan.totals} />}
+      {!home.data.hideNumbers && <PlanEstimate title="O plano de hoje soma cerca de" sum={plan.totals} />}
     </>
   );
 }

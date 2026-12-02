@@ -1,10 +1,52 @@
-import { useId } from "react";
+import { LogOut } from "lucide-react";
+import { useId, useState } from "react";
 import { MacroLabel } from "@/components/domain/macro-label";
 import { Avatar } from "@/components/ui/avatar";
+import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
+import { Skeleton } from "@/components/ui/skeleton";
+import { useSignOut } from "@/lib/api/viewer";
 import { fmtGrams, fmtKcal } from "@/lib/format";
 import type { NutrientSum } from "@nutrindo/core";
+
+/** Conteúdo da área do paciente enquanto os dados carregam. */
+export function PatientPageSkeleton() {
+  return (
+    <div className="flex flex-col gap-6" aria-busy="true">
+      <span className="sr-only">Carregando</span>
+      <Skeleton className="h-4 w-40" />
+      <Skeleton className="h-10 w-56" />
+      <Skeleton className="h-40 rounded-md" />
+      <Skeleton className="h-64 rounded-md" />
+    </div>
+  );
+}
+
+/** Conta de paciente ainda sem nutricionista (cadastro próprio, sem convite aceito). */
+export function NoLinkState() {
+  const signOut = useSignOut();
+  const [leaving, setLeaving] = useState(false);
+  return (
+    <EmptyState
+      title="Você ainda não tem um plano"
+      description="Quando seu nutricionista enviar o convite, ele aparece aqui."
+      actions={
+        <Button
+          variant="secondary"
+          disabled={leaving}
+          onClick={() => {
+            setLeaving(true);
+            void signOut();
+          }}
+        >
+          <LogOut aria-hidden="true" className="size-4" />
+          {leaving ? "Saindo…" : "Sair"}
+        </Button>
+      }
+    />
+  );
+}
 
 /** Estado sem plano publicado (Hoje, Plano completo e Progresso). */
 export function NoPlanState({ nutritionistFirstName }: { nutritionistFirstName: string }) {

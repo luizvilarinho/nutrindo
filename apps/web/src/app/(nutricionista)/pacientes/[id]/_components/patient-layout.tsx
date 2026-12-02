@@ -34,6 +34,7 @@ const SAVE_ERROR = "Não foi possível salvar. Tente de novo.";
  * `?convite=sem-email`: idem, com o aviso de que o e-mail não saiu.
  */
 function inviteParam(): "1" | "sem-email" | null {
+  if (typeof window === "undefined") return null;
   const v = new URLSearchParams(window.location.search).get("convite");
   return v === "1" || v === "sem-email" ? v : null;
 }
@@ -55,7 +56,7 @@ export function PatientLayout({ patientId, children }: { patientId: string; chil
   const setHide = useSetHideNumbers();
   const createInvite = useCreateInvite();
   const revoke = useRevokeInvite();
-  // Só renderiza no cliente (DbGate), então dá para ler a URL no estado inicial.
+  // No servidor sai null; no cliente lê a URL (até os dados chegarem, a tela é só o esqueleto).
   const [initialInvite] = useState(inviteParam);
   const [inviteOpen, setInviteOpen] = useState(initialInvite !== null);
   const [inviteEmailFailed, setInviteEmailFailed] = useState(initialInvite === "sem-email");

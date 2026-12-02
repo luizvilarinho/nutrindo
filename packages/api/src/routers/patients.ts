@@ -84,65 +84,75 @@ function conflictOnDuplicate(e: unknown): never {
   throw e;
 }
 
+/**
+ * Linhas de todos os pacientes da nutricionista (sem filtro), com a lista de atenção. Carrega tudo em
+ * lote (sem consulta por paciente). Usado pela lista de pacientes e pelo Início.
+ */
+export async function loadPatientRows(db: DbExecutor, nutritionistId: string, now: Date) {
+  const [settings, patientRows] = await Promise.all([
+    settingsOf(db, nutritionistId),
+    db.select().from(patients).where(eq(patients.nutritionistId, nutritionistId)),
+  ]);
+  const ids = patientRows.map((p) => p.id);
+  const since = addDays(todayIn(APP_TIME_ZONE, now), -6);
+  const [plansById, invitesById, lastById, recentById] = await Promise.all([
+    loadPlanHeads(db, ids),
+    loadLatestInvites(db, ids),
+    loadLastCheckIns(db, ids),
+    loadCheckInsSince(db, ids, since),
+  ]);
+
+  const inputs = patientRows.map((p) => {
+    const plans = plansById.get(p.id) ?? [];
+    const inviteRow = invitesById.get(p.id);
+    const invite = inviteRow ? toDomainInvite(inviteRow, now) : null;
+    const summary = planSummary(plans);
+    const recent = recentById.get(p.id) ?? [];
+    return {
+      patient: { ...p, invite },
+      plans,
+      summary,
+      recent,
+      lastCheckIn: lastById.get(p.id) ?? null,
+      adherence7: adherenceOf(plans, recent, 7, now),
+    };
+  });
+  const attention = attentionList(
+    inputs.map((x) => ({
+      patient: x.patient.id,
+      active: x.patient.active,
+      current: x.summary.current,
+      lastCheckInAt: x.lastCheckIn?.at ?? null,
+      adherence7: x.adherence7,
+      firstPublishedAt: firstPublishedAt(x.plans),
+      invite: x.patient.invite,
+    })),
+    { inactivityDays: settings.inactivityDays, now, tz: APP_TIME_ZONE },
+  );
+  const attentionById = new Map(attention.map((e) => [e.patient, e]));
+
+  const rows: PatientRow[] = inputs.map((x) =>
+    buildPatientRow({
+      patient: x.patient,
+      plans: x.summary,
+      lastCheckIn: x.lastCheckIn,
+      adherence7: x.adherence7,
+      attention: attentionById.get(x.patient.id) ?? null,
+      recentNote: recentNote(x.recent, LIST_NOTE_DAYS, now, APP_TIME_ZONE),
+    }),
+  );
+  return { settings, patients: patientRows, plansById, recentById, rows, attention };
+}
+
 export const patientsRouter = createTRPCRouter({
   /**
    * Lista com filtros e ordem do core. Carrega tudo em lote (sem consulta por paciente).
    * Junto vão o prazo de inatividade da nutricionista e quantos precisam de atenção (rótulos dos filtros).
    */
   list: nutritionistProcedure.input(listFilterSchema).query(async ({ ctx, input }) => {
-    const now = new Date();
-    const settings = await settingsOf(ctx.db, ctx.nutritionistId);
-    const rows = await ctx.db.select().from(patients).where(eq(patients.nutritionistId, ctx.nutritionistId));
-    const ids = rows.map((p) => p.id);
-    const since = addDays(todayIn(APP_TIME_ZONE, now), -6);
-    const [plansById, invitesById, lastById, recentById] = await Promise.all([
-      loadPlanHeads(ctx.db, ids),
-      loadLatestInvites(ctx.db, ids),
-      loadLastCheckIns(ctx.db, ids),
-      loadCheckInsSince(ctx.db, ids, since),
-    ]);
-
-    const inputs = rows.map((p) => {
-      const plans = plansById.get(p.id) ?? [];
-      const inviteRow = invitesById.get(p.id);
-      const invite = inviteRow ? toDomainInvite(inviteRow, now) : null;
-      const summary = planSummary(plans);
-      const recent = recentById.get(p.id) ?? [];
-      return {
-        patient: { ...p, invite },
-        plans,
-        summary,
-        recent,
-        lastCheckIn: lastById.get(p.id) ?? null,
-        adherence7: adherenceOf(plans, recent, 7, now),
-      };
-    });
-    const attention = attentionList(
-      inputs.map((x) => ({
-        patient: x.patient.id,
-        active: x.patient.active,
-        current: x.summary.current,
-        lastCheckInAt: x.lastCheckIn?.at ?? null,
-        adherence7: x.adherence7,
-        firstPublishedAt: firstPublishedAt(x.plans),
-        invite: x.patient.invite,
-      })),
-      { inactivityDays: settings.inactivityDays, now, tz: APP_TIME_ZONE },
-    );
-    const attentionById = new Map(attention.map((e) => [e.patient, e]));
-
-    const all: PatientRow[] = inputs.map((x) =>
-      buildPatientRow({
-        patient: x.patient,
-        plans: x.summary,
-        lastCheckIn: x.lastCheckIn,
-        adherence7: x.adherence7,
-        attention: attentionById.get(x.patient.id) ?? null,
-        recentNote: recentNote(x.recent, LIST_NOTE_DAYS, now, APP_TIME_ZONE),
-      }),
-    );
+    const { settings, rows, attention } = await loadPatientRows(ctx.db, ctx.nutritionistId, new Date());
     return {
-      rows: sortPatientRows(filterPatientRows(all, input), input.sort),
+      rows: sortPatientRows(filterPatientRows(rows, input), input.sort),
       inactivityDays: settings.inactivityDays,
       attentionCount: attention.length,
     };

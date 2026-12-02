@@ -45,8 +45,16 @@ export function useUpdateTemplateDescription() {
   return useMutation(trpc.templates.updateDescription.mutationOptions({ onSuccess }));
 }
 
+/**
+ * Atualiza só as listas: refazer o detalhe do modelo excluído daria 404 enquanto o detalhe ainda está
+ * na tela (antes de voltar para a lista). O detalhe sai do cache sozinho depois.
+ */
 export function useDeleteTemplate() {
   const trpc = useTRPC();
-  const onSuccess = useInvalidateTemplates();
-  return useMutation(trpc.templates.delete.mutationOptions({ onSuccess }));
+  const queryClient = useQueryClient();
+  return useMutation(
+    trpc.templates.delete.mutationOptions({
+      onSuccess: () => queryClient.invalidateQueries({ queryKey: trpc.templates.list.pathKey() }),
+    }),
+  );
 }

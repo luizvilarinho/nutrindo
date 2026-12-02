@@ -1,11 +1,11 @@
 "use client";
 
-import { LogOut, Repeat, Settings } from "lucide-react";
+import { LogOut, Settings } from "lucide-react";
 import { useSignOut, useViewer } from "@/lib/api/viewer";
 import { Avatar } from "../ui/avatar";
 import { Menu } from "../ui/menu";
 
-/** Avatar + nome + CRN no rodapé da barra lateral, com menu (Configurações, troca de perfil, Sair). */
+/** Avatar + nome + CRN no rodapé da barra lateral, com menu (Configurações e Sair). */
 export function UserMenu() {
   const nutritionist = useViewer().data?.nutritionist;
   const signOut = useSignOut();
@@ -31,7 +31,6 @@ export function UserMenu() {
       }}
       items={[
         { label: "Configurações", href: "/configuracoes", icon: Settings },
-        { label: "Trocar perfil (demonstração)", href: "/", icon: Repeat },
         {
           label: "Sair",
           icon: LogOut,

@@ -1,17 +1,19 @@
 "use client";
 
+import { useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
+import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Field, Input } from "@/components/ui/input";
-import { setPatientPassword } from "@/lib/mock/actions";
+import { createClient } from "@/lib/supabase/client";
+import { useTRPC } from "@/trpc/client";
 import { passwordSchema } from "@nutrindo/core";
 
 type Props = {
   open: boolean;
   onClose: () => void;
   onSaved: () => void;
-  patientId: string;
   /** true = já tem senha (alterar). */
   hasPassword: boolean;
 };
@@ -19,11 +21,15 @@ type Props = {
 const FORM_ID = "senha-paciente";
 
 /** Criar ou alterar a senha opcional do paciente. */
-export function PasswordDialog({ open, onClose, onSaved, patientId, hasPassword }: Props) {
+export function PasswordDialog({ open, onClose, onSaved, hasPassword }: Props) {
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [errors, setErrors] = useState<{ password?: string; confirm?: string }>({});
   const [submitted, setSubmitted] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   const validate = (pw: string, cf: string) => {
     const next: { password?: string; confirm?: string } = {};
@@ -38,10 +44,11 @@ export function PasswordDialog({ open, onClose, onSaved, patientId, hasPassword 
     setConfirm("");
     setErrors({});
     setSubmitted(false);
+    setSaveError(null);
     onClose();
   };
 
-  const submit = (e: FormEvent) => {
+  const submit = async (e: FormEvent) => {
     e.preventDefault();
     setSubmitted(true);
     const next = validate(password, confirm);
@@ -54,7 +61,16 @@ export function PasswordDialog({ open, onClose, onSaved, patientId, hasPassword 
       document.getElementById(`${FORM_ID}-confirma`)?.focus();
       return;
     }
-    setPatientPassword(patientId);
+    setSaving(true);
+    setSaveError(null);
+    // `password_set`: marca que a conta tem senha (quem entrou pelo Google também pode criar uma).
+    const { error } = await createClient().auth.updateUser({ password, data: { password_set: true } });
+    setSaving(false);
+    if (error) {
+      setSaveError(error.code === "same_password" ? "A nova senha precisa ser diferente da atual." : "Não foi possível salvar a senha. Tente de novo.");
+      return;
+    }
+    void queryClient.invalidateQueries({ queryKey: trpc.patientArea.profile.queryKey() });
     close();
     onSaved();
   };
@@ -72,13 +88,14 @@ export function PasswordDialog({ open, onClose, onSaved, patientId, hasPassword 
           <Button variant="ghost" onClick={close}>
             Cancelar
           </Button>
-          <Button type="submit" form={FORM_ID} variant="primary">
-            Salvar senha
+          <Button type="submit" form={FORM_ID} variant="primary" disabled={saving}>
+            {saving ? "Salvando…" : "Salvar senha"}
           </Button>
         </>
       }
     >
-      <form id={FORM_ID} onSubmit={submit} noValidate className="flex flex-col gap-4">
+      <form id={FORM_ID} onSubmit={(e) => void submit(e)} noValidate className="flex flex-col gap-4">
+        {saveError && <Alert tone="danger">{saveError}</Alert>}
         <Field label="Nova senha" htmlFor={`${FORM_ID}-nova`} hint="Use pelo menos 8 caracteres." error={errors.password}>
           <Input
             type="password"

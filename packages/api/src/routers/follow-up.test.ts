@@ -1,7 +1,7 @@
 import { APP_TIME_ZONE, addDays, todayIn } from "@nutrindo/core";
 import { schema, type Database } from "@nutrindo/db";
 import { afterAll, describe, expect, it } from "vitest";
-import { callerFor, closeTestDb, createNutritionist, createPatient, createProfile, createUser, hasDb, linkPatient, withRollback } from "../test/harness";
+import { callerFor, closeTestDb, createNutritionist, createPatient, createPlan, createProfile, createUser, hasDb, linkPatient, withRollback } from "../test/harness";
 import { calendarGrid } from "./follow-up";
 
 /** Plano publicado com duas refeições, há `daysAgo` dias. */
@@ -85,5 +85,46 @@ describe.skipIf(!hasDb)("followUp", () => {
       const { overview } = await caller.patients.get({ id: patient.id });
       expect(overview.currentMeals.map((m) => m.id)).toEqual(["m1", "m2"]);
       expect(overview.recentNote?.note).toBe("Comi fora");
+    }));
+  it("Início: atenção, rascunhos e atividade de hoje só da própria nutricionista", () =>
+    withRollback(async (tx) => {
+      const a = await createNutritionist(tx);
+      const b = await createNutritionist(tx);
+      const mine = await createPatient(tx, a.id, { name: "Ana da A" });
+      const other = await createPatient(tx, b.id, { name: "Bia da B" });
+      const plan = await createPlan(tx, mine, a.id);
+      await createPlan(tx, mine, a.id, { status: "draft" });
+      const otherPlan = await createPlan(tx, other, b.id);
+      const today = todayIn(APP_TIME_ZONE, new Date());
+      await tx.insert(schema.checkIns).values([
+        { patientId: mine.id, planId: plan.id, mealId: "m1", mealName: "Café da manhã", date: today, status: "followed" },
+        { patientId: other.id, planId: otherPlan.id, mealId: "m1", mealName: "Café da manhã", date: today, status: "followed" },
+      ]);
+
+      const dash = await callerFor(tx, a).followUp.dashboard();
+      expect(dash).toMatchObject({ hasPatients: true, hasActive: true, stats: { active: 1, drafts: 1, firstPlanDrafts: 0 } });
+      expect(dash.drafts.map((d) => d.patientName)).toEqual(["Ana da A"]);
+      expect(dash.today.map((e) => e.patient.name)).toEqual(["Ana da A"]);
+      expect(dash.attention.every((e) => e.patient.id === mine.id)).toBe(true);
+
+      const empty = await callerFor(tx, await createNutritionist(tx)).followUp.dashboard();
+      expect(empty).toMatchObject({ hasPatients: false, attention: [], drafts: [], today: [] });
+    }));
+
+  it("busca global: pacientes e alimentos próprios só da própria nutricionista", () =>
+    withRollback(async (tx) => {
+      const a = await createNutritionist(tx);
+      const b = await createNutritionist(tx);
+      await createPatient(tx, a.id, { name: "Joana Prado" });
+      await createPatient(tx, b.id, { name: "Joana Alheia" });
+      await tx.insert(schema.foods).values({ name: "Iogurte exclusivo", source: "nutritionist", status: "approved", ownerId: b.id, energyKcal: 60 });
+
+      const caller = callerFor(tx, a);
+      const result = await caller.followUp.search({ query: "joana" });
+      expect(result.patients.map((p) => p.name)).toEqual(["Joana Prado"]);
+      expect((await caller.followUp.search({ query: "iogurte exclusivo" })).foods).toEqual([]);
+      expect((await callerFor(tx, b).followUp.search({ query: "iogurte exclusivo" })).foods[0]).toMatchObject({ source: "proprio", kcal: 60 });
+      expect(await caller.followUp.search({ query: "  " })).toEqual({ patients: [], foods: [] });
+      expect((await caller.followUp.search({ query: "arroz" })).foods.length).toBeGreaterThan(0);
     }));
 });

@@ -7,6 +7,12 @@ export function toDomainCheckInStatus(status: CheckInRow["status"]): CheckIn["st
   return STATUS[status];
 }
 
+const DB_STATUS = { segui: "followed", parcial: "partial", nao: "missed" } as const;
+
+export function toDbCheckInStatus(status: CheckIn["status"]): CheckInRow["status"] {
+  return DB_STATUS[status];
+}
+
 /** `at` é a última alteração do check-in. */
 export function toDomainCheckIn(row: CheckInRow): CheckIn {
   return {

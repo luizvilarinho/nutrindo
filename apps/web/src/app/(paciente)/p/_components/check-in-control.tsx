@@ -5,9 +5,10 @@ import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { CHECKIN_LABELS } from "@/components/domain/checkin-badge";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { Field, Textarea } from "@/components/ui/input";
+import { useToast } from "@/components/ui/toast";
+import { useSetCheckInNote, useUpsertCheckIn } from "@/lib/api/patient-area";
 import { cn } from "@/lib/cn";
-import { setCheckInNote, upsertCheckIn } from "@/lib/mock/actions";
-import type { CheckIn, CheckInStatus } from "@/lib/mock/types";
+import type { CheckIn, CheckInStatus } from "@nutrindo/core";
 import { mealQuestion } from "../_lib/patient-area";
 
 const NOTE_MAX = 280;
@@ -19,7 +20,6 @@ const OPTIONS: { status: CheckInStatus; icon: LucideIcon }[] = [
 ];
 
 type Props = {
-  patientId: string;
   planId: string;
   mealId: string;
   mealName: string;
@@ -32,7 +32,7 @@ type Props = {
 };
 
 /** Check-in de um toque: grava ao tocar, pode ser alterado e aceita um comentário curto. */
-export function CheckInControl({ patientId, planId, mealId, mealName, checkIn, nutritionistFirstName, date }: Props) {
+export function CheckInControl({ planId, mealId, mealName, checkIn, nutritionistFirstName, date }: Props) {
   const questionId = useId();
   const [editing, setEditing] = useState(false);
   const [commenting, setCommenting] = useState(false);
@@ -40,6 +40,10 @@ export function CheckInControl({ patientId, planId, mealId, mealName, checkIn, n
   const changeRef = useRef<HTMLButtonElement>(null);
   const commentRef = useRef<HTMLButtonElement>(null);
   const focusNext = useRef<"change" | "comment" | null>(null);
+  const upsert = useUpsertCheckIn();
+  const setNote = useSetCheckInNote();
+  const toast = useToast();
+  const onError = () => toast("Não foi possível salvar. Tente de novo.", "info");
 
   // Depois que os botões ou o formulário somem, devolve o foco para a ação correspondente.
   useEffect(() => {
@@ -51,7 +55,7 @@ export function CheckInControl({ patientId, planId, mealId, mealName, checkIn, n
   });
 
   const choose = (status: CheckInStatus) => {
-    upsertCheckIn({ patientId, planId, mealId, date, status });
+    upsert.mutate({ planId, mealId, date, status }, { onError });
     setEditing(false);
     focusNext.current = "change";
   };
@@ -68,7 +72,7 @@ export function CheckInControl({ patientId, planId, mealId, mealName, checkIn, n
 
   const saveComment = (e: FormEvent) => {
     e.preventDefault();
-    if (checkIn) setCheckInNote(checkIn.id, draft.trim());
+    if (checkIn) setNote.mutate({ id: checkIn.id, note: draft.trim() }, { onError });
     closeComment();
   };
 

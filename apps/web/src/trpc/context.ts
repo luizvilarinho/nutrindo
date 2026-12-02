@@ -37,7 +37,10 @@ export async function createContext(headers: Headers): Promise<TRPCContext> {
           id: user.id,
           email: (user.email ?? "").toLowerCase(),
           lastSignInAt: user.last_sign_in_at ? new Date(user.last_sign_in_at) : null,
-          hasPassword: (user.app_metadata.providers as string[] | undefined)?.includes("email") ?? false,
+          // O link de acesso só entra em contas que já existem (criadas com senha), então o provedor "email"
+          // indica senha; `password_set` cobre quem entrou pelo Google e depois criou uma senha.
+          hasPassword:
+            ((user.app_metadata.providers as string[] | undefined)?.includes("email") ?? false) || user.user_metadata?.password_set === true,
         }
       : null,
     appUrl: appUrlFrom(headers),

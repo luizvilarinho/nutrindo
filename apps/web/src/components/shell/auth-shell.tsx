@@ -12,7 +12,7 @@ export function AuthShell({ children, width = "default" }: { children: ReactNode
   return (
     <div className="flex min-h-dvh flex-col items-center px-4 py-8 sm:py-16">
       <SkipLink />
-      <Link href="/" aria-label="Nutrindo, entrada da demonstração" className="mb-8">
+      <Link href="/" aria-label="Nutrindo, página inicial" className="mb-8">
         <Logo />
       </Link>
       <main

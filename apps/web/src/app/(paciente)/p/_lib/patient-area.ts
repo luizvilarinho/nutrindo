@@ -1,21 +1,18 @@
 import { useEffect } from "react";
-import { markPlanRead } from "@/lib/mock/actions";
-import { getPatient, planSummary } from "@/lib/mock/selectors";
-import { useDb } from "@/lib/mock/store";
+import { useMarkPlanRead as useMarkPlanReadMutation, usePatientHome } from "@/lib/api/patient-area";
 
-/** Paciente da sessão e o plano publicado vigente. */
+/** Plano vigente, nomes e check-ins de hoje da área do paciente (`patientArea.home`). */
 export function usePatientArea() {
-  const db = useDb();
-  const patient = db.session?.role === "paciente" ? getPatient(db, db.session.patientId) : null;
-  const current = patient ? planSummary(db, patient.id).current : null;
-  return { db, patient, current };
+  return usePatientHome();
 }
 
-/** Registra a primeira leitura da versão publicada (a ação ignora se já foi lida). */
-export function useMarkPlanRead(planId: string | undefined) {
+/** Registra a primeira leitura da versão publicada (só se ainda não foi lida; a API ignora repetição). */
+export function useMarkPlanRead(plan: { id: string; firstOpenedAt: string | null } | null | undefined) {
+  const { mutate } = useMarkPlanReadMutation();
+  const planId = plan && !plan.firstOpenedAt ? plan.id : undefined;
   useEffect(() => {
-    if (planId) markPlanRead(planId);
-  }, [planId]);
+    if (planId) mutate({ planId });
+  }, [planId, mutate]);
 }
 
 const FEMININE = ["ceia", "colação", "merenda", "refeição"];

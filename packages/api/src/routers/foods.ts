@@ -48,6 +48,18 @@ function byRelevance(terms: string[]): SQL[] {
   ];
 }
 
+/** Alimentos visíveis que batem com a busca, por relevância (a busca do construtor e a global). */
+export async function searchFoodRows(db: DbExecutor, nutritionistId: string, query: string, limit: number) {
+  const terms = termsOf(query);
+  if (terms.length === 0) return [];
+  return db
+    .select()
+    .from(foods)
+    .where(and(visibleFood(nutritionistId), matchTerms(terms)))
+    .orderBy(...byRelevance(terms))
+    .limit(limit);
+}
+
 const byName = [asc(sql`app_private.f_unaccent(lower(${foods.name}))`), asc(foods.id)];
 
 const nutrientValue = z.number().min(0).max(100_000).nullable();
@@ -126,14 +138,7 @@ const toGramsRow = (measureIds: Set<string>) => (r: Substitution) =>
 export const foodsRouter = createTRPCRouter({
   /** Busca do construtor: sem acento, com erro de digitação, TACO aprovada + próprios. */
   search: nutritionistProcedure.input(foodSearchInputSchema).query(async ({ ctx, input }) => {
-    const terms = termsOf(input.query);
-    if (terms.length === 0) return [];
-    const rows = await ctx.db
-      .select()
-      .from(foods)
-      .where(and(visibleFood(ctx.nutritionistId), matchTerms(terms)))
-      .orderBy(...byRelevance(terms))
-      .limit(input.limit);
+    const rows = await searchFoodRows(ctx.db, ctx.nutritionistId, input.query, input.limit);
     return withMeasures(ctx.db, ctx.nutritionistId, rows);
   }),
 

@@ -3,9 +3,8 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Suspense, type ReactNode } from "react";
+import { usePatientHome } from "@/lib/api/patient-area";
 import { cn } from "@/lib/cn";
-import { getPatient } from "@/lib/mock/selectors";
-import { useDb } from "@/lib/mock/store";
 import { Logo } from "../domain/logo";
 import { Avatar } from "../ui/avatar";
 import { ToastProvider } from "../ui/toast";
@@ -42,8 +41,7 @@ function ActiveTopLinks() {
 
 /** Casca da área do paciente: barra superior, coluna de até 640px e navegação inferior no celular. */
 export function PatientShell({ children }: { children: ReactNode }) {
-  const db = useDb();
-  const patient = db.session?.role === "paciente" ? getPatient(db, db.session.patientId) : null;
+  const patientName = usePatientHome().data?.patientName;
   return (
     <ToastProvider>
       <SkipLink />
@@ -59,7 +57,7 @@ export function PatientShell({ children }: { children: ReactNode }) {
           </nav>
           <span className="flex-1 sm:hidden" />
           <Link href="/p/perfil" aria-label="Seu perfil" className="rounded-full">
-            <Avatar name={patient?.name ?? "?"} size="sm" />
+            <Avatar name={patientName || "?"} size="sm" />
           </Link>
         </header>
         <main id="conteudo" className="mx-auto flex w-full max-w-[640px] flex-1 flex-col gap-6 px-4 pt-6 pb-32 sm:gap-8 sm:px-0 sm:pt-12 sm:pb-16">

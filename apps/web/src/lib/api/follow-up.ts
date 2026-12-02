@@ -20,3 +20,15 @@ export function useAdherenceCalendar(patientId: string, month: string) {
   const trpc = useTRPC();
   return useQuery(trpc.followUp.calendar.queryOptions({ patientId, month }, { placeholderData: keepPreviousData }));
 }
+
+/** Início: indicadores, quem precisa de atenção, rascunhos e atividade de hoje. */
+export function useDashboard() {
+  const trpc = useTRPC();
+  return useQuery(trpc.followUp.dashboard.queryOptions());
+}
+
+/** Busca global (pacientes e alimentos). Sem texto, não consulta. Ao digitar, mantém o resultado anterior até o novo chegar. */
+export function useGlobalSearch(query: string) {
+  const trpc = useTRPC();
+  return useQuery(trpc.followUp.search.queryOptions({ query }, { enabled: query.trim() !== "", placeholderData: keepPreviousData }));
+}

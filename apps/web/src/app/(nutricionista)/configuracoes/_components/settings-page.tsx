@@ -1,20 +1,25 @@
 "use client";
 
+import { strToU8, zipSync } from "fflate";
 import { Download, LogOut } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { PageContainer } from "@/components/page-container";
 import { PageHeader } from "@/components/page-header";
+import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { Dialog } from "@/components/ui/dialog";
+import { ErrorState } from "@/components/ui/error-state";
 import { Checkbox, Field, Input, Select } from "@/components/ui/input";
+import { PageSkeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/components/ui/toast";
-import { fmtDateFull, fmtPhone, fmtTime } from "@/lib/format";
+import { errorCode } from "@/lib/api/errors";
+import { useExportAll, useRecentExports } from "@/lib/api/exports";
+import { useSettings, useUpdateSettings } from "@/lib/api/settings";
 import { useSignOut } from "@/lib/api/viewer";
-import { enterDemoAsNutritionist, exportAllData, updateNutritionist, updateSettings } from "@/lib/mock/actions";
-import { resetDb, useDb } from "@/lib/mock/store";
-import type { Nutritionist, Settings } from "@/lib/mock/types";
-import { fieldErrors, nutritionistSchema, passwordSchema, settingsSchema } from "@nutrindo/core";
+import { fmtDateFull, fmtPhone, fmtTime } from "@/lib/format";
+import { createClient } from "@/lib/supabase/client";
+import { fieldErrors, nutritionistSchema, passwordSchema, settingsSchema, type Nutritionist, type Settings } from "@nutrindo/core";
 
 const CRN_REGIONS = Array.from({ length: 11 }, (_, i) => i + 1);
 
@@ -37,19 +42,29 @@ function Saved({ show, children }: { show: boolean; children: ReactNode }) {
   );
 }
 
-/** Configurações: perfil, acompanhamento, exportação, dados da demonstração e conta. */
+/** O perfil é validado sem o e-mail: ele é o de acesso e não muda aqui. */
+const profileSchema = nutritionistSchema.omit({ email: true });
+
+/** Configurações: perfil, acompanhamento, exportação e conta. */
 export function SettingsPage() {
-  const db = useDb();
-  // Recria os formulários depois de restaurar os dados da demonstração.
-  const [resets, setResets] = useState(0);
+  const query = useSettings();
+  if (query.isPending) return <PageSkeleton />;
+  if (query.isError) {
+    return (
+      <PageContainer>
+        <PageHeader title="Configurações" />
+        <ErrorState onRetry={() => query.refetch()} />
+      </PageContainer>
+    );
+  }
+  const { nutritionist, settings, hasPassword } = query.data;
   return (
     <PageContainer>
       <PageHeader title="Configurações" />
       <div className="flex w-full max-w-[880px] flex-col gap-6">
-        <ProfileCard key={`perfil-${resets}`} nutritionist={db.nutritionist} />
-        <PreferencesCard key={`preferencias-${resets}`} settings={db.settings} />
-        <ExportCard exports={db.exports} />
-        <DemoCard onReset={() => setResets((n) => n + 1)} />
+        <ProfileCard nutritionist={nutritionist} />
+        <PreferencesCard settings={settings} />
+        <ExportCard email={nutritionist.email} hasPassword={hasPassword} />
         <AccountCard />
       </div>
     </PageContainer>
@@ -69,9 +84,10 @@ function ProfileCard({ nutritionist }: { nutritionist: Nutritionist }) {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitted, setSubmitted] = useState(false);
   const [saved, setSaved] = useState(false);
+  const update = useUpdateSettings();
 
   function check(v: ProfileValues) {
-    const r = nutritionistSchema.safeParse(v);
+    const r = profileSchema.safeParse(v);
     const errs: Record<string, string> = r.success ? {} : fieldErrors(r.error);
     return { errs, data: r.success ? r.data : null };
   }
@@ -87,13 +103,12 @@ function ProfileCard({ nutritionist }: { nutritionist: Nutritionist }) {
     setSubmitted(true);
     const { errs, data } = check(values);
     setErrors(errs);
-    const first = (["name", "crnRegion", "crnNumber", "email", "phone"] as const).find((k) => errs[k]);
+    const first = (["name", "crnRegion", "crnNumber", "phone"] as const).find((k) => errs[k]);
     if (first || !data) {
       if (first) document.getElementById(`profile-${first}`)?.focus();
       return;
     }
-    updateNutritionist(data);
-    setSaved(true);
+    update.mutate({ nutritionist: data }, { onSuccess: () => setSaved(true) });
   }
 
   return (
@@ -125,17 +140,18 @@ function ProfileCard({ nutritionist }: { nutritionist: Nutritionist }) {
           </Field>
         </div>
         <div className="flex flex-col gap-4 sm:flex-row">
-          <Field label="E-mail" htmlFor="profile-email" required error={errors.email} className="flex-1">
-            <Input type="email" autoComplete="email" value={values.email} onChange={(e) => set("email", e.target.value)} />
+          <Field label="E-mail" htmlFor="profile-email" hint="É o e-mail de acesso." className="flex-1">
+            <Input type="email" autoComplete="email" value={values.email} readOnly />
           </Field>
           <Field label="Telefone (contato)" htmlFor="profile-phone" required error={errors.phone} className="flex-1">
             <Input type="tel" autoComplete="tel" value={values.phone} onChange={(e) => set("phone", e.target.value)} />
           </Field>
         </div>
+        {update.isError && <Alert tone="danger">Não foi possível salvar o perfil. Tente de novo.</Alert>}
         <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end sm:gap-4">
           <Saved show={saved}>Perfil salvo.</Saved>
-          <Button variant="primary" type="submit">
-            Salvar perfil
+          <Button variant="primary" type="submit" disabled={update.isPending}>
+            {update.isPending ? "Salvando…" : "Salvar perfil"}
           </Button>
         </div>
       </form>
@@ -149,6 +165,7 @@ function PreferencesCard({ settings }: { settings: Settings }) {
   const [error, setError] = useState<string | null>(null);
   const [submitted, setSubmitted] = useState(false);
   const [saved, setSaved] = useState(false);
+  const update = useUpdateSettings();
 
   function check(d: string, show: boolean) {
     const r = settingsSchema.safeParse({ inactivityDays: d, showNumbersByDefault: show });
@@ -163,8 +180,7 @@ function PreferencesCard({ settings }: { settings: Settings }) {
       document.getElementById("settings-days")?.focus();
       return;
     }
-    updateSettings(data);
-    setSaved(true);
+    update.mutate({ settings: data }, { onSuccess: () => setSaved(true) });
   }
 
   return (
@@ -208,10 +224,11 @@ function PreferencesCard({ settings }: { settings: Settings }) {
             setSaved(false);
           }}
         />
+        {update.isError && <Alert tone="danger">Não foi possível salvar as preferências. Tente de novo.</Alert>}
         <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end sm:gap-4">
           <Saved show={saved}>Preferências salvas.</Saved>
-          <Button variant="primary" type="submit">
-            Salvar preferências
+          <Button variant="primary" type="submit" disabled={update.isPending}>
+            {update.isPending ? "Salvando…" : "Salvar preferências"}
           </Button>
         </div>
       </form>
@@ -219,8 +236,10 @@ function PreferencesCard({ settings }: { settings: Settings }) {
   );
 }
 
-function download(filename: string, json: string) {
-  const url = URL.createObjectURL(new Blob([json], { type: "application/json" }));
+/** Monta o .zip no navegador (JSON e CSVs vindos da API) e baixa. */
+function downloadZip(filename: string, files: { path: string; content: string }[]) {
+  const zip = zipSync(Object.fromEntries(files.map((f) => [f.path, strToU8(f.content)])));
+  const url = URL.createObjectURL(new Blob([zip as Uint8Array<ArrayBuffer>], { type: "application/zip" }));
   const a = document.createElement("a");
   a.href = url;
   a.download = filename;
@@ -230,8 +249,10 @@ function download(filename: string, json: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function ExportCard({ exports }: { exports: string[] }) {
+function ExportCard({ email, hasPassword }: { email: string; hasPassword: boolean }) {
   const [open, setOpen] = useState(false);
+  const recent = useRecentExports();
+  const exports = recent.data ?? [];
   return (
     <Card>
       <CardHeader title="Exportar dados" description="Uma cópia completa dos seus dados, para guardar ou levar para outro sistema." />
@@ -244,7 +265,7 @@ function ExportCard({ exports }: { exports: string[] }) {
         </ul>
       </div>
       <p className="type-body-sm text-text-secondary">
-        Formato: CSV e JSON em arquivo compactado. Nesta demonstração o arquivo sai em JSON.
+        Formato: CSV e JSON em arquivo compactado.
       </p>
       <div>
         <Button onClick={() => setOpen(true)}>
@@ -254,38 +275,87 @@ function ExportCard({ exports }: { exports: string[] }) {
       </div>
       <div className="flex flex-col gap-2 border-t border-border pt-4">
         <p className="type-body-sm font-medium text-text">Exportações recentes</p>
-        {exports.length === 0 ? (
+        {recent.isPending ? (
+          <p className="type-body-sm text-text-secondary">Carregando…</p>
+        ) : recent.isError ? (
+          <p className="type-body-sm text-text-secondary">Não foi possível carregar as exportações recentes.</p>
+        ) : exports.length === 0 ? (
           <p className="type-body-sm text-text-secondary">Você ainda não exportou seus dados.</p>
         ) : (
           <ul className="flex flex-col gap-2 type-body-sm text-text-secondary">
-            {exports.slice(0, 5).map((at) => (
-              <li key={at} className="tabular-nums">
+            {exports.map((at) => (
+              <li key={at.toISOString()} className="tabular-nums">
                 {fmtDateFull(at)} às {fmtTime(at)}
               </li>
             ))}
           </ul>
         )}
       </div>
-      {open && <ExportDialog onClose={() => setOpen(false)} />}
+      {open && <ExportDialog email={email} hasPassword={hasPassword} onClose={() => setOpen(false)} />}
     </Card>
   );
 }
 
-function ExportDialog({ onClose }: { onClose: () => void }) {
+/**
+ * Com senha: confirma a senha (entra de novo) e exporta. Sem senha (conta Google): a API aceita se a
+ * entrada for recente; se não for, pede para sair e entrar de novo.
+ */
+function ExportDialog({ email, hasPassword, onClose }: { email: string; hasPassword: boolean; onClose: () => void }) {
   const toast = useToast();
+  const signOut = useSignOut();
+  const exportAll = useExportAll();
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [needsSignIn, setNeedsSignIn] = useState(false);
+  const [busy, setBusy] = useState(false);
 
-  function confirm() {
-    if (!passwordSchema.safeParse(password).success) {
+  async function confirm() {
+    if (hasPassword && !passwordSchema.safeParse(password).success) {
       setError("Senha incorreta. Ela tem pelo menos 8 caracteres.");
       document.getElementById("export-password")?.focus();
       return;
     }
-    const { filename, json } = exportAllData();
-    download(filename, json);
-    onClose();
-    toast(`Exportação gerada: ${filename}.`);
+    setBusy(true);
+    setError(null);
+    try {
+      if (hasPassword) {
+        const { error: signInError } = await createClient().auth.signInWithPassword({ email, password });
+        if (signInError) {
+          setError("Senha incorreta.");
+          document.getElementById("export-password")?.focus();
+          return;
+        }
+      }
+      const { filename, files } = await exportAll.mutateAsync();
+      downloadZip(filename, files);
+      onClose();
+      toast(`Exportação gerada: ${filename}.`);
+    } catch (e) {
+      if (errorCode(e) === "PRECONDITION_FAILED") setNeedsSignIn(true);
+      else setError("Não foi possível exportar. Tente de novo.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (needsSignIn) {
+    return (
+      <Dialog
+        open
+        onClose={onClose}
+        size="sm"
+        title="Entre de novo"
+        description="Para exportar, entre de novo. Depois, volte aqui e clique em Exportar tudo."
+        footer={
+          <>
+            <Button onClick={onClose}>Cancelar</Button>
+            <Button variant="primary" onClick={() => void signOut(`/entrar?next=${encodeURIComponent("/configuracoes")}`)}>
+              Entrar de novo
+            </Button>
+          </>
+        }
+      />
+    );
   }
 
   return (
@@ -293,13 +363,13 @@ function ExportDialog({ onClose }: { onClose: () => void }) {
       open
       onClose={onClose}
       size="sm"
-      title="Confirme sua senha"
-      description="Por segurança, confirme sua senha para exportar os dados."
+      title={hasPassword ? "Confirme sua senha" : "Exportar dados"}
+      description={hasPassword ? "Por segurança, confirme sua senha para exportar os dados." : "Um arquivo .zip com todos os seus dados será baixado."}
       footer={
         <>
           <Button onClick={onClose}>Cancelar</Button>
-          <Button variant="primary" type="submit" form="export-form">
-            Exportar
+          <Button variant="primary" type="submit" form="export-form" disabled={busy}>
+            {busy ? "Exportando…" : "Exportar"}
           </Button>
         </>
       }
@@ -307,63 +377,30 @@ function ExportDialog({ onClose }: { onClose: () => void }) {
       <form
         id="export-form"
         noValidate
+        className="flex flex-col gap-4"
         onSubmit={(e) => {
           e.preventDefault();
-          confirm();
+          void confirm();
         }}
       >
-        <Field label="Senha" htmlFor="export-password" required error={error}>
-          <Input
-            type="password"
-            autoComplete="current-password"
-            autoFocus
-            value={password}
-            onChange={(e) => {
-              setPassword(e.target.value);
-              if (error) setError(null);
-            }}
-          />
-        </Field>
+        {hasPassword ? (
+          <Field label="Senha" htmlFor="export-password" required error={error}>
+            <Input
+              type="password"
+              autoComplete="current-password"
+              autoFocus
+              value={password}
+              onChange={(e) => {
+                setPassword(e.target.value);
+                if (error) setError(null);
+              }}
+            />
+          </Field>
+        ) : (
+          error && <Alert tone="danger">{error}</Alert>
+        )}
       </form>
     </Dialog>
-  );
-}
-
-function DemoCard({ onReset }: { onReset: () => void }) {
-  const [confirm, setConfirm] = useState<"demo" | "vazio" | null>(null);
-  return (
-    <Card>
-      <CardHeader title="Dados da demonstração" description="Os dados ficam só neste navegador." />
-      <div className="flex flex-col gap-2 sm:flex-row">
-        <Button onClick={() => setConfirm("demo")}>Restaurar dados de exemplo</Button>
-        <Button onClick={() => setConfirm("vazio")}>Começar com conta vazia</Button>
-      </div>
-      <Dialog
-        open={confirm !== null}
-        onClose={() => setConfirm(null)}
-        size="sm"
-        title={confirm === "vazio" ? "Começar com conta vazia?" : "Restaurar dados de exemplo?"}
-        description="Isso apaga as alterações feitas nesta demonstração."
-        footer={
-          <>
-            <Button onClick={() => setConfirm(null)}>Cancelar</Button>
-            <Button
-              variant="danger"
-              onClick={() => {
-                if (confirm) {
-                  resetDb(confirm);
-                  enterDemoAsNutritionist();
-                  onReset();
-                }
-                setConfirm(null);
-              }}
-            >
-              {confirm === "vazio" ? "Limpar dados" : "Restaurar"}
-            </Button>
-          </>
-        }
-      />
-    </Card>
   );
 }
 

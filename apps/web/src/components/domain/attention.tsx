@@ -3,10 +3,10 @@ import type { ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { firstName, fmtDateShort, fmtNumber, fmtPercent, plural } from "@/lib/format";
 import { appOrigin, inviteUrl } from "@/lib/links";
-import { accessStatus, type Adherence, type AttentionEntry, type AttentionReason, type Patient } from "@nutrindo/core";
+import { accessStatus, type Adherence, type AttentionEntry, type AttentionReason, type Invite, type Patient } from "@nutrindo/core";
 
 /** O que o selo, a linha e a mensagem leem do paciente. */
-type AttentionPatient = Pick<Patient, "name" | "active" | "invite">;
+type AttentionPatient = Pick<Patient, "name" | "active"> & { invite: Pick<Invite, "status" | "token"> | null };
 
 /** Selo do motivo de atenção (lista de pacientes e Início). */
 export function attentionBadge({ reason, value }: { reason: AttentionReason; value: number }): ReactNode {

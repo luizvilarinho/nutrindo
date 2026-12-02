@@ -3,23 +3,26 @@
 import Link from "next/link";
 import { useId, useState } from "react";
 import { AdherenceCalendar, initialCalendarMonth } from "@/components/domain/adherence-calendar";
-import { mondayOf } from "@/components/domain/adherence-days";
 import { CheckInBadge } from "@/components/domain/checkin-badge";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
-import { addDays, daysBetween, firstName, fmtDateLong, fmtDateShort, fmtDayMonth, fmtTime, toISODate } from "@/lib/format";
-import { adherence, checkInsFor, checkInsOf, dayStatus } from "@/lib/mock/selectors";
+import { ErrorState } from "@/components/ui/error-state";
+import { usePatientProgress } from "@/lib/api/patient-area";
+import { daysBetween, firstName, fmtDateLong, fmtDateShort, fmtDayMonth, fmtTime, toISODate } from "@/lib/format";
 import { usePatientArea } from "../_lib/patient-area";
 import { CheckInControl } from "./check-in-control";
-import { NoPlanState } from "./plan-blocks";
+import { NoLinkState, NoPlanState, PatientPageSkeleton } from "./plan-blocks";
 
 /** Dias anteriores que ainda podem ser registrados (ontem e mais dois). */
 const RETRO_DAYS = 3;
 
+/** Estados de dia com algum registro. */
+const RECORDED = new Set(["ok", "part", "miss"]);
+
 /** `/p/progresso`: resumo sem julgamento, calendário do mês e os registros do dia escolhido. */
 export function ProgressView() {
-  const { db, patient, current } = usePatientArea();
+  const home = usePatientArea();
   const calendarId = useId();
   const dayId = useId();
   const today = toISODate();
@@ -27,10 +30,18 @@ export function ProgressView() {
   const [calendarMonth, setCalendarMonth] = useState(initialCalendarMonth);
   /** Dia anterior aberto para registro. */
   const [registering, setRegistering] = useState<string | null>(null);
-  if (!patient) return null;
+  const progress = usePatientProgress(calendarMonth, home.data?.state === "ok");
+  if (home.isPending) return <PatientPageSkeleton />;
+  if (home.isError) return <ErrorState onRetry={() => home.refetch()} />;
+  // "bloqueado" não chega aqui: a guarda da área mostra o aviso antes.
+  if (home.data.state !== "ok") return <NoLinkState />;
+  if (progress.isPending) return <PatientPageSkeleton />;
+  if (progress.isError) return <ErrorState onRetry={() => progress.refetch()} />;
 
+  const current = home.data.plan;
+  const nutriFirst = firstName(home.data.nutritionistName);
   const title = <h1 className="type-h1">Seu progresso</h1>;
-  const hasCheckIns = checkInsOf(db, patient.id).length > 0;
+  const hasCheckIns = progress.data.hasCheckIns;
   // Sem registros, o calendário ainda aparece se algum dia anterior puder ser registrado (plano publicado antes de hoje).
   const canRegisterPast = current?.publishedAt != null && toISODate(current.publishedAt) < today;
 
@@ -49,17 +60,16 @@ export function ProgressView() {
             }
           />
         ) : (
-          <NoPlanState nutritionistFirstName={firstName(db.nutritionist.name)} />
+          <NoPlanState nutritionistFirstName={nutriFirst} />
         )}
       </>
     );
   }
 
-  const month = adherence(db, patient.id, 30);
-  const monday = mondayOf(today);
-  const weekDays = Array.from({ length: 7 }, (_, i) => addDays(monday, i)).filter((d) => d <= today);
-  const weekCount = weekDays.filter((d) => checkInsFor(db, patient.id, d).length > 0).length;
-  const dayList = checkInsFor(db, patient.id, selected);
+  const month = progress.data.adherence30;
+  const weekCount = progress.data.week.filter((d) => d.date <= today && RECORDED.has(d.status)).length;
+  const days = new Map(progress.data.days.map((d) => [d.date, d.status]));
+  const dayList = progress.data.checkIns.filter((c) => c.date === selected).sort((a, b) => a.at.localeCompare(b.at));
   const daysAgo = daysBetween(selected, today);
   const canRegister =
     current !== null &&
@@ -68,7 +78,6 @@ export function ProgressView() {
     daysAgo <= RETRO_DAYS &&
     selected >= toISODate(current.publishedAt);
   const editing = canRegister && registering === selected;
-  const nutriFirst = firstName(db.nutritionist.name);
 
   return (
     <>
@@ -103,7 +112,7 @@ export function ProgressView() {
           <p className="type-body-sm text-text-secondary">Toque em um dia para ver o que você registrou.</p>
         </div>
         <AdherenceCalendar
-          statusOf={(date) => dayStatus(db, patient.id, date)}
+          statusOf={(date) => days.get(date) ?? (date > today ? "future" : "empty")}
           month={calendarMonth}
           onMonthChange={setCalendarMonth}
           onSelectDay={setSelected}
@@ -125,7 +134,6 @@ export function ProgressView() {
                   <li key={m.id} className="flex flex-col gap-4 border-t border-border py-4 first:border-t-0 first:pt-0 last:pb-0">
                     <span className="type-caption text-text-tertiary tabular-nums">{m.time}</span>
                     <CheckInControl
-                      patientId={patient.id}
                       planId={current.id}
                       mealId={m.id}
                       mealName={m.name}

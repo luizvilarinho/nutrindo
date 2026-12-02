@@ -1,0 +1,126 @@
+import { addDays, APP_TIME_ZONE, todayIn } from "@nutrindo/core";
+import { schema, type Database } from "@nutrindo/db";
+import { and, eq } from "drizzle-orm";
+import { afterAll, describe, expect, it } from "vitest";
+import {
+  callerFor,
+  closeTestDb,
+  createNutritionist,
+  createPatient,
+  createPlan,
+  createProfile,
+  createUser,
+  hasDb,
+  linkPatient,
+  withRollback,
+} from "../test/harness";
+
+const { planReads } = schema;
+
+/** Nutricionista, paciente com conta e vínculo aceito, e o plano publicado há 3 dias. */
+async function setup(tx: Database, opts: { active?: boolean; remoteCare?: boolean; consents?: ("lgpd" | "tcle")[] } = {}) {
+  const nutri = await createNutritionist(tx, { fullName: "Carla Nutri" });
+  const patient = await createPatient(tx, nutri.id, { name: "Marina Lima", active: opts.active, remoteCare: opts.remoteCare });
+  const user = await createUser(tx);
+  await createProfile(tx, user, { defaultArea: "patient" });
+  await linkPatient(tx, patient, user, opts.consents ? { consents: opts.consents } : {});
+  const plan = await createPlan(tx, patient, nutri.id);
+  return { nutri, patient, user, plan, caller: callerFor(tx, user) };
+}
+
+describe.skipIf(!hasDb)("patientArea", () => {
+  afterAll(closeTestDb);
+
+  it("sem vínculo: estado vazio no início e no perfil; mutações FORBIDDEN", () =>
+    withRollback(async (tx) => {
+      const user = await createUser(tx);
+      await createProfile(tx, user, { fullName: "Paula Sozinha", defaultArea: "patient" });
+      const caller = callerFor(tx, user);
+      expect(await caller.patientArea.home()).toMatchObject({ state: "sem-vinculo", patientName: "Paula Sozinha", plan: null });
+      expect(await caller.patientArea.profile()).toMatchObject({ patientId: null, name: "Paula Sozinha", nutritionist: null });
+      await expect(caller.patientArea.progress({ month: "2026-12" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(caller.patientArea.checkIn.setNote({ id: crypto.randomUUID(), note: "x" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    }));
+
+  it("plano vigente, leitura, check-in de hoje, comentário e progresso", () =>
+    withRollback(async (tx) => {
+      const { patient, plan, caller } = await setup(tx);
+      const home = await caller.patientArea.home();
+      expect(home).toMatchObject({ state: "ok", patientName: "Marina Lima", nutritionistName: "Carla Nutri", hideNumbers: false });
+      expect(home.plan?.id).toBe(plan.id);
+
+      await caller.patientArea.markPlanRead({ planId: plan.id });
+      await caller.patientArea.markPlanRead({ planId: plan.id });
+      const reads = await tx.select().from(planReads).where(and(eq(planReads.planId, plan.id), eq(planReads.patientId, patient.id)));
+      expect(reads).toHaveLength(1);
+
+      const first = await caller.patientArea.checkIn.upsert({ planId: plan.id, mealId: "m1", status: "segui" });
+      const again = await caller.patientArea.checkIn.upsert({ planId: plan.id, mealId: "m1", status: "parcial" });
+      expect(again.id).toBe(first.id);
+      await caller.patientArea.checkIn.setNote({ id: first.id, note: "  Troquei o pão  " });
+      const today = (await caller.patientArea.home()).checkInsToday;
+      expect(today).toHaveLength(1);
+      expect(today[0]).toMatchObject({ mealId: "m1", mealName: "Café da manhã", status: "parcial", note: "Troquei o pão" });
+
+      const yesterday = addDays(todayIn(APP_TIME_ZONE, new Date()), -1);
+      await caller.patientArea.checkIn.upsert({ planId: plan.id, mealId: "m2", status: "nao", date: yesterday });
+      const progress = await caller.patientArea.progress({ month: yesterday.slice(0, 7) });
+      expect(progress.hasCheckIns).toBe(true);
+      expect(progress.week).toHaveLength(7);
+      expect(progress.checkIns.map((c) => c.date)).toContain(yesterday);
+      expect(progress.days.find((d) => d.date === yesterday)?.status).toBe("miss");
+      expect(progress.adherence30.checkIns).toBe(2);
+    }));
+
+  it("recusa refeição inexistente, dia fora da janela e plano arquivado", () =>
+    withRollback(async (tx) => {
+      const { nutri, patient, plan, caller } = await setup(tx);
+      const today = todayIn(APP_TIME_ZONE, new Date());
+      await expect(caller.patientArea.checkIn.upsert({ planId: plan.id, mealId: "m9", status: "segui" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      await expect(caller.patientArea.checkIn.upsert({ planId: plan.id, mealId: "m1", status: "segui", date: addDays(today, 1) })).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+      });
+      await expect(caller.patientArea.checkIn.upsert({ planId: plan.id, mealId: "m1", status: "segui", date: addDays(today, -4) })).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+      });
+      const archived = await createPlan(tx, patient, nutri.id, { status: "archived" });
+      await expect(caller.patientArea.checkIn.upsert({ planId: archived.id, mealId: "m1", status: "segui" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      const draft = await createPlan(tx, patient, nutri.id, { status: "draft" });
+      await expect(caller.patientArea.markPlanRead({ planId: draft.id })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    }));
+
+  it("paciente não marca leitura, registra nem comenta no plano de outro paciente", () =>
+    withRollback(async (tx) => {
+      const a = await setup(tx);
+      const b = await setup(tx);
+      const checkIn = await b.caller.patientArea.checkIn.upsert({ planId: b.plan.id, mealId: "m1", status: "segui" });
+      await expect(a.caller.patientArea.markPlanRead({ planId: b.plan.id })).rejects.toMatchObject({ code: "NOT_FOUND" });
+      await expect(a.caller.patientArea.checkIn.upsert({ planId: b.plan.id, mealId: "m1", status: "segui" })).rejects.toMatchObject({ code: "NOT_FOUND" });
+      await expect(a.caller.patientArea.checkIn.setNote({ id: checkIn.id, note: "oi" })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    }));
+
+  it("desativado ou sem aceite: início bloqueado e mutações FORBIDDEN", () =>
+    withRollback(async (tx) => {
+      const off = await setup(tx, { active: false });
+      expect(await off.caller.patientArea.home()).toMatchObject({ state: "bloqueado", block: { reason: "inativo", inviteToken: null }, plan: null });
+      await expect(off.caller.patientArea.markPlanRead({ planId: off.plan.id })).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(off.caller.patientArea.checkIn.upsert({ planId: off.plan.id, mealId: "m1", status: "segui" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+      const tcle = await setup(tx, { remoteCare: true, consents: ["lgpd"] });
+      const home = await tcle.caller.patientArea.home();
+      expect(home).toMatchObject({ state: "bloqueado", block: { reason: "sem-aceite" } });
+      expect(home.block?.inviteToken).toBeTruthy();
+      await expect(tcle.caller.patientArea.progress({ month: "2026-12" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+      expect(await tcle.caller.patientArea.profile()).toMatchObject({ patientId: null, nutritionist: null });
+    }));
+
+  it("perfil com nutricionista e termos do vínculo; nutricionista não chama as mutações; anônimo não entra", () =>
+    withRollback(async (tx) => {
+      const { nutri, plan, caller } = await setup(tx, { remoteCare: true });
+      const profile = await caller.patientArea.profile();
+      expect(profile.nutritionist).toMatchObject({ name: "Carla Nutri", crnRegion: 3 });
+      expect(profile.consents.map((c) => c.kind).sort()).toEqual(["lgpd", "tcle"]);
+      await expect(callerFor(tx, nutri).patientArea.markPlanRead({ planId: plan.id })).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(callerFor(tx, null).patientArea.home()).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    }));
+});

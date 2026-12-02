@@ -1,19 +1,23 @@
 "use client";
 
 import { PatientMealCard } from "@/components/domain/patient-meal-card";
+import { ErrorState } from "@/components/ui/error-state";
 import { firstName, fmtDateFull } from "@/lib/format";
-import { resolvePlan } from "@/lib/mock/selectors";
+import { resolveMeals } from "@nutrindo/core";
 import { useMarkPlanRead, usePatientArea } from "../_lib/patient-area";
-import { NoPlanState, NutritionistNote, PlanEstimate } from "./plan-blocks";
+import { NoLinkState, NoPlanState, NutritionistNote, PatientPageSkeleton, PlanEstimate } from "./plan-blocks";
 
 /** `/p/plano`: plano completo, sem check-in, com opções, substituições e orientações. */
 export function PlanView() {
-  const { db, patient, current } = usePatientArea();
-  useMarkPlanRead(current?.id);
-  if (!patient) return null;
+  const home = usePatientArea();
+  const current = home.data?.plan ?? null;
+  useMarkPlanRead(current);
+  if (home.isPending) return <PatientPageSkeleton />;
+  if (home.isError) return <ErrorState onRetry={() => home.refetch()} />;
+  if (home.data.state === "sem-vinculo") return <NoLinkState />;
 
-  const nutritionist = db.nutritionist;
-  const nutriFirst = firstName(nutritionist.name);
+  const { nutritionistName } = home.data;
+  const nutriFirst = firstName(nutritionistName);
 
   if (!current) {
     return (
@@ -24,8 +28,9 @@ export function PlanView() {
     );
   }
 
-  const plan = resolvePlan(db, current, { byTime: true });
-  const showNumbers = !patient.hideNumbers;
+  // Versão publicada: os itens trazem a cópia do alimento, então não precisa do catálogo.
+  const plan = resolveMeals(new Map(), current.meals, { byTime: true });
+  const showNumbers = !home.data.hideNumbers;
 
   return (
     <>
@@ -34,7 +39,7 @@ export function PlanView() {
         <h1 className="type-h1 break-words">{current.title}</h1>
         {current.publishedAt && (
           <p className="type-body-lg text-text-secondary">
-            Publicado em <span className="tabular-nums">{fmtDateFull(current.publishedAt)}</span> por {nutritionist.name}
+            Publicado em <span className="tabular-nums">{fmtDateFull(current.publishedAt)}</span> por {nutritionistName}
           </p>
         )}
       </div>
@@ -43,7 +48,7 @@ export function PlanView() {
         <PatientMealCard key={m.meal.id} meal={m} showEstimate={showNumbers} />
       ))}
 
-      <NutritionistNote nutritionistName={nutritionist.name} firstName={nutriFirst} text={current.generalNotes} />
+      <NutritionistNote nutritionistName={nutritionistName} firstName={nutriFirst} text={current.generalNotes} />
 
       {showNumbers && <PlanEstimate title="Por dia, seu plano soma cerca de" sum={plan.totals} />}
     </>

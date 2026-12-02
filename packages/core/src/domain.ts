@@ -2,7 +2,8 @@
 // Datas com hora em ISO (toISOString); datas sem hora em "AAAA-MM-DD".
 // O banco usa enums em inglês; a tradução fica só nos mappers da API.
 import type { AccessStatus } from "./access";
-import type { Adherence } from "./adherence";
+import type { ActivityEntry, Adherence, AttentionEntry, DayStatus } from "./adherence";
+import type { PatientRow } from "./patient-list";
 import type { PlanGoalStatus, PlanSummary } from "./plan";
 
 export type NutrientKey = "kcal" | "proteinG" | "carbsG" | "fatG" | "fiberG";
@@ -365,8 +366,59 @@ export type InvitePreview = {
 export type PatientHome = {
   state: "sem-vinculo" | "bloqueado" | "ok";
   block?: { reason: "inativo" | "sem-aceite"; inviteToken: string | null };
+  patientName: string;
   nutritionistName: string;
   hideNumbers: boolean;
   plan: Plan | null;
   checkInsToday: CheckIn[];
+};
+
+/** Progresso do paciente no mês do calendário. */
+export type PatientProgress = {
+  /** Adesão dos últimos 30 dias. */
+  adherence30: Adherence;
+  /** Grade do mês (semanas de segunda a domingo). */
+  days: { date: string; status: DayStatus }[];
+  /** Semana atual, de segunda a domingo. */
+  week: { date: string; status: DayStatus }[];
+  /** Check-ins da grade e da semana atual, do mais antigo para o mais recente. */
+  checkIns: CheckIn[];
+  /** Já registrou alguma refeição (em qualquer data). */
+  hasCheckIns: boolean;
+};
+
+/** Perfil na área do paciente. Sem vínculo liberado: dados da conta e o aceite do cadastro. */
+export type PatientProfile = {
+  patientId: string | null;
+  name: string;
+  email: string;
+  hasPassword: boolean;
+  consents: Consent[];
+  nutritionist: Nutritionist | null;
+};
+
+/** Paciente como o Início mostra na lista de atenção. */
+export type DashboardPatient = Pick<PatientRow, "id" | "name" | "phone" | "active" | "invite">;
+
+/** Início do nutricionista: indicadores, atenção, rascunhos e atividade de hoje. */
+export type Dashboard = {
+  hasPatients: boolean;
+  hasActive: boolean;
+  stats: {
+    active: number;
+    newThisMonth: number;
+    /** Seguidas (segui + meia em parte) ÷ registradas, somando os ativos; null sem check-in. */
+    followedPct: number | null;
+    /** Registradas ÷ previstas, somando os ativos; null sem refeição prevista. */
+    coverage: number | null;
+    drafts: number;
+    /** Rascunhos de pacientes ainda sem plano publicado. */
+    firstPlanDrafts: number;
+    withoutCheckIn: number;
+    inactivityDays: number;
+  };
+  attention: (AttentionEntry<DashboardPatient> & { adherence7: Adherence })[];
+  /** Rascunhos de pacientes ativos, editados por último primeiro. */
+  drafts: { id: string; title: string; updatedAt: string; patientName: string }[];
+  today: ActivityEntry<{ id: string; name: string }, { id: string; patientId: string; firstOpenedAt: string | null }>[];
 };

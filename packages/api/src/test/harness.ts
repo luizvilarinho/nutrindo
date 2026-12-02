@@ -126,6 +126,35 @@ export async function linkPatient(
   }
 }
 
+/** Plano com duas refeições ("m1" café às 00:00 e "m2" almoço às 00:01), publicado por padrão há 3 dias. */
+export async function createPlan(
+  tx: Database,
+  patient: { id: string },
+  nutritionistId: string,
+  opts: { status?: "draft" | "published" | "archived"; publishedAt?: Date } = {},
+): Promise<{ id: string }> {
+  const status = opts.status ?? "published";
+  const [plan] = await tx
+    .insert(schema.plans)
+    .values({
+      patientId: patient.id,
+      nutritionistId,
+      title: "Plano",
+      status,
+      publishedAt: status === "draft" ? null : (opts.publishedAt ?? new Date(Date.now() - 3 * 86_400_000)),
+      archivedAt: status === "archived" ? new Date() : null,
+      content: {
+        generalNotes: "",
+        meals: [
+          { id: "m1", name: "Café da manhã", time: "00:00", items: [], notes: "", options: [] },
+          { id: "m2", name: "Almoço", time: "00:01", items: [], notes: "", options: [] },
+        ],
+      },
+    })
+    .returning({ id: schema.plans.id });
+  return plan!;
+}
+
 /** Caller com o contexto daquele usuário (null = anônimo). */
 export function callerFor(tx: Database, user: AuthUser | null) {
   return createCaller({ db: tx, user, appUrl: "http://127.0.0.1:3200", email: null });

@@ -38,7 +38,7 @@ Requer Node 22+, pnpm e Docker em execução.
    NEXT_PUBLIC_AUTH_GOOGLE_ENABLED=false
    ```
    O que cada variável faz está em `apps/web/.env.example`. `SUPABASE_SECRET_KEY` é privilegiada: só os scripts locais a leem, nunca vai para a Vercel nem ganha o prefixo `NEXT_PUBLIC_`.
-4. `pnpm db:migrate` cria as tabelas, `pnpm db:seed` importa a TACO (597 alimentos) com os nomes amigáveis e as medidas caseiras de referência, e `pnpm db:seed:dev` cria as contas e o cenário de demonstração (veja "Contas de teste").
+4. `pnpm db:migrate` cria as tabelas, `pnpm db:seed` importa a TACO (597 alimentos) com os nomes amigáveis e as medidas caseiras de referência, e `pnpm db:seed:dev` cria as contas e o cenário de teste (veja "Contas de teste").
 5. `pnpm build` e depois `pnpm --filter @nutrindo/web start -p 3200`; abra http://127.0.0.1:3200
 
 Use sempre `127.0.0.1` (não `localhost`): o `site_url` do Auth local usa esse host e o cookie da sessão não acompanha a troca de host.
@@ -73,7 +73,7 @@ Senha de todas as contas: `nutrindo-local-2026`
 | Paciente (Tiago) | `tiago@nutrindo.test` | Vínculo aceito, sem plano |
 | Paciente sem nutricionista | `paciente@nutrindo.test` | Conta de paciente sem vínculo |
 
-Os demais pacientes da principal não têm conta (e-mails `@exemplo.test`, que não existem). Convite de demonstração pendente (Beatriz, atendimento remoto): http://127.0.0.1:3200/convite/demo-beatriz — para aceitar, crie a conta com `beatriz@nutrindo.test` (o próximo `pnpm db:seed:dev` apaga essa conta).
+Os demais pacientes da principal não têm conta (e-mails `@exemplo.test`, que não existem). Convite pendente de teste (Beatriz, atendimento remoto): http://127.0.0.1:3200/convite/demo-beatriz — para aceitar, crie a conta com `beatriz@nutrindo.test` (o próximo `pnpm db:seed:dev` apaga essa conta).
 
 Essas credenciais valem só para o banco local. Não as use em produção nem as copie para issues ou relatórios.
 
@@ -120,7 +120,7 @@ O SMTP embutido do Supabase limita a 2 e-mails por hora e não serve para o pilo
 | `pnpm db:migrate` | Aplica migrations no banco (usa `DIRECT_URL`) |
 | `pnpm db:studio` | Abre o Drizzle Studio |
 | `pnpm db:seed` | Importa a TACO na tabela `foods` e as medidas caseiras de referência (idempotente; produção e local) |
-| `pnpm db:seed:dev` | Recria as contas de teste e o cenário de demonstração (só no Supabase local) |
+| `pnpm db:seed:dev` | Recria as contas e o cenário de teste (só no Supabase local) |
 | `pnpm supabase:start` | Sobe o Supabase local no Docker |
 | `pnpm supabase:stop` | Desliga o Supabase local |
 | `pnpm supabase:status` | Mostra URLs e chaves do Supabase local |

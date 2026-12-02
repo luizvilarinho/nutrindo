@@ -13,12 +13,14 @@ import { Badge } from "@/components/ui/badge";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
+import { ErrorState } from "@/components/ui/error-state";
+import { PageSkeleton } from "@/components/ui/skeleton";
+import { useDashboard } from "@/lib/api/follow-up";
+import { useViewer } from "@/lib/api/viewer";
 import { cn } from "@/lib/cn";
 import { daysSince, firstName, fmtDateLong, fmtDateShort, fmtNumber, fmtPercent, fmtTime, greeting, plural } from "@/lib/format";
-import { adherence, attentionList, getPatient, planSummary, todayActivity } from "@/lib/mock/selectors";
-import { useDb } from "@/lib/mock/store";
-import type { MockDb } from "@/lib/mock/types";
 import { whatsappUrl } from "@/lib/whatsapp";
+import type { Dashboard as DashboardData } from "@nutrindo/core";
 
 const ATTENTION_LIMIT = 5;
 const DRAFTS_LIMIT = 5;
@@ -48,43 +50,17 @@ function StatCard({ label, value, caption, href, warn = false, title }: StatCard
   );
 }
 
-function Stats({ db }: { db: MockDb }) {
-  const now = new Date();
-  const active = db.patients.filter((p) => p.active);
-  const newThisMonth = active.filter((p) => {
-    const d = new Date(p.createdAt);
-    return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth();
-  }).length;
-
-  // Soma de todos os pacientes ativos: registro = registradas ÷ previstas; seguidas = (segui + 0,5 × em parte) ÷ registradas.
-  let followed = 0;
-  let checkIns = 0;
-  let registered = 0;
-  let expected = 0;
-  for (const p of active) {
-    const a = adherence(db, p.id, 7, now);
-    followed += a.followed + 0.5 * a.partial;
-    checkIns += a.checkIns;
-    if (a.expected) {
-      registered += Math.min(a.checkIns, a.expected);
-      expected += a.expected;
-    }
-  }
-  const avg = checkIns ? (followed / checkIns) * 100 : null;
-  const coverage = expected ? (registered / expected) * 100 : null;
-
-  const drafts = db.plans.filter((p) => p.status === "rascunho" && getPatient(db, p.patientId)?.active);
-  const firstPlans = drafts.filter((d) => planSummary(db, d.patientId).current === null).length;
-
-  const days = db.settings.inactivityDays;
-  const withoutCheckIn = attentionList(db, now).filter((e) => e.reason === "sem-checkin").length;
+function Stats({ data }: { data: DashboardData }) {
+  // Calculado na API, somando os pacientes ativos (adesão de 7 dias).
+  const { active: activeCount, newThisMonth, followedPct: avg, coverage, drafts: draftCount, firstPlanDrafts: firstPlans, withoutCheckIn } = data.stats;
+  const days = data.stats.inactivityDays;
 
   return (
     <section aria-label="Resumo" className="grid grid-cols-2 gap-4 sm:gap-6 lg:grid-cols-4">
       <StatCard
         href="/pacientes"
         label="Pacientes ativos"
-        value={fmtNumber(active.length)}
+        value={fmtNumber(activeCount)}
         caption={newThisMonth === 0 ? "nenhum novo este mês" : plural(newThisMonth, "novo este mês", "novos este mês")}
       />
       <StatCard
@@ -101,7 +77,7 @@ function Stats({ db }: { db: MockDb }) {
       <StatCard
         href="/pacientes?plano=rascunho"
         label="Planos em rascunho"
-        value={fmtNumber(drafts.length)}
+        value={fmtNumber(draftCount)}
         caption={firstPlans === 0 ? "em edição" : plural(firstPlans, "para paciente ainda sem plano", "para pacientes ainda sem plano")}
       />
       <StatCard
@@ -115,8 +91,8 @@ function Stats({ db }: { db: MockDb }) {
   );
 }
 
-function Attention({ db }: { db: MockDb }) {
-  const entries = attentionList(db);
+function Attention({ data, nutritionistName }: { data: DashboardData; nutritionistName: string }) {
+  const entries = data.attention;
   const shown = entries.slice(0, ATTENTION_LIMIT);
   return (
     <Card padding="flush" aria-labelledby="atencao">
@@ -138,7 +114,7 @@ function Attention({ db }: { db: MockDb }) {
       ) : (
         <ul className="border-t border-border">
           {shown.map((entry) => {
-            const { line, badge } = attentionDetail(entry, adherence(db, entry.patient.id, 7));
+            const { line, badge } = attentionDetail(entry, entry.adherence7);
             return (
               <li key={entry.patient.id} className="flex items-center gap-2 border-b border-border pr-4 last:border-b-0 sm:pr-6">
                 <Link
@@ -156,7 +132,7 @@ function Attention({ db }: { db: MockDb }) {
                   <ChevronRight aria-hidden="true" className="hidden size-6 shrink-0 text-text-tertiary sm:block" strokeWidth={1.5} />
                 </Link>
                 <a
-                  href={whatsappUrl(entry.patient.phone, attentionMessage(entry, db.nutritionist.name))}
+                  href={whatsappUrl(entry.patient.phone, attentionMessage(entry, nutritionistName))}
                   target="_blank"
                   rel="noreferrer"
                   aria-label={`Mandar mensagem para ${entry.patient.name} no WhatsApp`}
@@ -174,10 +150,8 @@ function Attention({ db }: { db: MockDb }) {
   );
 }
 
-function Drafts({ db }: { db: MockDb }) {
-  const drafts = db.plans
-    .filter((p) => p.status === "rascunho" && getPatient(db, p.patientId)?.active)
-    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+function Drafts({ data }: { data: DashboardData }) {
+  const drafts = data.drafts;
   return (
     <Card aria-labelledby="rascunhos">
       <CardHeader id="rascunhos" title="Rascunhos" action={drafts.length > 0 && <Badge tone="neutral">{fmtNumber(drafts.length)}</Badge>} />
@@ -186,7 +160,7 @@ function Drafts({ db }: { db: MockDb }) {
       ) : (
         <ul className="-mx-2 flex flex-col">
           {drafts.slice(0, DRAFTS_LIMIT).map((plan) => {
-            const name = getPatient(db, plan.patientId)?.name ?? "";
+            const name = plan.patientName;
             return (
               <li key={plan.id}>
                 <Link
@@ -217,8 +191,8 @@ function Drafts({ db }: { db: MockDb }) {
   );
 }
 
-function Activity({ db }: { db: MockDb }) {
-  const entries = todayActivity(db);
+function Activity({ data }: { data: DashboardData }) {
+  const entries = data.today;
   const hidden = entries.length - ACTIVITY_LIMIT;
   return (
     <Card aria-labelledby="atividade">
@@ -258,11 +232,22 @@ function Activity({ db }: { db: MockDb }) {
 
 /** Início do nutricionista: indicadores, quem precisa de atenção, rascunhos e atividade de hoje. */
 export function Dashboard() {
-  const db = useDb();
+  const query = useDashboard();
+  const nutritionistName = useViewer().data?.nutritionist?.name ?? "";
   const [newPlanOpen, setNewPlanOpen] = useState(false);
-  const nutriFirst = firstName(db.nutritionist.name);
-  const hasPatients = db.patients.length > 0;
-  const hasActive = db.patients.some((p) => p.active);
+
+  if (query.isPending) return <PageSkeleton />;
+  if (query.isError) {
+    return (
+      <PageContainer>
+        <ErrorState onRetry={() => query.refetch()} />
+      </PageContainer>
+    );
+  }
+
+  const data = query.data;
+  const nutriFirst = firstName(nutritionistName);
+  const { hasPatients, hasActive } = data;
 
   return (
     <PageContainer>
@@ -287,12 +272,12 @@ export function Dashboard() {
 
       {hasPatients ? (
         <>
-          <Stats db={db} />
+          <Stats data={data} />
           <div className="grid items-start gap-4 sm:gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-            <Attention db={db} />
+            <Attention data={data} nutritionistName={nutritionistName} />
             <div className="flex min-w-0 flex-col gap-4 sm:gap-6">
-              <Drafts db={db} />
-              <Activity db={db} />
+              <Drafts data={data} />
+              <Activity data={data} />
             </div>
           </div>
         </>
