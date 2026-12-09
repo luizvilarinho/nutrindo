@@ -1,12 +1,60 @@
 <!doctype html>
 <html lang="pt-BR">
-  <body style="font-family: sans-serif; line-height: 1.5">
-    <h2>Confirme seu e-mail</h2>
-    <p>Toque no botão para confirmar seu cadastro no Nutrindo:</p>
-    <p>
-      <a href="{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email"><strong>Confirmar e-mail</strong></a>
-    </p>
-    <p>Ou digite o código <strong>{{ .Token }}</strong> na tela do cadastro.</p>
-    <p>Vale por 15 minutos. Se não foi você, ignore este e-mail.</p>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Nutrindo: Confirme seu endereço de e-mail</title>
+  </head>
+  {{- /* O texto muda pelo papel do cadastro (user_metadata.signup.area). Sem o papel (ex.: Google) ou com outro valor, vale o do paciente.
+         O teste do tipo evita erro no template quando `signup` não é um objeto (metadado montado à mão). */ -}}
+  {{- $nutri := false -}}
+  {{- with .Data.signup -}}{{- if eq (printf "%T" .) "map[string]interface {}" -}}{{- if eq (printf "%v" .area) "nutritionist" -}}{{- $nutri = true -}}{{- end -}}{{- end -}}{{- end }}
+  <body style="margin: 0; padding: 0; background-color: #fafdf7">
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #fafdf7">
+      <tr>
+        <td align="center" style="padding: 32px 16px">
+          <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width: 560px">
+            <tr>
+              <td style="padding: 0 0 24px 0; font-family: Georgia, 'Times New Roman', serif; font-size: 28px; line-height: 32px; font-weight: bold; color: #4c8567">
+                Nutrindo
+              </td>
+            </tr>
+            <tr>
+              <td style="background-color: #ffffff; border: 1px solid #d5ddd6; border-radius: 8px; padding: 32px 24px; font-family: Arial, Helvetica, sans-serif; font-size: 16px; line-height: 24px; color: #2c3c3b">
+                <h1 style="margin: 0 0 16px 0; font-family: Georgia, 'Times New Roman', serif; font-size: 24px; line-height: 32px; font-weight: normal; color: #2c3c3b">Bem-vindo(a) ao Nutrindo!</h1>
+                {{- if $nutri }}
+                <p style="margin: 0 0 24px 0">Que bom ter você com a gente. Confirme seu e-mail para ativar sua conta e começar a organizar seus atendimentos.</p>
+                {{- else }}
+                <p style="margin: 0 0 24px 0">Aqui você poderá acompanhar seu plano alimentar pelo app. Falta só um passo: confirme seu e-mail clicando no botão abaixo.</p>
+                {{- end }}
+                <table role="presentation" cellpadding="0" cellspacing="0" border="0">
+                  <tr>
+                    <td align="center" bgcolor="#3d7357" style="border-radius: 4px">
+                      <a href="{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=email" style="display: inline-block; padding: 12px 24px; font-family: Arial, Helvetica, sans-serif; font-size: 16px; line-height: 24px; font-weight: bold; color: #ffffff; text-decoration: none; border-radius: 4px">Confirmar meu e-mail</a>
+                    </td>
+                  </tr>
+                </table>
+                <p style="margin: 12px 0 24px 0; font-size: 14px; line-height: 20px; color: #5b6763">Ou digite o código <strong style="color: #2c3c3b; letter-spacing: 1px">{{ .Token }}</strong> na tela do cadastro.</p>
+                {{- if $nutri }}
+                <p style="margin: 0 0 8px 0">Com o Nutrindo, você pode:</p>
+                <p style="margin: 0 0 4px 0">📋 Gerenciar seus pacientes e acompanhar a evolução de cada um</p>
+                <p style="margin: 0 0 4px 0">🥗 Montar dietas com contagem automática de calorias</p>
+                <p style="margin: 0 0 4px 0">📊 Usar a Tabela TACO integrada e cadastrar seus próprios alimentos</p>
+                <p style="margin: 0 0 24px 0">💊 Incluir a prescrição de suplementos <span style="display: inline-block; margin-left: 4px; padding: 0 8px; background-color: #e9f493; border-radius: 4px; font-size: 12px; line-height: 20px; color: #2c3c3b; white-space: nowrap; vertical-align: middle">Em breve</span></p>
+                <p style="margin: 0 0 24px 0; padding: 12px 16px; background-color: #eef8f2; border-radius: 4px; color: #224e38">Comece grátis: você pode atender até 10 pacientes sem custo nenhum.</p>
+                {{- else }}
+                <p style="margin: 0 0 8px 0">Depois disso, você terá acesso a:</p>
+                <p style="margin: 0 0 4px 0">✅ Sua dieta sempre à mão</p>
+                <p style="margin: 0 0 4px 0">🔄 Lista de substituições para variar o cardápio</p>
+                <p style="margin: 0 0 24px 0">🛒 Lista de supermercado pronta para cada período <span style="display: inline-block; margin-left: 4px; padding: 0 8px; background-color: #e9f493; border-radius: 4px; font-size: 12px; line-height: 20px; color: #2c3c3b; white-space: nowrap; vertical-align: middle">Em breve</span></p>
+                {{- end }}
+                <p style="margin: 0 0 24px 0; font-size: 14px; line-height: 20px; color: #5b6763">Se você não se cadastrou no Nutrindo, pode ignorar este e-mail com tranquilidade.</p>
+                <p style="margin: 0">{{ if $nutri }}Bons atendimentos!{{ else }}Bons hábitos começam aqui!{{ end }}<br />Equipe Nutrindo</p>
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
   </body>
 </html>

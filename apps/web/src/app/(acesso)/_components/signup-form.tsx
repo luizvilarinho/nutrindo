@@ -7,6 +7,7 @@ import { z } from "zod";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Select } from "@/components/ui/input";
+import { Segmented } from "@/components/ui/segmented";
 import { maskEmail } from "@/lib/format";
 import { rememberNext, rememberSignupArea } from "@/lib/auth/next-path";
 import { createClient } from "@/lib/supabase/client";
@@ -42,11 +43,29 @@ const EMPTY = {
   acceptTerms: false,
 };
 
-/** Cadastro aberto: começa como paciente; "Sou nutricionista" (`?papel=nutricionista`) acrescenta CRN e telefone. */
+type Area = "nutritionist" | "patient";
+
+const AREA_OPTIONS: { value: Area; label: string }[] = [
+  { value: "nutritionist", label: "Nutricionista" },
+  { value: "patient", label: "Paciente" },
+];
+
+/**
+ * Aba inicial: `?papel=` manda; sem ele, quem vem de um convite (`next=/convite/...`) é paciente
+ * e o resto abre como nutricionista.
+ */
+function initialArea(papel: string | null, next: string | null): Area {
+  if (papel === "nutricionista") return "nutritionist";
+  if (papel === "paciente") return "patient";
+  return next?.startsWith("/convite/") ? "patient" : "nutritionist";
+}
+
+/** Cadastro aberto, com abas Nutricionista | Paciente; a de nutricionista acrescenta CRN e telefone. */
 export function SignUpForm() {
   const searchParams = useSearchParams();
-  const isNutritionist = searchParams.get("papel") === "nutricionista";
   const next = searchParams.get("next");
+  const [area, setArea] = useState<Area>(() => initialArea(searchParams.get("papel"), next));
+  const isNutritionist = area === "nutritionist";
   const schema = isNutritionist ? signUpSchema : patientSignUpSchema;
 
   const [values, setValues] = useState(EMPTY);
@@ -58,6 +77,14 @@ export function SignUpForm() {
 
   const set = <K extends keyof typeof EMPTY>(key: K, value: (typeof EMPTY)[K]) => {
     setValues((v) => ({ ...v, [key]: value }));
+    setAuthError(null);
+  };
+
+  // Nome, e-mail, senha e aceite seguem para a outra aba; telefone e CRN, que só o nutricionista tem, são descartados.
+  const changeArea = (value: Area) => {
+    setArea(value);
+    setValues((v) => ({ ...v, phone: "", crnRegion: "", crnNumber: "" }));
+    setSubmitted(false);
     setAuthError(null);
   };
 
@@ -118,6 +145,7 @@ export function SignUpForm() {
   return (
     <>
       <InAppNotice />
+      <Segmented label="Tipo de conta" options={AREA_OPTIONS} value={area} onChange={changeArea} full />
       <div className="flex flex-col gap-2">
         <h1 className="type-h2">{isNutritionist ? "Criar conta de nutricionista" : "Criar conta"}</h1>
         <p className="type-body-sm text-text-secondary">
@@ -193,22 +221,11 @@ export function SignUpForm() {
           }}
         />
       </form>
-      <div className="flex flex-col gap-2 border-t border-border pt-4 type-body-sm text-text-secondary">
-        {isNutritionist ? (
-          <Link href={withNext("/cadastro", next)} className={TEXT_LINK}>
-            Sou paciente
-          </Link>
-        ) : (
-          <Link href={withNext("/cadastro?papel=nutricionista", next)} className={TEXT_LINK}>
-            Sou nutricionista
-          </Link>
-        )}
-        <div className="flex flex-wrap items-center gap-x-2">
-          Já tem conta?
-          <Link href={withNext("/entrar", next)} className={TEXT_LINK}>
-            Entrar
-          </Link>
-        </div>
+      <div className="flex flex-wrap items-center gap-x-2 border-t border-border pt-4 type-body-sm text-text-secondary">
+        Já tem conta?
+        <Link href={withNext("/entrar", next)} className={TEXT_LINK}>
+          Entrar
+        </Link>
       </div>
     </>
   );

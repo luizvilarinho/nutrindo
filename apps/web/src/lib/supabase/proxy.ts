@@ -5,8 +5,8 @@ import { publicEnv } from "@/env";
 
 /** Caminhos que exigem sessão: as duas áreas, o onboarding e a decisão de destino. */
 const PROTECTED = [...AREA_PREFIXES.nutritionist, ...AREA_PREFIXES.patient, "/boas-vindas", "/continuar"];
-/** Telas de entrada: quem já entrou segue para `/continuar`. */
-const AUTH_ONLY = ["/entrar", "/cadastro"];
+/** Landing (`/`, só o caminho exato) e telas de entrada: quem já entrou segue para `/continuar`. */
+const AUTH_ONLY = ["/", "/entrar", "/cadastro"];
 
 const matches = (path: string, prefixes: string[]) => prefixes.some((p) => path === p || path.startsWith(`${p}/`));
 

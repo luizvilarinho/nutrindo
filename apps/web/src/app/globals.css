@@ -1,19 +1,21 @@
 @import "tailwindcss";
 
-/* Tokens do DESIGN.md v0.2. O espaçamento usa a escala padrão de 4px do Tailwind
+/* Tokens do DESIGN.md v0.3. O espaçamento usa a escala padrão de 4px do Tailwind
    com passos pares (2 = 8px, 4 = 16px, 6 = 24px...), o que mantém o grid de 8px. */
 @theme {
   /* verde */
-  --color-green-50: #f3f7ee;
-  --color-green-100: #e1ecd6;
-  --color-green-200: #c8dab4;
-  --color-green-300: #a6c08a;
-  --color-green-400: #84a266;
-  --color-green-500: #698953;
-  --color-green-600: #557042;
-  --color-green-700: #4a6339;
-  --color-green-800: #3a4e2d;
-  --color-green-900: #2b3a22;
+  --color-green-50: #eef8f2;
+  --color-green-100: #d9eee1;
+  --color-green-200: #bcdcc9;
+  --color-green-300: #97c2a9;
+  --color-green-400: #70a387;
+  --color-green-500: #4c8567;
+  --color-green-600: #3d7357;
+  --color-green-700: #316349;
+  --color-green-800: #224e38;
+  --color-green-900: #123726;
+  /* nome do logo (o verde da maçã é o green-500) */
+  --color-logo-ink: #152417;
 
   /* neutro esverdeado */
   --color-neutral-0: #ffffff;
@@ -51,7 +53,7 @@
   --color-fat: #b38820;
   --color-fat-bg: #f2dc9c;
   --color-fat-text: #5e4307;
-  --color-fiber: #698953;
+  --color-fiber: var(--color-green-500);
 
   /* semânticos */
   --color-bg: var(--color-neutral-25);

@@ -295,7 +295,7 @@
           "content_path": "./supabase/templates/magic_link.html"
         },
         "confirmation": {
-          "subject": "Confirme seu e-mail no Nutrindo",
+          "subject": "Nutrindo: Confirme seu endereço de e-mail",
           "content_path": "./supabase/templates/confirmation.html"
         },
         "recovery": {

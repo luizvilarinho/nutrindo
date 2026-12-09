@@ -179,7 +179,7 @@ function InviteWelcome({ preview, next }: { preview: InvitePreview; next: string
           : "Para aceitar, crie a sua conta ou entre com o e-mail que você já usa no Nutrindo."}
       </p>
       <div className="flex flex-col gap-2">
-        <Link href={`/cadastro${query}`} onClick={() => rememberNext(next)} className={buttonClasses("primary")}>
+        <Link href={`/cadastro${query}&papel=paciente`} onClick={() => rememberNext(next)} className={buttonClasses("primary")}>
           Criar conta
         </Link>
         <Link href={`/entrar${query}`} onClick={() => rememberNext(next)} className={buttonClasses("secondary")}>

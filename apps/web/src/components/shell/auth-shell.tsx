@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { cn } from "@/lib/cn";
-import { Logo } from "../domain/logo";
+import { LogoFull } from "../domain/logo";
 import { SkipLink } from "./skip-link";
 
 /**
@@ -13,7 +13,7 @@ export function AuthShell({ children, width = "default" }: { children: ReactNode
     <div className="flex min-h-dvh flex-col items-center px-4 py-8 sm:py-16">
       <SkipLink />
       <Link href="/" aria-label="Nutrindo, página inicial" className="mb-8">
-        <Logo />
+        <LogoFull />
       </Link>
       <main
         id="conteudo"
