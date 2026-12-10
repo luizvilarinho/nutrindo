@@ -76,6 +76,11 @@ const PATIENT_ITEMS: { icon: LucideIcon; text: string; soon?: boolean }[] = [
   { icon: ShoppingCart, text: "Lista de supermercado pronta para cada período", soon: true },
 ];
 
+const LEGAL_LINKS = [
+  { href: "/privacidade", label: "Política de privacidade" },
+  { href: "/termos", label: "Termos de uso" },
+];
+
 /** Landing pública. Quem já entrou nem chega aqui: o proxy leva para a sua área. */
 export default function Home() {
   const freePatients = getPlan("inicial").maxPatients;
@@ -201,6 +206,17 @@ export default function Home() {
         <div className={`${CONTAINER} flex flex-col items-center gap-2 py-8 text-center`}>
           <LogoMark className="size-6" />
           <p className="type-body-sm text-text-secondary">Nutrindo: nutrição que acompanha você e o seu paciente.</p>
+          <nav aria-label="Links legais">
+            <ul className="flex flex-wrap justify-center gap-x-6">
+              {LEGAL_LINKS.map(({ href, label }) => (
+                <li key={href}>
+                  <Link href={href} className="inline-block py-2 type-body-sm font-medium text-primary underline-offset-4 hover:underline">
+                    {label}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </nav>
         </div>
       </footer>
     </div>
