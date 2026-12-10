@@ -49,6 +49,8 @@ export function useAcceptInvite() {
         Promise.all([
           queryClient.invalidateQueries({ queryKey: trpc.viewer.pathKey() }),
           queryClient.invalidateQueries({ queryKey: trpc.invites.pathKey() }),
+          // O nutricionista pode ter aberto a área do paciente vazia antes de aceitar o próprio convite.
+          queryClient.invalidateQueries({ queryKey: trpc.patientArea.pathKey() }),
         ]),
     }),
   );

@@ -5,8 +5,9 @@ import { useSignOut, useViewer } from "@/lib/api/viewer";
 import { PLAN_SECTION_HREF } from "@/lib/billing/plans";
 import { Avatar } from "../ui/avatar";
 import { Menu } from "../ui/menu";
+import { PATIENT_AREA_NAV } from "./nav-config";
 
-/** Avatar + nome + CRN no rodapé da barra lateral, com menu (Configurações e Sair). */
+/** Avatar + nome + CRN no rodapé da barra lateral, com menu (Configurações, Meu plano, Área do paciente e Sair). */
 export function UserMenu() {
   const nutritionist = useViewer().data?.nutritionist;
   const signOut = useSignOut();
@@ -33,6 +34,7 @@ export function UserMenu() {
       items={[
         { label: "Configurações", href: "/configuracoes", icon: Settings },
         { label: "Meu plano", href: PLAN_SECTION_HREF, icon: CreditCard },
+        { label: PATIENT_AREA_NAV.label, href: PATIENT_AREA_NAV.href, icon: PATIENT_AREA_NAV.icon },
         {
           label: "Sair",
           icon: LogOut,

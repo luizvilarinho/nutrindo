@@ -42,7 +42,7 @@ export async function PatientGate({ children }: { children: ReactNode }) {
     return (
       <AreaBlocked
         title="Esta área é para pacientes"
-        text="Sua conta é de nutricionista. O plano dos pacientes aparece no seu painel."
+        text="Sua conta ainda não tem a área do paciente."
         home={viewer.areas.includes("nutritionist") ? { href: "/inicio", label: "Ir para a área do nutricionista" } : null}
       />
     );
@@ -51,9 +51,11 @@ export async function PatientGate({ children }: { children: ReactNode }) {
   const links = viewer.patientLinks;
   if (links.length === 0 || links.some(canEnterPatientArea)) return children;
 
+  // Nutricionista com o vínculo bloqueado continua com a volta ao painel.
+  const panel = viewer.areas.includes("nutritionist") ? { href: "/inicio", label: "Ir para a área do nutricionista" } : null;
   const link = links[0]!;
   if (!link.active) {
-    return <AreaBlocked title="Seu acesso está pausado" text="Fale com quem acompanha você para voltar a ver o plano." />;
+    return <AreaBlocked title="Seu acesso está pausado" text="Fale com quem acompanha você para voltar a ver o plano." home={panel} />;
   }
   return (
     <AreaBlocked
@@ -64,6 +66,7 @@ export async function PatientGate({ children }: { children: ReactNode }) {
           : "Antes de ver o plano, você precisa aceitar o convite. Peça um novo convite a quem acompanha você."
       }
       inviteToken={link.inviteToken}
+      home={panel}
     />
   );
 }

@@ -8,6 +8,8 @@ import {
   closeTestDb,
   createNutritionist,
   createPatient,
+  createPlan,
+  createProfile,
   createUser,
   hasDb,
   linkPatient,
@@ -60,7 +62,7 @@ describe.skipIf(!hasDb)("viewer", () => {
     withRollback(async (tx) => {
       const user = await createUser(tx);
       const viewer = await callerFor(tx, user).viewer.completeOnboarding(NUTRI_INPUT);
-      expect(viewer.areas).toEqual(["nutritionist"]);
+      expect(viewer.areas).toEqual(["nutritionist", "patient"]);
       expect(viewer.nutritionist).toEqual({
         name: "Ana Souza",
         email: user.email,
@@ -125,6 +127,54 @@ describe.skipIf(!hasDb)("viewer", () => {
           inviteToken: expect.any(String),
         },
       ]);
+    }));
+
+  it("nutricionista sem vínculo tem a área do paciente vazia, sem acesso às procedures de paciente", () =>
+    withRollback(async (tx) => {
+      const nutri = await createNutritionist(tx);
+      const caller = callerFor(tx, nutri);
+      const viewer = await caller.viewer.me();
+      expect(viewer.areas).toEqual(["nutritionist", "patient"]);
+      expect(viewer.patientLinks).toEqual([]);
+      expect((await caller.patientArea.home()).state).toBe("sem-vinculo");
+      expect((await caller.patientArea.profile()).patientId).toBeNull();
+      await expect(caller.patientArea.progress({ month: "2026-01" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    }));
+
+  it("nutricionista paciente de outro: cada área mostra só os próprios dados", () =>
+    withRollback(async (tx) => {
+      const a = await createNutritionist(tx, { fullName: "Ana Nutri" });
+      const b = await createNutritionist(tx, { fullName: "Bia Nutri" });
+      await createPatient(tx, a.id, { name: "Paciente da Ana" });
+      const asPatientOfB = await createPatient(tx, b.id, { name: "Ana Nutri" });
+      await linkPatient(tx, asPatientOfB, a);
+      const plan = await createPlan(tx, asPatientOfB, b.id);
+
+      const caller = callerFor(tx, a);
+      const home = await caller.patientArea.home();
+      expect(home).toMatchObject({ state: "ok", nutritionistName: "Bia Nutri" });
+      expect(home.plan?.id).toBe(plan.id);
+      const list = await caller.patients.list({ situation: "todos" });
+      expect(list.rows.map((r) => r.name)).toEqual(["Paciente da Ana"]);
+    }));
+
+  it("paciente comum, com ou sem vínculo, só tem a área do paciente e não chama procedure de nutricionista", () =>
+    withRollback(async (tx) => {
+      const nutri = await createNutritionist(tx);
+      const alone = await createUser(tx);
+      await createProfile(tx, alone, { defaultArea: "patient" });
+      const linked = await createUser(tx);
+      await createProfile(tx, linked, { defaultArea: "patient" });
+      await linkPatient(tx, await createPatient(tx, nutri.id), linked);
+
+      for (const user of [alone, linked]) {
+        const caller = callerFor(tx, user);
+        const viewer = await caller.viewer.me();
+        expect(viewer.areas).toEqual(["patient"]);
+        expect(viewer.nutritionist).toBeNull();
+        await expect(caller.patients.count()).rejects.toMatchObject({ code: "FORBIDDEN" });
+        await expect(caller.settings.get()).rejects.toMatchObject({ code: "FORBIDDEN" });
+      }
     }));
 
   it("vínculo sem TCLE aparece com o consentimento que falta", () =>

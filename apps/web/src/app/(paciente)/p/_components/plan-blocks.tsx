@@ -1,12 +1,13 @@
-import { LogOut } from "lucide-react";
+import { LogOut, UserPlus } from "lucide-react";
+import Link from "next/link";
 import { useId, useState } from "react";
 import { MacroLabel } from "@/components/domain/macro-label";
 import { Avatar } from "@/components/ui/avatar";
-import { Button } from "@/components/ui/button";
+import { Button, buttonClasses } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useSignOut } from "@/lib/api/viewer";
+import { useSignOut, useViewer } from "@/lib/api/viewer";
 import { fmtGrams, fmtKcal } from "@/lib/format";
 import type { NutrientSum } from "@nutrindo/core";
 
@@ -25,17 +26,40 @@ export function PatientPageSkeleton() {
 
 /**
  * Conta de paciente ainda sem nutricionista (cadastro próprio, sem convite aceito).
- * `withSignOut`: só em Hoje; em Plano e Progresso o estado aparece sem repetir o "Sair".
+ * `withActions`: só em Hoje; em Plano e Progresso o estado aparece sem repetir as ações ("Sair" ou "Cadastrar-me como paciente").
+ * Nutricionista sem vínculo: explica o convite e como se cadastrar como paciente no próprio painel.
  */
-export function NoLinkState({ withSignOut = false }: { withSignOut?: boolean }) {
+export function NoLinkState({ withActions = false }: { withActions?: boolean }) {
   const signOut = useSignOut();
+  const viewer = useViewer().data;
   const [leaving, setLeaving] = useState(false);
+  if (viewer?.areas.includes("nutritionist")) {
+    return (
+      <EmptyState
+        title="Você ainda não tem um plano"
+        description={
+          <>
+            Quem acompanha você envia o convite para <span className="font-medium text-text [overflow-wrap:anywhere]">{viewer.email}</span>; ao aceitar, seu
+            plano aparece aqui. Para ser seu próprio paciente, cadastre-se como paciente no seu painel com este e-mail e aceite o convite.
+          </>
+        }
+        actions={
+          withActions && (
+            <Link href="/pacientes/novo" className={buttonClasses("secondary")}>
+              <UserPlus aria-hidden="true" className="size-4" />
+              Cadastrar-me como paciente
+            </Link>
+          )
+        }
+      />
+    );
+  }
   return (
     <EmptyState
       title="Você ainda não tem um plano"
       description="Peça ao seu nutricionista o link do convite. Ele chega por e-mail ou WhatsApp; ao abrir, seu plano aparece aqui."
       actions={
-        withSignOut && (
+        withActions && (
           <Button
             variant="secondary"
             disabled={leaving}

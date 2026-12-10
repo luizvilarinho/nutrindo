@@ -61,7 +61,8 @@ export async function loadViewer(db: DbExecutor, user: { id: string; email: stri
   const profile = row?.profile ?? null;
   const areas: AppArea[] = [];
   if (row?.nutritionist) areas.push("nutritionist");
-  if (profile?.defaultArea === "patient" || links.length > 0) areas.push("patient");
+  // Todo nutricionista também tem a área do paciente (sem vínculo, ela mostra o estado vazio).
+  if (row?.nutritionist || profile?.defaultArea === "patient" || links.length > 0) areas.push("patient");
 
   return {
     userId: user.id,

@@ -50,6 +50,50 @@ const AREA_OPTIONS: { value: Area; label: string }[] = [
   { value: "patient", label: "Paciente" },
 ];
 
+/** Erros de envio de e-mail do Auth com mensagem própria; os demais ficam com a genérica (`fallback`). */
+function sendErrorMessage(code: string | undefined, fallback: string): string {
+  if (code === "over_email_send_rate_limit") return "Muitos envios agora. Tente de novo em alguns minutos.";
+  if (code === "email_address_not_authorized") return "O envio de e-mails está indisponível no momento. Tente de novo mais tarde.";
+  return fallback;
+}
+
+/**
+ * Aviso fixo do "confira seu e-mail", igual para qualquer e-mail (o Supabase não envia nada a quem já
+ * tem conta, e a tela não revela quem tem). "Esqueci minha senha" pede o link de senha nova para o
+ * e-mail digitado uma única vez, com a mesma resposta da tela de recuperar acesso. O erro é ignorado:
+ * o Auth só devolve erro de envio (limite, envio bloqueado) para e-mail com conta, e mostrá-lo revelaria a conta.
+ */
+function ExistingAccountNotice({ email, next }: { email: string; next: string | null }) {
+  const [sending, setSending] = useState(false);
+  const [sent, setSent] = useState(false);
+
+  const recover = async () => {
+    setSending(true);
+    await createClient().auth.resetPasswordForEmail(email);
+    setSending(false);
+    setSent(true);
+  };
+
+  return (
+    <Alert tone="info" title="Já tem conta com este e-mail?">
+      <div className="flex flex-col gap-2">
+        <p>Nesse caso, nenhum código novo é enviado. Entre na sua conta ou crie uma senha nova.</p>
+        <div className="flex flex-wrap items-center gap-x-4">
+          <Link href={withNext("/entrar", next)} className={TEXT_LINK}>
+            Entrar
+          </Link>
+          <button type="button" onClick={recover} disabled={sending || sent} className={TEXT_LINK}>
+            {sending ? "Enviando…" : "Esqueci minha senha"}
+          </button>
+        </div>
+        <p role="status">
+          {sent && "Se houver uma conta com este e-mail, enviamos um link para criar uma senha nova. Ele vale por 15 minutos."}
+        </p>
+      </div>
+    </Alert>
+  );
+}
+
 /**
  * Aba inicial: `?papel=` manda; sem ele, quem vem de um convite (`next=/convite/...`) é paciente
  * e o resto abre como nutricionista.
@@ -113,13 +157,17 @@ export function SignUpForm() {
       },
     });
     setSubmitting(false);
-    if (error) {
+    // Com confirmação automática ligada em algum provedor (como no Auth local), o Supabase responde
+    // `user_already_exists` em vez de fingir o envio; a tela continua a mesma para não revelar a conta.
+    if (error && error.code !== "user_already_exists") {
       setAuthError(
-        error.code === "weak_password" ? "A senha precisa ter pelo menos 8 caracteres." : "Não foi possível criar a conta. Tente de novo.",
+        error.code === "weak_password"
+          ? "A senha precisa ter pelo menos 8 caracteres."
+          : sendErrorMessage(error.code, "Não foi possível criar a conta. Tente de novo."),
       );
       return;
     }
-    // E-mail já cadastrado cai aqui também: o Supabase não revela, e a tela é a mesma.
+    // E-mail já cadastrado cai aqui também: o Supabase não revela nem envia nada, e a tela é a mesma (com o aviso fixo).
     setSentTo(base.email);
   };
 
@@ -135,9 +183,11 @@ export function SignUpForm() {
           </>
         }
         onResend={async () => {
-          await createClient().auth.resend({ type: "signup", email: sentTo });
+          const { error } = await createClient().auth.resend({ type: "signup", email: sentTo });
+          if (error) return sendErrorMessage(error.code, "Não foi possível enviar um novo código. Tente de novo.");
         }}
         onBack={() => setSentTo(null)}
+        notice={<ExistingAccountNotice email={sentTo} next={next} />}
       />
     );
   }

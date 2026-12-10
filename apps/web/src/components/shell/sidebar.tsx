@@ -7,7 +7,7 @@ import { usePatientCount } from "@/lib/api/patients";
 import { cn } from "@/lib/cn";
 import { fmtNumber } from "@/lib/format";
 import { Logo } from "../domain/logo";
-import { NUTRITIONIST_NAV, SETTINGS_NAV, isNavActive, type NavItem } from "./nav-config";
+import { NUTRITIONIST_NAV, PATIENT_AREA_NAV, SETTINGS_NAV, isNavActive, type NavItem } from "./nav-config";
 import { UserMenu } from "./user-menu";
 
 function NavLink({ item, active, count }: { item: NavItem; active: boolean; count?: number }) {
@@ -67,6 +67,7 @@ export function Sidebar() {
         <ActiveNavLinks />
       </Suspense>
       <div className="mt-auto flex flex-col gap-2 border-t border-border pt-4">
+        <NavLink item={PATIENT_AREA_NAV} active={false} />
         <Suspense fallback={<NavLink item={SETTINGS_NAV} active={false} />}>
           <ActiveSettingsLink />
         </Suspense>

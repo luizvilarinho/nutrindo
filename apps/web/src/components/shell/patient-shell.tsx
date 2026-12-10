@@ -4,12 +4,14 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Suspense, type ReactNode } from "react";
 import { usePatientHome } from "@/lib/api/patient-area";
+import { useViewer } from "@/lib/api/viewer";
 import { cn } from "@/lib/cn";
 import { Logo } from "../domain/logo";
 import { Avatar } from "../ui/avatar";
+import { buttonClasses } from "../ui/button";
 import { ToastProvider } from "../ui/toast";
 import { PatientBottomNav } from "./bottom-nav";
-import { PATIENT_NAV, isNavActive } from "./nav-config";
+import { NUTRITIONIST_AREA_NAV, PATIENT_NAV, isNavActive } from "./nav-config";
 import { SkipLink } from "./skip-link";
 
 const TOP_ITEMS = PATIENT_NAV.filter((i) => i.href !== "/p/perfil");
@@ -39,6 +41,24 @@ function ActiveTopLinks() {
   return <TopLinks pathname={usePathname()} />;
 }
 
+/** Volta ao painel, só para quem tem a área do nutricionista. No celular, só o ícone. */
+function NutritionistAreaLink() {
+  const hasNutritionistArea = useViewer().data?.areas.includes("nutritionist") ?? false;
+  if (!hasNutritionistArea) return null;
+  const Icon = NUTRITIONIST_AREA_NAV.icon;
+  return (
+    <Link
+      href={NUTRITIONIST_AREA_NAV.href}
+      aria-label={NUTRITIONIST_AREA_NAV.label}
+      title={NUTRITIONIST_AREA_NAV.label}
+      className={buttonClasses("ghost", "md", "min-w-12")}
+    >
+      <Icon aria-hidden="true" className="size-6 lg:size-4" strokeWidth={1.5} />
+      <span className="hidden lg:inline">{NUTRITIONIST_AREA_NAV.label}</span>
+    </Link>
+  );
+}
+
 /** Casca da área do paciente: barra superior, coluna de até 640px e navegação inferior no celular. */
 export function PatientShell({ children }: { children: ReactNode }) {
   const patientName = usePatientHome().data?.patientName;
@@ -56,6 +76,7 @@ export function PatientShell({ children }: { children: ReactNode }) {
             </Suspense>
           </nav>
           <span className="flex-1 sm:hidden" />
+          <NutritionistAreaLink />
           <Link href="/p/perfil" aria-label="Seu perfil" className="rounded-full">
             <Avatar name={patientName || "?"} size="sm" />
           </Link>

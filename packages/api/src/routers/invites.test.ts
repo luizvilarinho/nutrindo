@@ -192,6 +192,30 @@ describe.skipIf(!hasDb)("invites", () => {
       expect(row).toMatchObject({ email: "nova@exemplo.test", userId: user.id });
     }));
 
+  it("nutricionista se cadastra como paciente de si mesmo e aceita o convite na mesma conta", () =>
+    withRollback(async (tx) => {
+      const nutri = await createNutritionist(tx, { fullName: "Ana Souza" });
+      const caller = callerFor(tx, nutri);
+      const data = { name: "Ana Souza", email: nutri.email, phone: null, birthDate: null, sex: null, objective: "", remoteCare: true };
+      const { id, invite } = await caller.patients.create({ data, invite: "link" });
+      const token = invite!.token;
+
+      expect((await caller.invites.preview({ token })).wrongAccount).toBe(false);
+      // As regras de aceite continuam: o TCLE do atendimento a distância é obrigatório.
+      await expect(caller.invites.accept({ token, ...ACCEPT })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      expect(await caller.invites.accept({ token, termsVersion: TERMS_VERSION, acceptTcle: true })).toEqual({ patientId: id });
+
+      const viewer = await caller.viewer.me();
+      expect(viewer.areas).toEqual(["nutritionist", "patient"]);
+      expect(viewer.profile?.defaultArea).toBe("nutritionist");
+      expect(viewer.patientLinks).toMatchObject([{ patientId: id, nutritionistName: "Ana Souza", accepted: true, active: true, missingConsents: [] }]);
+      expect((await caller.patientArea.home()).state).toBe("ok");
+      expect((await caller.patientArea.profile()).patientId).toBe(id);
+      // Conta como um paciente ativo na faixa gratuita, e o painel continua funcionando.
+      expect(await caller.patients.count()).toEqual({ total: 1, active: 1 });
+      await expect(caller.settings.get()).resolves.toBeDefined();
+    }));
+
   it("accept de convite revogado, expirado ou com termo antigo responde BAD_REQUEST", () =>
     withRollback(async (tx) => {
       const { nutri, patient, token } = await invite(tx);

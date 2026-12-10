@@ -14,18 +14,20 @@ type Props = {
   email: string;
   /** Texto abaixo do título (o que foi enviado e para onde). */
   description: ReactNode;
-  /** Pede um novo e-mail com link e código. */
-  onResend: () => Promise<void>;
+  /** Pede um novo e-mail com link e código. Devolve a mensagem de erro, se o envio falhar. */
+  onResend: () => Promise<string | void>;
   onBack: () => void;
   /** Caminho pedido antes de entrar, repassado ao `/continuar`. */
   next: string | null;
+  /** Aviso fixo abaixo das instruções (o mesmo para qualquer e-mail). */
+  notice?: ReactNode;
 };
 
 /**
  * "Confira seu e-mail": o mesmo e-mail traz o link e o código de 6 dígitos. Quem não consegue abrir o link
  * neste navegador digita o código aqui. Link e código são o mesmo acesso: usar um invalida o outro.
  */
-export function CheckEmail({ email, description, onResend, onBack, next }: Props) {
+export function CheckEmail({ email, description, onResend, onBack, next, notice }: Props) {
   const router = useRouter();
   const [code, setCode] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -65,8 +67,10 @@ export function CheckEmail({ email, description, onResend, onBack, next }: Props
     setResendAt(t + RESEND_SECONDS * 1000);
     setError(null);
     setCode("");
-    await onResend();
-    setResent(true);
+    setResent(false);
+    const failure = await onResend();
+    if (failure) setError(failure);
+    else setResent(true);
   };
 
   return (
@@ -84,6 +88,7 @@ export function CheckEmail({ email, description, onResend, onBack, next }: Props
           {resent ? "Enviamos um novo e-mail. Use o código mais recente." : ""}
         </p>
       </div>
+      {notice}
       <form noValidate onSubmit={onSubmit} className="flex flex-col gap-4">
         {error && <Alert tone="danger">{error}</Alert>}
         <Field label="Código de 6 números" htmlFor="codigo-token">

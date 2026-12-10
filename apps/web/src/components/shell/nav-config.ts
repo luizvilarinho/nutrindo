@@ -1,4 +1,4 @@
-import { Apple, CalendarDays, ClipboardList, House, LayoutTemplate, Settings, Sun, User, Users, type LucideIcon } from "lucide-react";
+import { Apple, CalendarDays, ClipboardList, House, LayoutTemplate, Settings, Stethoscope, Sun, User, UserRound, Users, type LucideIcon } from "lucide-react";
 
 export type NavItem = {
   href: string;
@@ -18,6 +18,10 @@ export const NUTRITIONIST_NAV: NavItem[] = [
 ];
 
 export const SETTINGS_NAV: NavItem = { href: "/configuracoes", label: "Configurações", icon: Settings };
+
+/** Troca de área: todo nutricionista também tem a área do paciente (e volta por aqui). */
+export const PATIENT_AREA_NAV: NavItem = { href: "/p/hoje", label: "Área do paciente", icon: UserRound };
+export const NUTRITIONIST_AREA_NAV: NavItem = { href: "/inicio", label: "Área do nutricionista", icon: Stethoscope };
 
 export const PATIENT_NAV: NavItem[] = [
   { href: "/p/hoje", label: "Hoje", icon: Sun },

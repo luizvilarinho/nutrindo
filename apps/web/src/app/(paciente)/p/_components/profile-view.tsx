@@ -1,6 +1,7 @@
 "use client";
 
-import { FileText, LogOut, MessageCircle } from "lucide-react";
+import { FileText, LogOut, MessageCircle, Stethoscope } from "lucide-react";
+import Link from "next/link";
 import { useState } from "react";
 import { TermText } from "@/components/domain/term-text";
 import { Avatar, avatarTone } from "@/components/ui/avatar";
@@ -13,7 +14,7 @@ import { firstName, fmtDateFull, fmtTime } from "@/lib/format";
 import type { ConsentKind } from "@nutrindo/core";
 import { crnLabel, TERM_TITLES } from "@/lib/terms";
 import { usePatientProfile } from "@/lib/api/patient-area";
-import { useSignOut } from "@/lib/api/viewer";
+import { useSignOut, useViewer } from "@/lib/api/viewer";
 import { whatsappUrl } from "@/lib/whatsapp";
 import { PasswordDialog } from "./password-dialog";
 import { PatientPageSkeleton } from "./plan-blocks";
@@ -23,9 +24,10 @@ const CONSENT_LABELS: Record<ConsentKind, string> = {
   tcle: "TCLE de telenutrição",
 };
 
-/** `/p/perfil`: dados, nutricionista, acesso, termos aceitos e sair. */
+/** `/p/perfil`: dados, nutricionista, acesso, termos aceitos, volta ao painel (só nutricionista) e sair. */
 export function ProfileView() {
   const query = usePatientProfile();
+  const hasNutritionistArea = useViewer().data?.areas.includes("nutritionist") ?? false;
   const signOut = useSignOut();
   const [passwordOpen, setPasswordOpen] = useState(false);
   const toast = useToast();
@@ -113,6 +115,17 @@ export function ProfileView() {
           </ul>
         )}
       </Card>
+
+      {hasNutritionistArea && (
+        <Card>
+          <CardHeader title="Área do nutricionista" />
+          <p className="type-body text-text-secondary">Sua conta também tem o painel do nutricionista.</p>
+          <Link href="/inicio" className={buttonClasses("secondary", "md", "self-start")}>
+            <Stethoscope aria-hidden="true" className="size-4" />
+            Ir para a área do nutricionista
+          </Link>
+        </Card>
+      )}
 
       <Button
         variant="secondary"
