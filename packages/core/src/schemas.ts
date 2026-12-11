@@ -116,6 +116,15 @@ export const crnSchema = z.object({
 
 export const passwordSchema = z.string().min(8, MSG.password);
 
+/**
+ * Código dos e-mails do Auth (cadastro e link de acesso). O tamanho segue o `otp_length` do projeto
+ * Supabase, que vai de 6 a 10 e não é o mesmo no local e na nuvem. Guarda só os dígitos.
+ */
+export const otpCodeSchema = z
+  .string()
+  .transform((v) => v.replace(/\D/g, ""))
+  .pipe(z.string().regex(/^\d{6,10}$/, "Digite todos os números do código."));
+
 export const signUpSchema = z
   .object({
     name: z.string().trim().min(3, "Informe seu nome completo"),

@@ -7,6 +7,7 @@ import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/input";
 import { createClient } from "@/lib/supabase/client";
+import { otpCodeSchema } from "@nutrindo/core";
 
 const RESEND_SECONDS = 60;
 
@@ -24,7 +25,7 @@ type Props = {
 };
 
 /**
- * "Confira seu e-mail": o mesmo e-mail traz o link e o código de 6 dígitos. Quem não consegue abrir o link
+ * "Confira seu e-mail": o mesmo e-mail traz o link e o código. Quem não consegue abrir o link
  * neste navegador digita o código aqui. Link e código são o mesmo acesso: usar um invalida o outro.
  */
 export function CheckEmail({ email, description, onResend, onBack, next, notice }: Props) {
@@ -45,11 +46,12 @@ export function CheckEmail({ email, description, onResend, onBack, next, notice 
 
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    const token = code.replace(/\D/g, "");
-    if (token.length !== 6) {
-      setError("Digite os 6 números do código.");
+    const parsed = otpCodeSchema.safeParse(code);
+    if (!parsed.success) {
+      setError(parsed.error.issues[0]?.message ?? "Digite todos os números do código.");
       return;
     }
+    const token = parsed.data;
     setVerifying(true);
     setError(null);
     const { error: verifyError } = await createClient().auth.verifyOtp({ email, token, type: "email" });
@@ -91,12 +93,11 @@ export function CheckEmail({ email, description, onResend, onBack, next, notice 
       {notice}
       <form noValidate onSubmit={onSubmit} className="flex flex-col gap-4">
         {error && <Alert tone="danger">{error}</Alert>}
-        <Field label="Código de 6 números" htmlFor="codigo-token">
+        <Field label="Código do e-mail" htmlFor="codigo-token">
           <Input
             inputMode="numeric"
             autoComplete="one-time-code"
-            maxLength={6}
-            placeholder="123456"
+            maxLength={12}
             className="tabular-nums"
             value={code}
             onChange={(e) => {
