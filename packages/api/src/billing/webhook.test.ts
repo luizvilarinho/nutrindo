@@ -176,8 +176,6 @@ describe.skipIf(!hasDb)("webhook do Mercado Pago", () => {
         amountCents: 2000,
         cycleEnd: row.nextPaymentDate!,
         status: "pending",
-        mpPreferenceId: "pref-1",
-        initPoint: "https://mp.test/pay?pref_id=pref-1",
         expiresAt: new Date(Date.now() + 3_600_000),
       });
       const payment = fake.pay(changeId, { amount: 20 });
@@ -196,7 +194,7 @@ describe.skipIf(!hasDb)("webhook do Mercado Pago", () => {
       expect(await deliver(tx, fake, "pre-de-outra-integracao", "subscription_preapproval")).toEqual({ status: 200, result: "unknown" });
       expect(await deliver(tx, fake, "123", "merchant_order")).toEqual({ status: 200, result: "ignored" });
       // Pagamento que não é de uma troca do Nutrindo (ex.: cobrança da própria assinatura).
-      fake.payments.set("pay-x", { id: "pay-x", status: "approved", externalReference: null, amount: 65, currency: "BRL", dateApproved: new Date() });
+      fake.payments.set("pay-x", { id: "pay-x", status: "approved", statusDetail: "accredited", method: "visa", externalReference: null, amount: 65, currency: "BRL", dateApproved: new Date() });
       expect(await deliver(tx, fake, "pay-x", "payment")).toEqual({ status: 200, result: "unknown" });
       expect(await deliver(tx, fake, "pay-nao-existe", "payment")).toEqual({ status: 200, result: "unknown" });
     }));

@@ -59,6 +59,7 @@ export const measureSource = pgEnum("measure_source", ["pof", "nutritionist"]);
 export const appArea = pgEnum("app_area", ["nutritionist", "patient"]);
 export const subscriptionStatus = pgEnum("subscription_status", ["pending", "active", "canceled"]);
 export const planChangeStatus = pgEnum("plan_change_status", ["pending", "applied", "canceled"]);
+export const planChangeMethod = pgEnum("plan_change_method", ["card", "pix"]);
 
 const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
 const updatedAt = () =>
@@ -465,7 +466,6 @@ export const subscriptions = pgTable(
     scheduledFrom: timestamp("scheduled_from", { withTimezone: true }),
     status: subscriptionStatus("status").notNull(),
     mpPreapprovalId: text("mp_preapproval_id").notNull().unique(),
-    initPoint: text("init_point").notNull(),
     nextPaymentDate: timestamp("next_payment_date", { withTimezone: true }),
     overdueSince: timestamp("overdue_since", { withTimezone: true }),
     paidUntil: timestamp("paid_until", { withTimezone: true }),
@@ -486,7 +486,7 @@ export const subscriptions = pgTable(
 ).enableRLS();
 
 /**
- * Subida de faixa com a diferença proporcional paga na hora (Checkout Pro). O valor é calculado e gravado
+ * Subida de faixa com a diferença proporcional paga na tela com cartão ou Pix (`/v1/payments`). O valor é calculado e gravado
  * pela API ao criar a troca; a faixa só muda quando o pagamento aprovado confere com esta linha.
  * `mpPaymentId` numa troca não aplicada: pagamento que chegou depois de expirar ou de ser substituída (estorno manual).
  */
@@ -507,8 +507,11 @@ export const planChanges = pgTable(
     /** Próxima cobrança da assinatura no Mercado Pago quando a troca foi criada (fim do ciclo do cálculo). */
     cycleEnd: timestamp("cycle_end", { withTimezone: true }).notNull(),
     status: planChangeStatus("status").notNull(),
-    mpPreferenceId: text("mp_preference_id").notNull(),
-    initPoint: text("init_point").notNull(),
+    /** Meio da última tentativa de pagamento (nulo até a primeira). */
+    method: planChangeMethod("method"),
+    /** Copia e cola e imagem do QR Code do Pix, para mostrar de novo enquanto a troca vale. */
+    pixQrCode: text("pix_qr_code"),
+    pixQrCodeBase64: text("pix_qr_code_base64"),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     mpPaymentId: text("mp_payment_id").unique(),
     appliedAt: timestamp("applied_at", { withTimezone: true }),

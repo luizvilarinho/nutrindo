@@ -10,6 +10,7 @@
     "typecheck": "next typegen && tsc --noEmit"
   },
   "dependencies": {
+    "@mercadopago/sdk-react": "^1.2.0",
     "@nutrindo/api": "workspace:*",
     "@nutrindo/core": "workspace:*",
     "@nutrindo/db": "workspace:*",

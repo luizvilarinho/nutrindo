@@ -26,8 +26,6 @@ async function setup(tx: Database, patch: Partial<NewPlanChangeRow> = {}) {
       amountCents: 3340,
       cycleEnd: sub.nextPaymentDate!,
       status: "pending",
-      mpPreferenceId: "pref-1",
-      initPoint: "https://mp.test/pay?pref_id=pref-1",
       expiresAt: new Date(Date.now() + 60 * 60_000),
       ...patch,
     })

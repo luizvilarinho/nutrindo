@@ -1,9 +1,12 @@
 import "server-only";
 import { BillingGatewayError, type BillingGateway, type MpPayment, type MpPreapproval, type MpPreapprovalStatus } from "@nutrindo/api";
-import { Invoice, MercadoPagoConfig, MercadoPagoError, Payment, PreApproval, Preference } from "mercadopago";
+import { Invoice, MercadoPagoConfig, MercadoPagoError, Payment, PreApproval } from "mercadopago";
 
 type PreApprovalResponse = Awaited<ReturnType<PreApproval["get"]>>;
-type PaymentResponse = Pick<Awaited<ReturnType<Payment["get"]>>, "status" | "external_reference" | "transaction_amount" | "currency_id" | "date_approved"> & {
+type PaymentResponse = Pick<
+  Awaited<ReturnType<Payment["get"]>>,
+  "status" | "status_detail" | "payment_method_id" | "external_reference" | "transaction_amount" | "currency_id" | "date_approved"
+> & {
   id?: string | number;
 };
 
@@ -42,6 +45,8 @@ function toPayment(res: PaymentResponse): MpPayment {
   return {
     id: String(res.id),
     status: res.status,
+    statusDetail: res.status_detail ?? null,
+    method: res.payment_method_id ?? null,
     externalReference: res.external_reference ?? null,
     amount: res.transaction_amount ?? null,
     currency: res.currency_id ?? null,
@@ -49,7 +54,7 @@ function toPayment(res: PaymentResponse): MpPayment {
   };
 }
 
-/** Instante no formato do Mercado Pago (`yyyy-MM-ddTHH:mm:ss.SSS-03:00`), no horário de Brasília. */
+/** Instante no formato do Mercado Pago (`yyyy-MM-ddTHH:mm:ss.SSS-03:00`), no horário de Brasília (validade do Pix). */
 function mpDateTime(date: Date): string {
   return new Date(date.getTime() - 3 * 60 * 60 * 1000).toISOString().replace("Z", "-03:00");
 }
@@ -74,7 +79,6 @@ export function getBillingGateway(): BillingGateway | null {
   const client = new MercadoPagoConfig({ accessToken, options: { timeout: 8000, maxRetries: 1 } });
   const preapproval = new PreApproval(client);
   const invoice = new Invoice(client);
-  const preference = new Preference(client);
   const payment = new Payment(client);
   gateway = {
     createPreapproval: (input) =>
@@ -85,17 +89,23 @@ export function getBillingGateway(): BillingGateway | null {
             external_reference: input.externalReference,
             payer_email: input.payerEmail,
             back_url: input.backUrl,
-            status: "pending",
+            card_token_id: input.cardToken,
+            status: "authorized",
             auto_recurring: { frequency: 1, frequency_type: "months", transaction_amount: input.amount, currency_id: "BRL" },
           },
         });
-        if (!res.id || !res.init_point) throw new BillingGatewayError(null, "Mercado Pago: resposta de assinatura inesperada");
-        return { id: res.id, initPoint: res.init_point };
+        const status = STATUSES[res.status ?? ""];
+        if (!res.id || !status) throw new BillingGatewayError(null, "Mercado Pago: resposta de assinatura inesperada");
+        return { id: res.id, status };
       }),
     getPreapproval: (id) => call("consultar assinatura", async () => toPreapproval(await preapproval.get({ id }))),
     updateAmount: (id, amount) =>
       call("mudar valor", async () => {
         await preapproval.update({ id, body: { auto_recurring: { transaction_amount: amount, currency_id: "BRL" } } });
+      }),
+    updateCard: (id, cardToken) =>
+      call("trocar cartão", async () => {
+        await preapproval.update({ id, body: { card_token_id: cardToken } });
       }),
     cancelPreapproval: (id) =>
       call("cancelar assinatura", async () => {
@@ -112,25 +122,45 @@ export function getBillingGateway(): BillingGateway | null {
           debitDate: toDate(res.debit_date ?? res.date_created),
         };
       }),
-    createPreference: (input) =>
-      call("criar cobrança", async () => {
-        const res = await preference.create({
+    // Sem three_d_secure_mode (padrão: sem desafio do banco) e sem notification_url (vale o webhook do painel).
+    createCardPayment: (input) =>
+      call("cobrar cartão", async () => {
+        const res = await payment.create({
           body: {
-            items: [{ id: input.externalReference, title: input.title, quantity: 1, unit_price: input.amount, currency_id: "BRL" }],
+            transaction_amount: input.amount,
+            token: input.card.token,
+            description: input.description,
+            installments: 1,
+            payment_method_id: input.card.paymentMethodId,
+            issuer_id: input.card.issuerId ? Number(input.card.issuerId) : undefined,
             external_reference: input.externalReference,
-            back_urls: { success: input.backUrl, pending: input.backUrl, failure: input.backUrl },
-            auto_return: "approved",
-            // Cartão ou Pix: sem boleto nem lotérica, que levam dias.
-            payment_methods: { excluded_payment_types: [{ id: "ticket" }, { id: "atm" }] },
-            expires: true,
-            expiration_date_from: mpDateTime(new Date()),
-            expiration_date_to: mpDateTime(input.expiresAt),
-            // Validade do Pix: o mesmo fim, para não ser pago depois que a troca expira.
-            date_of_expiration: mpDateTime(input.expiresAt),
+            payer: { email: input.payerEmail, identification: input.card.identification },
           },
+          requestOptions: { idempotencyKey: input.idempotencyKey },
         });
-        if (!res.id || !res.init_point) throw new BillingGatewayError(null, "Mercado Pago: resposta de cobrança inesperada");
-        return { id: res.id, initPoint: res.init_point };
+        return toPayment(res);
+      }),
+    createPixPayment: (input) =>
+      call("gerar Pix", async () => {
+        const res = await payment.create({
+          body: {
+            transaction_amount: input.amount,
+            description: input.description,
+            payment_method_id: "pix",
+            external_reference: input.externalReference,
+            date_of_expiration: mpDateTime(input.expiresAt),
+            payer: { email: input.payerEmail },
+          },
+          requestOptions: { idempotencyKey: input.idempotencyKey },
+        });
+        const qrCode = res.point_of_interaction?.transaction_data?.qr_code;
+        const qrCodeBase64 = res.point_of_interaction?.transaction_data?.qr_code_base64;
+        if (!qrCode || !qrCodeBase64) throw new BillingGatewayError(null, "Mercado Pago: resposta de Pix inesperada");
+        return { ...toPayment(res), qrCode, qrCodeBase64 };
+      }),
+    cancelPayment: (id) =>
+      call("cancelar pagamento", async () => {
+        await payment.cancel({ id });
       }),
     getPayment: (id) => call("consultar pagamento", async () => toPayment(await payment.get({ id }))),
     searchPayments: (externalReference) =>

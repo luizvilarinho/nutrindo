@@ -1,27 +1,42 @@
 "use client";
 
-import { emailSchema } from "@nutrindo/core";
+import type { CardInput } from "@nutrindo/api";
 import { CircleCheck } from "lucide-react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { NotFoundState } from "@/components/domain/not-found-state";
 import { PageContainer } from "@/components/page-container";
 import { PageHeader } from "@/components/page-header";
 import { Alert } from "@/components/ui/alert";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
-import { Field, Input } from "@/components/ui/input";
-import { PageSkeleton } from "@/components/ui/skeleton";
+import { Segmented } from "@/components/ui/segmented";
+import { PageSkeleton, Skeleton } from "@/components/ui/skeleton";
 import { useViewer } from "@/lib/api/viewer";
 import { PAYMENT_METHOD_LABEL, PLAN_SECTION_HREF, findPlan, fmtPrice, getPlan, type Plan } from "@/lib/billing/plans";
 import {
   subscriptionErrorMessage,
   useSubscription,
   useSubscriptionActions,
+  useUpgradePix,
   useUpgradeQuote,
   type Subscription,
 } from "@/lib/billing/subscription";
-import { fmtDayMonth, fmtNumber, fmtTime, plural } from "@/lib/format";
+import { fmtDayMonth, fmtNumber, plural } from "@/lib/format";
+import { PaymentStatus } from "./payment-status";
+import { PixPayment } from "./pix-payment";
+
+// O formulário do Mercado Pago só roda no navegador.
+const CardForm = dynamic(() => import("./card-form").then((m) => m.CardForm), {
+  ssr: false,
+  loading: () => <Skeleton className="h-[420px] w-full" />,
+});
+
+/** Sem a chave pública, o formulário de cartão não carrega. */
+const CARD_AVAILABLE = Boolean(process.env.NEXT_PUBLIC_MP_PUBLIC_KEY?.trim());
+
+const UNAVAILABLE = "O pagamento está indisponível no momento. Tente mais tarde.";
 
 type Mode = "assinar" | "subida" | "regularizar";
 
@@ -39,15 +54,21 @@ function modeOf(plan: Plan, current: Plan, subscription: Subscription): Mode | n
 }
 
 /**
- * Tela de pagamento da assinatura. O pagamento acontece no Mercado Pago (checkout hospedado): o Nutrindo
- * não pede nem guarda dado de cartão. Na subida de faixa, a pessoa paga na hora a diferença proporcional
- * (calculada no servidor) e a assinatura passa ao valor novo na próxima cobrança.
+ * Tela de pagamento da assinatura. O pagamento acontece na própria tela, com o formulário seguro do
+ * Mercado Pago: o Nutrindo recebe só o token do cartão. Na subida de faixa, a pessoa paga na hora a
+ * diferença proporcional (calculada no servidor), com cartão ou Pix, e a assinatura passa ao valor novo
+ * na próxima cobrança.
  */
 export function Checkout({ planId }: { planId: string }) {
   const subscription = useSubscription();
   const plan = findPlan(planId);
   // Subida que ficou para a próxima cobrança (diferença abaixo do mínimo): a data em que a faixa começa.
   const [scheduledFor, setScheduledFor] = useState<string | null>(null);
+  // Pagamento enviado: a tela mostra o resultado (que acompanha o servidor) em vez do formulário.
+  const [submitted, setSubmitted] = useState(false);
+  // Pix na tela: quando ele é aprovado, a faixa muda e a tela mostra o resultado.
+  const [pixShown, setPixShown] = useState(false);
+  const onPixShown = useCallback(() => setPixShown(true), [setPixShown]);
 
   if (!plan || plan.monthlyPrice === 0) {
     return (
@@ -87,6 +108,16 @@ export function Checkout({ planId }: { planId: string }) {
 
   const current = getPlan(subscription.planId);
   const mode = modeOf(plan, current, subscription);
+  if (submitted || (pixShown && !mode) || (mode === "assinar" && subscription.pending?.state === "processando")) {
+    return (
+      <PaymentStatus
+        onRetry={() => {
+          setSubmitted(false);
+          setPixShown(false);
+        }}
+      />
+    );
+  }
   if (!mode) {
     return (
       <PageContainer>
@@ -100,7 +131,17 @@ export function Checkout({ planId }: { planId: string }) {
     );
   }
 
-  return <CheckoutForm mode={mode} plan={plan} current={current} subscription={subscription} onScheduled={setScheduledFor} />;
+  return (
+    <CheckoutForm
+      mode={mode}
+      plan={plan}
+      current={current}
+      subscription={subscription}
+      onScheduled={setScheduledFor}
+      onSubmitted={() => setSubmitted(true)}
+      onPixShown={onPixShown}
+    />
+  );
 }
 
 function CheckoutForm({
@@ -109,93 +150,113 @@ function CheckoutForm({
   current,
   subscription,
   onScheduled,
+  onSubmitted,
+  onPixShown,
 }: {
   mode: Mode;
   plan: Plan;
   current: Plan;
   subscription: Subscription;
   onScheduled: (date: string) => void;
+  onSubmitted: () => void;
+  onPixShown: () => void;
 }) {
-  const viewerEmail = useViewer().data?.email ?? "";
+  // Só para esconder o campo de e-mail do formulário: o servidor usa o e-mail da sessão.
+  const viewerEmail = useViewer().data?.email;
   const { startCheckout, upgrade, regularize } = useSubscriptionActions();
   const quoteQuery = useUpgradeQuote(plan.id, mode === "subida");
   const quote = quoteQuery.data;
-  const [email, setEmail] = useState<string | null>(null);
-  const [submitted, setSubmitted] = useState(false);
+  const pixQuery = useUpgradePix(plan.id, mode === "subida");
+  // Formulário de cartão novo (token novo) a cada tentativa que falha.
+  const [brickKey, setBrickKey] = useState(0);
+  const [cardError, setCardError] = useState<string | null>(null);
+  const [chosenMethod, setChosenMethod] = useState<"card" | "pix" | null>(null);
 
-  const payerEmail = email ?? viewerEmail;
-  const emailError = mode === "assinar" && submitted && !emailSchema.safeParse(payerEmail).success ? "Informe o e-mail da sua conta no Mercado Pago." : null;
-  const mutation = mode === "subida" ? upgrade : mode === "regularizar" ? regularize : startCheckout;
-  // Depois do sucesso com link, a página está indo para o Mercado Pago.
-  const redirecting = mode === "subida" ? Boolean(upgrade.data?.url) : mutation.isSuccess;
-  const busy = mutation.isPending || redirecting;
-  const pendingPlan = subscription.pending ? getPlan(subscription.pending.planId) : null;
   const price = fmtPrice(plan.monthlyPrice);
   const nextCharge = quote ? fmtDayMonth(quote.nextChargeAt) : subscription.nextChargeAt ? fmtDayMonth(subscription.nextChargeAt) : null;
-  const openUpgrade = subscription.upgrade?.planId === plan.id ? subscription.upgrade : null;
+  const pix = (upgrade.data?.kind === "pix" ? upgrade.data.pix : null) ?? pixQuery.data ?? null;
+  const method = CARD_AVAILABLE ? (chosenMethod ?? (pix ? "pix" : "card")) : "pix";
 
-  function submit() {
-    if (mode === "subida") {
-      if (!quote) return;
-      const startsAt = quote.nextChargeAt;
-      upgrade.mutate({ planId: plan.id }, { onSuccess: ({ url }) => !url && onScheduled(startsAt) });
-      return;
-    }
-    if (mode === "regularizar") {
-      regularize.mutate();
-      return;
-    }
-    setSubmitted(true);
-    if (!emailSchema.safeParse(payerEmail).success) return;
-    startCheckout.mutate({ planId: plan.id, payerEmail: payerEmail.trim() });
+  function failCard(message: string) {
+    setCardError(message);
+    setBrickKey((k) => k + 1);
   }
+
+  async function payWithCard(card: CardInput) {
+    setCardError(null);
+    try {
+      if (mode === "assinar") {
+        await startCheckout.mutateAsync({ planId: plan.id, cardToken: card.token });
+      } else if (mode === "regularizar") {
+        await regularize.mutateAsync({ cardToken: card.token });
+      } else {
+        const result = await upgrade.mutateAsync({ planId: plan.id, payment: { method: "card", card } });
+        if (result.kind === "rejected") return failCard(result.message);
+      }
+      onSubmitted();
+    } catch (e) {
+      failCard(
+        subscriptionErrorMessage(
+          e,
+          mode === "assinar" ? "Não foi possível concluir a assinatura. Tente de novo." : "Não foi possível concluir o pagamento. Tente de novo.",
+        ),
+      );
+    }
+  }
+
+  function schedule() {
+    if (!quote) return;
+    const startsAt = quote.nextChargeAt;
+    upgrade.mutate({ planId: plan.id }, { onSuccess: (r) => r.kind === "scheduled" && onScheduled(startsAt) });
+  }
+
+  const cardForm = (amount: number, submitLabel: string) =>
+    !CARD_AVAILABLE ? (
+      <Alert tone="info">{UNAVAILABLE}</Alert>
+    ) : !viewerEmail ? (
+      <Skeleton className="h-[420px] w-full" />
+    ) : (
+      <CardForm key={brickKey} amount={amount} payerEmail={viewerEmail} submitLabel={submitLabel} onSubmit={payWithCard} />
+    );
 
   const header =
     mode === "subida"
-      ? { title: `Mudar para a faixa ${plan.name}`, subtitle: "Confira o valor antes de confirmar." }
+      ? { title: `Mudar para a faixa ${plan.name}`, subtitle: "Confira o valor antes de pagar." }
       : mode === "regularizar"
-        ? { title: "Regularizar pagamento", subtitle: `Atualize o cartão no Mercado Pago para continuar na faixa ${plan.name}.` }
-        : { title: `Assinar a faixa ${plan.name}`, subtitle: "Você conclui o pagamento no Mercado Pago e volta para o Nutrindo." };
+        ? {
+            title: "Regularizar pagamento",
+            subtitle: `Informe um cartão para continuar na faixa ${plan.name}. Ele substitui o cartão atual da assinatura.`,
+          }
+        : { title: `Assinar a faixa ${plan.name}`, subtitle: "Informe o cartão de crédito aqui mesmo, sem sair do Nutrindo." };
 
   return (
     <PageContainer>
       <PageHeader breadcrumb={BREADCRUMB} title={header.title} subtitle={header.subtitle} />
       <div className="grid w-full max-w-[880px] items-start gap-6 lg:grid-cols-[1fr_320px]">
         <Card as="div">
-          <form
-            noValidate
-            className="flex flex-col gap-6"
-            onSubmit={(e) => {
-              e.preventDefault();
-              submit();
-            }}
-          >
+          <div className="flex flex-col gap-6">
             {mode === "assinar" && (
               <>
-                {pendingPlan && (
-                  <Alert tone="info">Você já começou a assinatura da faixa {pendingPlan.name}. Se continuar, ela é substituída por esta.</Alert>
+                {subscription.pending?.state === "recusado" && (
+                  <Alert tone="danger">O cartão da sua tentativa anterior não foi aprovado. Tente com outro cartão.</Alert>
                 )}
                 {subscription.status === "canceled" && subscription.paidUntil && plan.id === subscription.planId && (
                   <Alert tone="info">
                     Sua faixa {plan.name} vale até {fmtDayMonth(subscription.paidUntil)}. A nova assinatura começa a cobrar hoje.
                   </Alert>
                 )}
-                <Field
-                  label="E-mail da sua conta Mercado Pago"
-                  htmlFor="pagamento-email"
-                  hint="O Mercado Pago só aprova o pagamento se este for o e-mail da sua conta lá."
-                  error={emailError}
-                  className="sm:max-w-96"
-                >
-                  <Input type="email" autoComplete="email" value={payerEmail} onChange={(e) => setEmail(e.target.value)} />
-                </Field>
                 <div className="flex flex-col gap-2">
                   <p className="type-body-sm font-medium text-text">Forma de pagamento</p>
-                  <p className="type-body-sm text-text-secondary">
-                    Cartão de crédito, com cobrança automática todo mês. Você informa o cartão no ambiente seguro do Mercado Pago: o Nutrindo não
-                    vê nem guarda o número.
-                  </p>
+                  <p className="type-body-sm text-text-secondary">Cartão de crédito, com cobrança automática todo mês.</p>
                 </div>
+                {cardError && <Alert tone="danger">{cardError}</Alert>}
+                {cardForm(plan.monthlyPrice, `Assinar por ${price} por mês`)}
+              </>
+            )}
+            {mode === "regularizar" && (
+              <>
+                {cardError && <Alert tone="danger">{cardError}</Alert>}
+                {cardForm(plan.monthlyPrice, "Atualizar cartão")}
               </>
             )}
             {mode === "subida" && quoteQuery.isPending && <p className="type-body text-text-secondary">Calculando o valor…</p>}
@@ -204,12 +265,6 @@ function CheckoutForm({
             )}
             {mode === "subida" && quote?.chargeNow && (
               <>
-                {openUpgrade && (
-                  <Alert tone="info">
-                    Você já abriu o pagamento da diferença. Se ainda não pagou, é só continuar: o valor vale até{" "}
-                    {fmtTime(openUpgrade.expiresAt)}.
-                  </Alert>
-                )}
                 <div className="flex flex-col gap-2">
                   <p className="type-body text-text">
                     Hoje você paga só a diferença entre as faixas {current.name} e {plan.name} pelos{" "}
@@ -218,58 +273,81 @@ function CheckoutForm({
                   </p>
                   <p className="type-body-sm text-text-secondary">
                     A conta: ({price} − {fmtPrice(current.monthlyPrice)}) × {quote.remainingDays} ÷ {quote.cycleDays} dias do ciclo. A faixa{" "}
-                    {plan.name} vale assim que o Mercado Pago aprovar o pagamento. A partir de {nextCharge}, a assinatura passa a {price} por
-                    mês, no mesmo cartão.
+                    {plan.name} vale assim que o pagamento for aprovado. A partir de {nextCharge}, a assinatura passa a {price} por mês, no
+                    mesmo cartão.
                   </p>
                 </div>
-                <div className="flex flex-col gap-2">
-                  <p className="type-body-sm font-medium text-text">Forma de pagamento</p>
-                  <p className="type-body-sm text-text-secondary">
-                    Cartão de crédito ou Pix, no ambiente seguro do Mercado Pago. O valor vale por 1 hora; depois disso, ele é calculado de
-                    novo.
-                  </p>
-                </div>
+                <Segmented
+                  label="Forma de pagamento"
+                  value={method}
+                  onChange={(m) => {
+                    setCardError(null);
+                    if (upgrade.error) upgrade.reset();
+                    setChosenMethod(m);
+                  }}
+                  options={[
+                    { value: "card", label: "Cartão de crédito", disabled: !CARD_AVAILABLE, reason: "Indisponível no momento" },
+                    { value: "pix", label: "Pix" },
+                  ]}
+                />
+                {method === "card" && (
+                  <>
+                    {cardError && <Alert tone="danger">{cardError}</Alert>}
+                    {cardForm(quote.amount, `Pagar ${fmtPrice(quote.amount)}`)}
+                  </>
+                )}
+                {method === "pix" &&
+                  (pix ? (
+                    <PixPayment
+                      pix={pix}
+                      onShown={onPixShown}
+                      onUseCard={() => setChosenMethod("card")}
+                      onExpired={() => {
+                        upgrade.reset();
+                        void quoteQuery.refetch();
+                        void pixQuery.refetch();
+                      }}
+                    />
+                  ) : (
+                    <div className="flex flex-col items-start gap-4">
+                      <p className="type-body-sm text-text-secondary">Pague com o app do seu banco. O código vale até 1 hora.</p>
+                      {upgrade.error && (
+                        <Alert tone="danger">{subscriptionErrorMessage(upgrade.error, "Não foi possível gerar o Pix. Tente de novo.")}</Alert>
+                      )}
+                      <Button
+                        variant="primary"
+                        disabled={upgrade.isPending}
+                        onClick={() => upgrade.mutate({ planId: plan.id, payment: { method: "pix" } })}
+                      >
+                        {upgrade.isPending ? "Gerando o Pix…" : `Gerar Pix de ${fmtPrice(quote.amount)}`}
+                      </Button>
+                    </div>
+                  ))}
               </>
             )}
             {mode === "subida" && quote && !quote.chargeNow && (
-              <p className="type-body text-text-secondary">
-                Faltam poucos dias para a próxima cobrança, em {nextCharge}, e a diferença fica abaixo do mínimo para cobrar agora. A faixa{" "}
-                {plan.name} começa em {nextCharge}, já com a cobrança de {price} por mês. Até lá, você continua na faixa {current.name}.
-              </p>
-            )}
-
-            {mutation.error && (
-              <Alert tone="danger">
-                {subscriptionErrorMessage(
-                  mutation.error,
-                  mode === "subida" ? "Não foi possível mudar de faixa. Tente de novo." : "Não foi possível abrir o pagamento. Tente de novo.",
+              <>
+                <p className="type-body text-text-secondary">
+                  Faltam poucos dias para a próxima cobrança, em {nextCharge}, e a diferença fica abaixo do mínimo para cobrar agora. A faixa{" "}
+                  {plan.name} começa em {nextCharge}, já com a cobrança de {price} por mês. Até lá, você continua na faixa {current.name}.
+                </p>
+                {upgrade.error && (
+                  <Alert tone="danger">{subscriptionErrorMessage(upgrade.error, "Não foi possível mudar de faixa. Tente de novo.")}</Alert>
                 )}
-              </Alert>
+              </>
             )}
 
             <div className="flex flex-col-reverse gap-2 sm:flex-row sm:flex-wrap sm:justify-end">
               <Link href={PLAN_SECTION_HREF} className={buttonClasses("secondary")}>
                 Cancelar
               </Link>
-              <Button variant="primary" type="submit" disabled={busy || (mode === "subida" && !quote)}>
-                {mode === "subida"
-                  ? busy
-                    ? quote?.chargeNow
-                      ? "Abrindo o Mercado Pago…"
-                      : "Agendando…"
-                    : !quote
-                      ? "Mudar de faixa"
-                      : quote.chargeNow
-                        ? `Pagar ${fmtPrice(quote.amount)} no Mercado Pago`
-                        : "Agendar mudança"
-                  : busy
-                    ? "Abrindo o Mercado Pago…"
-                    : mode === "regularizar"
-                      ? "Ir para o Mercado Pago"
-                      : "Continuar para o Mercado Pago"}
-              </Button>
+              {mode === "subida" && quote && !quote.chargeNow && (
+                <Button variant="primary" disabled={upgrade.isPending} onClick={schedule}>
+                  {upgrade.isPending ? "Agendando…" : "Agendar mudança"}
+                </Button>
+              )}
             </div>
-          </form>
+          </div>
         </Card>
 
         {mode !== "regularizar" && (

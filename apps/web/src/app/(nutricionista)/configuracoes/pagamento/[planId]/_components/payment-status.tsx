@@ -6,7 +6,7 @@ import type { ReactNode } from "react";
 import { PageContainer } from "@/components/page-container";
 import { PageHeader } from "@/components/page-header";
 import { Card } from "@/components/ui/card";
-import { buttonClasses } from "@/components/ui/button";
+import { Button, buttonClasses } from "@/components/ui/button";
 import { PageSkeleton } from "@/components/ui/skeleton";
 import { PLAN_SECTION_HREF, getPlan } from "@/lib/billing/plans";
 import { useSubscription } from "@/lib/billing/subscription";
@@ -20,7 +20,7 @@ const BACK = (
   </Link>
 );
 
-function ReturnCard({ icon, title, children, actions }: { icon?: ReactNode; title: string; children?: ReactNode; actions?: ReactNode }) {
+function ResultCard({ icon, title, children, actions }: { icon?: ReactNode; title: string; children?: ReactNode; actions?: ReactNode }) {
   return (
     <PageContainer>
       <PageHeader breadcrumb={BREADCRUMB} title="Pagamento" />
@@ -36,81 +36,83 @@ function ReturnCard({ icon, title, children, actions }: { icon?: ReactNode; titl
   );
 }
 
-/** Retorno do checkout: mostra o estado gravado no servidor, que confere no Mercado Pago a cada leitura. */
-export function CheckoutReturn() {
+/**
+ * Resultado do pagamento feito na própria tela: mostra o estado gravado no servidor, que confere no Mercado
+ * Pago a cada leitura. `onRetry` volta ao formulário com um cartão novo.
+ */
+export function PaymentStatus({ onRetry }: { onRetry: () => void }) {
   const subscription = useSubscription({ pollWhilePending: true });
   if (subscription.isPending) return <PageSkeleton />;
   const { pending, upgrade } = subscription;
 
   if ((pending?.state === "processando" || upgrade) && !subscription.timedOut) {
     return (
-      <ReturnCard
+      <ResultCard
         icon={<LoaderCircle aria-hidden="true" className="size-12 text-primary motion-safe:animate-spin" strokeWidth={1.5} />}
         title="Confirmando seu pagamento"
       >
-        O Mercado Pago está processando. Isso costuma levar poucos segundos.
-      </ReturnCard>
+        Isso costuma levar poucos segundos.
+      </ResultCard>
     );
   }
   if (upgrade) {
     const plan = getPlan(upgrade.planId);
     return (
-      <ReturnCard
+      <ResultCard
         title="Ainda não recebemos a confirmação do pagamento"
         actions={
           <>
             {BACK}
-            <Link href={`/configuracoes/pagamento/${plan.id}`} className={buttonClasses("secondary")}>
-              Tentar de novo
-            </Link>
+            <Button variant="secondary" onClick={onRetry}>
+              Tentar com outro cartão
+            </Button>
           </>
         }
       >
-        Se você pagou a diferença, a faixa {plan.name} vale assim que o Mercado Pago confirmar. Se o pagamento não foi concluído, sua faixa
-        não muda, e você pode tentar de novo até {fmtTime(upgrade.expiresAt)}.
-      </ReturnCard>
+        Se o pagamento foi aprovado, a faixa {plan.name} vale assim que ele for confirmado. Se não, sua faixa não muda, e você pode tentar
+        de novo até {fmtTime(upgrade.expiresAt)}.
+      </ResultCard>
     );
   }
   if (pending?.state === "processando") {
     return (
-      <ReturnCard title="Seu pagamento ainda está em processamento" actions={BACK}>
-        Você pode sair desta tela. Quando o Mercado Pago confirmar, a faixa muda sozinha em Meu plano. Se você não concluiu o pagamento,
-        sua faixa não muda.
-      </ReturnCard>
+      <ResultCard title="Seu pagamento ainda está em processamento" actions={BACK}>
+        Você pode sair desta tela. Quando o pagamento for confirmado, a faixa muda sozinha em Meu plano.
+      </ResultCard>
     );
   }
   if (pending?.state === "recusado") {
     return (
-      <ReturnCard
+      <ResultCard
         icon={<CircleX aria-hidden="true" className="size-12 text-danger" strokeWidth={1.5} />}
         title="Pagamento recusado"
         actions={
           <>
-            <Link href={`/configuracoes/pagamento/${pending.planId}`} className={buttonClasses("primary")}>
-              Tentar de novo
-            </Link>
+            <Button variant="primary" onClick={onRetry}>
+              Tentar com outro cartão
+            </Button>
             <Link href={PLAN_SECTION_HREF} className={buttonClasses("secondary")}>
               Voltar para Meu plano
             </Link>
           </>
         }
       >
-        O Mercado Pago não aprovou a cobrança no cartão. Sua faixa não mudou.
-      </ReturnCard>
+        O cartão não foi aprovado. Sua faixa não mudou.
+      </ResultCard>
     );
   }
   if (subscription.status === "active" && subscription.overdueUntil) {
     return (
-      <ReturnCard title="Estamos aguardando a confirmação do pagamento" actions={BACK}>
-        Quando o Mercado Pago aprovar a cobrança, o aviso de atraso some em Meu plano. Até {fmtDayMonth(subscription.overdueUntil)}, nada
-        muda na sua faixa.
-      </ReturnCard>
+      <ResultCard title="Estamos aguardando a confirmação do pagamento" actions={BACK}>
+        Cartão atualizado. Quando o Mercado Pago aprovar a cobrança, o aviso de atraso some em Meu plano. Até{" "}
+        {fmtDayMonth(subscription.overdueUntil)}, nada muda na sua faixa.
+      </ResultCard>
     );
   }
   if (subscription.status === "active") {
     const plan = getPlan(subscription.planId);
     return (
-      <ReturnCard
+      <ResultCard
         icon={<CircleCheck aria-hidden="true" className="size-12 text-success" strokeWidth={1.5} />}
         title={`Você está na faixa ${plan.name}`}
         actions={
@@ -124,8 +126,8 @@ export function CheckoutReturn() {
       >
         Agora você pode ter até {fmtNumber(plan.maxPatients)} pacientes.
         {subscription.nextChargeAt ? ` A próxima cobrança é em ${fmtDayMonth(subscription.nextChargeAt)}.` : ""}
-      </ReturnCard>
+      </ResultCard>
     );
   }
-  return <ReturnCard title="Não encontramos um pagamento em andamento" actions={BACK} />;
+  return <ResultCard title="Não encontramos um pagamento em andamento" actions={BACK} />;
 }
