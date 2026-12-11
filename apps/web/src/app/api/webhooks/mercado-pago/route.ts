@@ -4,7 +4,7 @@ import type { NextRequest } from "next/server";
 import { getBillingGateway } from "@/server/mercado-pago";
 
 /**
- * Notificações do Mercado Pago (Planos e assinaturas, e Pagamentos para a diferença da subida de faixa).
+ * Notificações do Mercado Pago (Planos e assinaturas, e Order para a diferença da subida de faixa).
  * A regra fica no `packages/api`: confere o `x-signature` e reconcilia consultando o Mercado Pago.
  * Fora do proxy (o matcher exclui `api/`).
  */

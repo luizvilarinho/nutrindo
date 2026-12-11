@@ -1,5 +1,5 @@
 /**
- * Mercado Pago (assinaturas e pagamentos avulsos), do jeito que a API precisa. Quem monta o contexto escolhe
+ * Mercado Pago (assinaturas e orders avulsas), do jeito que a API precisa. Quem monta o contexto escolhe
  * a implementação (o SDK no web, um falso nos testes). O cartão chega só como token, gerado na tela pelo
  * formulário seguro do Mercado Pago.
  */
@@ -25,23 +25,32 @@ export type MpPreapproval = {
  */
 export type MpInvoice = { id: string; preapprovalId: string; paymentStatus: string | null; debitDate: Date | null };
 
-/** Pagamento avulso (`/v1/payments`), usado na diferença da subida de faixa (cartão ou Pix). */
-export type MpPayment = {
+/**
+ * Order (`/v1/orders`) com um pagamento, usada na diferença da subida de faixa (cartão ou Pix).
+ * `status` é o da order: `processed` (aprovada), `action_required` (Pix aguardando), `processing` (em análise),
+ * `failed` (recusada), `canceled` (cancelada ou expirada), `created`, `refunded`…
+ */
+export type MpOrder = {
   id: string;
-  /** `approved`, `pending`, `in_process`, `rejected`… */
   status: string;
-  /** `status_detail` (ex.: `cc_rejected_insufficient_amount`). Nunca vai para a tela como está. */
+  /** `status_detail` do pagamento da order (ex.: `accredited`, `waiting_transfer`, `rejected_by_issuer`). Nunca vai para a tela como está. */
   statusDetail: string | null;
-  /** `payment_method_id` (`pix`, `visa`, `master`…). */
+  /** `payment_method.id` do pagamento (`pix`, `visa`, `master`…). */
   method: string | null;
   externalReference: string | null;
+  /** `total_amount`, em reais. */
   amount: number | null;
+  /** A API de Orders não devolve a moeda: vem do país da order (`BRA` = `BRL`). */
   currency: string | null;
+  /** A API de Orders não devolve a data de aprovação: é o `last_updated_date` da order processada. */
   dateApproved: Date | null;
 };
 
+/** Cartão recusado (HTTP 402) sem a order na resposta: só o motivo, se o Mercado Pago mandar. */
+export type MpCardDecline = { id: null; status: "failed"; statusDetail: string | null };
+
 /** Pix gerado: o copia e cola e a imagem do QR Code (PNG em base64). */
-export type MpPixPayment = MpPayment & { qrCode: string; qrCodeBase64: string };
+export type MpPixOrder = MpOrder & { qrCode: string; qrCodeBase64: string };
 
 /** Cartão informado na tela: o token de uso único e os dados que o formulário devolve. Nunca o número. */
 export type CardInput = {
@@ -78,27 +87,25 @@ export type BillingGateway = {
   updateCard(id: string, cardToken: string): Promise<void>;
   cancelPreapproval(id: string): Promise<void>;
   getInvoice(id: string): Promise<MpInvoice>;
-  /** Pagamento avulso no cartão, em 1 parcela e sem desafio do banco (3DS). Recusado volta com `status: "rejected"`. */
-  createCardPayment(input: {
+  /** Order no cartão, em 1 parcela e sem desafio do banco (3DS). Recusada volta com `status: "failed"`. */
+  createCardOrder(input: {
     description: string;
     externalReference: string;
     amount: number;
     payerEmail: string;
     card: CardInput;
     idempotencyKey: string;
-  }): Promise<MpPayment>;
-  /** Pix que vence em `expiresAt` (mínimo de 30 minutos no Mercado Pago). */
-  createPixPayment(input: {
+  }): Promise<MpOrder | MpCardDecline>;
+  /** Order Pix que vence em `expiresAt` (mínimo de 30 minutos no Mercado Pago). */
+  createPixOrder(input: {
     description: string;
     externalReference: string;
     amount: number;
     payerEmail: string;
     expiresAt: Date;
     idempotencyKey: string;
-  }): Promise<MpPixPayment>;
-  /** Cancela um pagamento ainda não aprovado (Pix pendente substituído). */
-  cancelPayment(id: string): Promise<void>;
-  getPayment(id: string): Promise<MpPayment>;
-  /** Pagamentos com aquele `external_reference`. */
-  searchPayments(externalReference: string): Promise<MpPayment[]>;
+  }): Promise<MpPixOrder>;
+  /** Cancela uma order ainda não paga (Pix pendente substituído). */
+  cancelOrder(id: string): Promise<void>;
+  getOrder(id: string): Promise<MpOrder>;
 };

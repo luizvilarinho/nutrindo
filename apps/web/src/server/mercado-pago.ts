@@ -1,14 +1,17 @@
 import "server-only";
-import { BillingGatewayError, providerErrorLine, type BillingGateway, type MpPayment, type MpPreapproval, type MpPreapprovalStatus } from "@nutrindo/api";
-import { Invoice, MercadoPagoConfig, MercadoPagoError, Payment, PreApproval } from "mercadopago";
+import {
+  BillingGatewayError,
+  providerErrorLine,
+  type BillingGateway,
+  type MpCardDecline,
+  type MpOrder,
+  type MpPreapproval,
+  type MpPreapprovalStatus,
+} from "@nutrindo/api";
+import { Invoice, MercadoPagoConfig, MercadoPagoError, MPPaymentError, Order, PreApproval } from "mercadopago";
 
 type PreApprovalResponse = Awaited<ReturnType<PreApproval["get"]>>;
-type PaymentResponse = Pick<
-  Awaited<ReturnType<Payment["get"]>>,
-  "status" | "status_detail" | "payment_method_id" | "external_reference" | "transaction_amount" | "currency_id" | "date_approved"
-> & {
-  id?: string | number;
-};
+type OrderResponse = Awaited<ReturnType<Order["get"]>>;
 
 let gateway: BillingGateway | null | undefined;
 
@@ -40,23 +43,45 @@ function toPreapproval(res: PreApprovalResponse): MpPreapproval {
   };
 }
 
-function toPayment(res: PaymentResponse): MpPayment {
-  if (res.id === undefined || !res.status) throw new BillingGatewayError(null, "Mercado Pago: resposta de pagamento inesperada");
+function toOrder(res: OrderResponse): MpOrder {
+  if (!res.id || !res.status) throw new BillingGatewayError(null, "Mercado Pago: resposta de order inesperada");
+  const payment = res.transactions?.payments?.[0];
+  const amount = res.total_amount === undefined ? NaN : Number(res.total_amount);
   return {
-    id: String(res.id),
+    id: res.id,
     status: res.status,
-    statusDetail: res.status_detail ?? null,
-    method: res.payment_method_id ?? null,
+    statusDetail: payment?.status_detail ?? res.status_detail ?? null,
+    method: payment?.payment_method?.id ?? null,
     externalReference: res.external_reference ?? null,
-    amount: res.transaction_amount ?? null,
-    currency: res.currency_id ?? null,
-    dateApproved: toDate(res.date_approved),
+    amount: Number.isFinite(amount) ? amount : null,
+    // A order não traz a moeda: a de uma order online é a do país da conta.
+    currency: res.currency ?? (res.country_code === "BRA" ? "BRL" : null),
+    dateApproved: res.status === "processed" ? toDate(res.last_updated_date) : null,
   };
 }
 
-/** Instante no formato do Mercado Pago (`yyyy-MM-ddTHH:mm:ss.SSS-03:00`), no horário de Brasília (validade do Pix). */
-function mpDateTime(date: Date): string {
-  return new Date(date.getTime() - 3 * 60 * 60 * 1000).toISOString().replace("Z", "-03:00");
+/** Valor no formato da API de Orders: texto com 2 casas. */
+function orderAmount(amount: number): string {
+  return amount.toFixed(2);
+}
+
+/** Validade do Pix em duração ISO 8601 (`PT60M`), contada de agora até `expiresAt`. */
+function pixDuration(expiresAt: Date): string {
+  return `PT${Math.floor((expiresAt.getTime() - Date.now()) / 60_000)}M`;
+}
+
+/**
+ * Cartão recusado: a API de Orders responde 402 e o SDK só guarda o corpo serializado na mensagem do erro.
+ * Com a order no corpo (`data`), devolve ela; senão, só a recusa.
+ */
+function declinedCard(e: MPPaymentError): MpOrder | MpCardDecline {
+  try {
+    const data = (JSON.parse(e.message) as { data?: OrderResponse } | null)?.data;
+    if (data) return { ...toOrder(data), status: "failed" };
+  } catch {
+    // mensagem que não é o corpo, ou corpo sem a order
+  }
+  return { id: null, status: "failed", statusDetail: null };
 }
 
 /**
@@ -78,7 +103,7 @@ async function call<T>(operation: string, fn: () => Promise<T>): Promise<T> {
   }
 }
 
-/** Mercado Pago Assinaturas (`MP_ACCESS_TOKEN`, só no servidor). Sem o token, null: pagamento indisponível. */
+/** Mercado Pago, assinaturas e orders (`MP_ACCESS_TOKEN`, só no servidor). Sem o token, null: pagamento indisponível. */
 export function getBillingGateway(): BillingGateway | null {
   if (gateway !== undefined) return gateway;
   const accessToken = process.env.MP_ACCESS_TOKEN?.trim();
@@ -87,7 +112,7 @@ export function getBillingGateway(): BillingGateway | null {
   const client = new MercadoPagoConfig({ accessToken, options: { timeout: 8000, maxRetries: 1 } });
   const preapproval = new PreApproval(client);
   const invoice = new Invoice(client);
-  const payment = new Payment(client);
+  const order = new Order(client);
   gateway = {
     createPreapproval: (input) =>
       call("criar assinatura", async () => {
@@ -130,52 +155,69 @@ export function getBillingGateway(): BillingGateway | null {
           debitDate: toDate(res.debit_date ?? res.date_created),
         };
       }),
-    // Sem three_d_secure_mode (padrão: sem desafio do banco) e sem notification_url (vale o webhook do painel).
-    createCardPayment: (input) =>
+    // Sem transaction_security (padrão: sem desafio do banco) e sem callback_url (vale o webhook do painel).
+    // capture_mode automatic: aprovada ou recusada na resposta, sem estado intermediário.
+    createCardOrder: (input) =>
       call("cobrar cartão", async () => {
-        const res = await payment.create({
-          body: {
-            transaction_amount: input.amount,
-            token: input.card.token,
-            description: input.description,
-            installments: 1,
-            payment_method_id: input.card.paymentMethodId,
-            issuer_id: input.card.issuerId ? Number(input.card.issuerId) : undefined,
-            external_reference: input.externalReference,
-            payer: { email: input.payerEmail, identification: input.card.identification },
-          },
-          requestOptions: { idempotencyKey: input.idempotencyKey },
-        });
-        return toPayment(res);
+        try {
+          const res = await order.create({
+            body: {
+              type: "online",
+              processing_mode: "automatic",
+              capture_mode: "automatic",
+              total_amount: orderAmount(input.amount),
+              external_reference: input.externalReference,
+              description: input.description,
+              payer: { email: input.payerEmail, identification: input.card.identification },
+              transactions: {
+                payments: [
+                  {
+                    amount: orderAmount(input.amount),
+                    payment_method: { id: input.card.paymentMethodId, type: "credit_card", token: input.card.token, installments: 1 },
+                  },
+                ],
+              },
+            },
+            requestOptions: { idempotencyKey: input.idempotencyKey },
+          });
+          return toOrder(res);
+        } catch (e) {
+          if (!(e instanceof MPPaymentError)) throw e;
+          console.warn(providerErrorLine("cobrar cartão (recusado)", { name: e.name, status: e.status, message: e.message, causes: e.causes }));
+          return declinedCard(e);
+        }
       }),
-    createPixPayment: (input) =>
+    createPixOrder: (input) =>
       call("gerar Pix", async () => {
-        const res = await payment.create({
+        const res = await order.create({
           body: {
-            transaction_amount: input.amount,
-            description: input.description,
-            payment_method_id: "pix",
+            type: "online",
+            processing_mode: "automatic",
+            total_amount: orderAmount(input.amount),
             external_reference: input.externalReference,
-            date_of_expiration: mpDateTime(input.expiresAt),
+            description: input.description,
             payer: { email: input.payerEmail },
+            transactions: {
+              payments: [
+                {
+                  amount: orderAmount(input.amount),
+                  payment_method: { id: "pix", type: "bank_transfer" },
+                  expiration_time: pixDuration(input.expiresAt),
+                },
+              ],
+            },
           },
           requestOptions: { idempotencyKey: input.idempotencyKey },
         });
-        const qrCode = res.point_of_interaction?.transaction_data?.qr_code;
-        const qrCodeBase64 = res.point_of_interaction?.transaction_data?.qr_code_base64;
-        if (!qrCode || !qrCodeBase64) throw new BillingGatewayError(null, "Mercado Pago: resposta de Pix inesperada");
-        return { ...toPayment(res), qrCode, qrCodeBase64 };
+        const method = res.transactions?.payments?.[0]?.payment_method;
+        if (!method?.qr_code || !method.qr_code_base64) throw new BillingGatewayError(null, "Mercado Pago: resposta de Pix inesperada");
+        return { ...toOrder(res), qrCode: method.qr_code, qrCodeBase64: method.qr_code_base64 };
       }),
-    cancelPayment: (id) =>
-      call("cancelar pagamento", async () => {
-        await payment.cancel({ id });
+    cancelOrder: (id) =>
+      call("cancelar order", async () => {
+        await order.cancel({ id });
       }),
-    getPayment: (id) => call("consultar pagamento", async () => toPayment(await payment.get({ id }))),
-    searchPayments: (externalReference) =>
-      call("buscar pagamentos", async () => {
-        const res = await payment.search({ options: { external_reference: externalReference } });
-        return (res.results ?? []).map(toPayment);
-      }),
+    getOrder: (id) => call("consultar order", async () => toOrder(await order.get({ id }))),
   };
   return gateway;
 }
