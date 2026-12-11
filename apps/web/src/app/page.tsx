@@ -28,7 +28,7 @@ const DESCRIPTION =
 export const metadata: Metadata = {
   title: { absolute: TITLE },
   description: DESCRIPTION,
-  openGraph: { title: TITLE, description: DESCRIPTION, siteName: "Nutrindo", locale: "pt_BR", type: "website" },
+  openGraph: { title: TITLE, description: DESCRIPTION, url: "/", siteName: "Nutrindo", locale: "pt_BR", type: "website" },
 };
 
 const CONTAINER = "mx-auto w-full max-w-[1120px] px-4 sm:px-6 lg:px-8";

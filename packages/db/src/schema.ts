@@ -1,4 +1,4 @@
-import type { DraftContent, GoalFormula, GoalValues, Plan, PlanContent, PlanGoal } from "@nutrindo/core";
+import type { DraftContent, GoalFormula, GoalValues, Plan, PlanContent, PlanGoal, PlanId } from "@nutrindo/core";
 import { sql } from "drizzle-orm";
 import {
   bigserial,
@@ -57,6 +57,8 @@ export const checkinStatus = pgEnum("checkin_status", ["followed", "partial", "m
 export const templateKind = pgEnum("template_kind", ["plan", "meal"]);
 export const measureSource = pgEnum("measure_source", ["pof", "nutritionist"]);
 export const appArea = pgEnum("app_area", ["nutritionist", "patient"]);
+export const subscriptionStatus = pgEnum("subscription_status", ["pending", "active", "canceled"]);
+export const planChangeStatus = pgEnum("plan_change_status", ["pending", "applied", "canceled"]);
 
 const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
 const updatedAt = () =>
@@ -446,6 +448,76 @@ export const auditEvents = pgTable(
   ],
 ).enableRLS();
 
+/**
+ * Assinatura do nutricionista no Mercado Pago. O estado só muda pela API (ações do nutricionista,
+ * webhook e cron). Não guarda e-mail nem dado de cartão.
+ */
+export const subscriptions = pgTable(
+  "subscriptions",
+  {
+    // Sem default: a API gera o id antes de chamar o Mercado Pago (vira o `external_reference`).
+    id: uuid("id").primaryKey(),
+    nutritionistId: uuid("nutritionist_id")
+      .notNull()
+      .references(() => nutritionists.userId, { onDelete: "cascade" }),
+    planId: text("plan_id").$type<PlanId>().notNull(),
+    scheduledPlanId: text("scheduled_plan_id").$type<PlanId>(),
+    scheduledFrom: timestamp("scheduled_from", { withTimezone: true }),
+    status: subscriptionStatus("status").notNull(),
+    mpPreapprovalId: text("mp_preapproval_id").notNull().unique(),
+    initPoint: text("init_point").notNull(),
+    nextPaymentDate: timestamp("next_payment_date", { withTimezone: true }),
+    overdueSince: timestamp("overdue_since", { withTimezone: true }),
+    paidUntil: timestamp("paid_until", { withTimezone: true }),
+    canceledAt: timestamp("canceled_at", { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    // Uma assinatura aberta (pendente ou ativa) por nutricionista.
+    uniqueIndex("subscriptions_nutritionist_open_key")
+      .on(t.nutritionistId)
+      .where(sql`${t.status} in ('pending','active')`),
+    index("subscriptions_nutritionist_idx").on(t.nutritionistId, t.status),
+    index("subscriptions_overdue_idx")
+      .on(t.overdueSince)
+      .where(sql`${t.overdueSince} is not null`),
+  ],
+).enableRLS();
+
+/**
+ * Subida de faixa com a diferença proporcional paga na hora (Checkout Pro). O valor é calculado e gravado
+ * pela API ao criar a troca; a faixa só muda quando o pagamento aprovado confere com esta linha.
+ * `mpPaymentId` numa troca não aplicada: pagamento que chegou depois de expirar ou de ser substituída (estorno manual).
+ */
+export const planChanges = pgTable(
+  "plan_changes",
+  {
+    // Sem default: a API gera o id antes de chamar o Mercado Pago (vira o `external_reference`).
+    id: uuid("id").primaryKey(),
+    nutritionistId: uuid("nutritionist_id")
+      .notNull()
+      .references(() => nutritionists.userId, { onDelete: "cascade" }),
+    subscriptionId: uuid("subscription_id")
+      .notNull()
+      .references(() => subscriptions.id, { onDelete: "cascade" }),
+    fromPlanId: text("from_plan_id").$type<PlanId>().notNull(),
+    toPlanId: text("to_plan_id").$type<PlanId>().notNull(),
+    amountCents: integer("amount_cents").notNull(),
+    /** Próxima cobrança da assinatura no Mercado Pago quando a troca foi criada (fim do ciclo do cálculo). */
+    cycleEnd: timestamp("cycle_end", { withTimezone: true }).notNull(),
+    status: planChangeStatus("status").notNull(),
+    mpPreferenceId: text("mp_preference_id").notNull(),
+    initPoint: text("init_point").notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    mpPaymentId: text("mp_payment_id").unique(),
+    appliedAt: timestamp("applied_at", { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [index("plan_changes_nutritionist_idx").on(t.nutritionistId, t.status)],
+).enableRLS();
+
 export type Profile = typeof profiles.$inferSelect;
 export type NewProfile = typeof profiles.$inferInsert;
 export type Food = typeof foods.$inferSelect;
@@ -478,3 +550,7 @@ export type PatientImportRow = typeof patientImports.$inferSelect;
 export type NewPatientImportRow = typeof patientImports.$inferInsert;
 export type AuditEventRow = typeof auditEvents.$inferSelect;
 export type NewAuditEventRow = typeof auditEvents.$inferInsert;
+export type SubscriptionRow = typeof subscriptions.$inferSelect;
+export type NewSubscriptionRow = typeof subscriptions.$inferInsert;
+export type PlanChangeRow = typeof planChanges.$inferSelect;
+export type NewPlanChangeRow = typeof planChanges.$inferInsert;

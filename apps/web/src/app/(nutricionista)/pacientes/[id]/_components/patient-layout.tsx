@@ -18,7 +18,7 @@ import { Menu, type MenuItem } from "@/components/ui/menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/components/ui/toast";
 import { TabsNav, TabsNavView, type TabItem } from "@/components/ui/tabs-nav";
-import { isNotFound } from "@/lib/api/errors";
+import { errorMessage, isNotFound } from "@/lib/api/errors";
 import { useCreateInvite, useRevokeInvite } from "@/lib/api/invites";
 import { usePatient, useSetHideNumbers, useSetPatientActive } from "@/lib/api/patients";
 import { useViewer } from "@/lib/api/viewer";
@@ -146,7 +146,7 @@ export function PatientLayout({ patientId, children }: { patientId: string; chil
   }
 
   function changeActive(active: boolean) {
-    setActive.mutate({ id: patient.id, active }, { onError });
+    setActive.mutate({ id: patient.id, active }, { onError: (e) => toast(errorMessage(e, SAVE_ERROR), "info") });
   }
 
   function changeHideNumbers(hide: boolean) {

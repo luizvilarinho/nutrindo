@@ -22,6 +22,7 @@ import {
   planReads,
   plans,
   profiles,
+  subscriptions,
   templates,
 } from "../../schema";
 import { REFERENCE_TACO_CODES } from "../reference-measures";
@@ -168,6 +169,17 @@ try {
       { userId: nutriId("nutri"), crnRegion: 3, crnNumber: "12345", contactPhone: DEV_USERS.nutri.phone, inactivityDays: 3, showNumbersByDefault: true },
       { userId: nutriId("nutri2"), crnRegion: 4, crnNumber: "23456", contactPhone: DEV_USERS.nutri2.phone, inactivityDays: 5, showNumbersByDefault: false },
     ]);
+    // Assinatura fictícia na Essencial, para a conta principal (mais de 10 pacientes ativos) poder cadastrar.
+    // O id não existe no Mercado Pago: mudar de faixa com ela falha.
+    await tx.insert(subscriptions).values({
+      id: randomUUID(),
+      nutritionistId: nutriId("nutri"),
+      planId: "essencial",
+      status: "active",
+      mpPreapprovalId: "dev-seed-nutri",
+      initPoint: "",
+      nextPaymentDate: new Date(now.getTime() + 12 * 24 * 60 * 60 * 1000),
+    });
     // Aceite LGPD do cadastro de cada conta.
     await tx.insert(consents).values(keys.map((k) => ({ userId: userIds[k], patientId: null, kind: "lgpd" as const, termsVersion: TERMS_VERSION, acceptedAt: now })));
 

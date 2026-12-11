@@ -32,7 +32,7 @@ const probeRouter = createTRPCRouter({
   patient: patientProcedure.query(({ ctx }) => ctx.patientId),
 });
 const probe = (tx: Database, user: AuthUser | null) =>
-  createCallerFactory(probeRouter)({ db: tx, user, appUrl: "http://127.0.0.1:3200", email: null });
+  createCallerFactory(probeRouter)({ db: tx, user, appUrl: "http://127.0.0.1:3200", email: null, billing: null });
 
 async function codeOf(promise: Promise<unknown>): Promise<string | null> {
   try {
@@ -142,7 +142,7 @@ describe("formato do erro", () => {
       endpoint: "/trpc",
       req: new Request("http://127.0.0.1/trpc/fail"),
       router,
-      createContext: () => ({ db: null as never, user: null, appUrl: "", email: null }),
+      createContext: () => ({ db: null as never, user: null, appUrl: "", email: null, billing: null }),
     });
     const body = (await res.json()) as { error: { json: { message: string } } };
     expect(res.status).toBe(500);

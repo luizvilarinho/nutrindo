@@ -1,7 +1,18 @@
 import { schema } from "@nutrindo/db";
 import { eq } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
-import { callerFor, closeTestDb, createNutritionist, createPatient, createProfile, createUser, hasDb, linkPatient, withRollback } from "../test/harness";
+import {
+  callerFor,
+  closeTestDb,
+  createNutritionist,
+  createPatient,
+  createProfile,
+  createSubscription,
+  createUser,
+  hasDb,
+  linkPatient,
+  withRollback,
+} from "../test/harness";
 
 const DATA = {
   name: "Marina Lopes",
@@ -130,4 +141,46 @@ describe.skipIf(!hasDb)("patients", () => {
       });
       expect(await caller.patients.count()).toEqual({ total: 1, active: 1 });
     }));
+
+  describe("limite da faixa no servidor", () => {
+    async function withActive(tx: Parameters<typeof createPatient>[0], nutritionistId: string, n: number) {
+      for (let i = 0; i < n; i++) await createPatient(tx, nutritionistId, { name: `Paciente ${i + 1}` });
+    }
+
+    it("na gratuita, com 10 ativos, recusa cadastrar e reativar; inativos não contam", () =>
+      withRollback(async (tx) => {
+        const nutri = await createNutritionist(tx);
+        const caller = callerFor(tx, nutri);
+        await withActive(tx, nutri.id, 9);
+        const inactive = await createPatient(tx, nutri.id, { active: false });
+        await caller.patients.create({ data: DATA, invite: "nenhum" });
+        await expect(caller.patients.create({ data: { ...DATA, name: "Décimo primeiro", email: null }, invite: "nenhum" })).rejects.toMatchObject({
+          code: "BAD_REQUEST",
+          message: "A faixa Inicial vai até 10 pacientes e você já tem 10. Mude de faixa ou desative pacientes que não atende mais.",
+        });
+        await expect(caller.patients.setActive({ id: inactive.id, active: true })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+        expect(await caller.patients.count()).toEqual({ total: 11, active: 10 });
+      }));
+
+    it("importação que passa do limite recusa o lote inteiro", () =>
+      withRollback(async (tx) => {
+        const nutri = await createNutritionist(tx);
+        const caller = callerFor(tx, nutri);
+        await withActive(tx, nutri.id, 8);
+        const rows = [1, 2, 3].map((i) => ({ ...DATA, name: `Importado ${i}`, email: null }));
+        await expect(caller.patients.importBatch({ fileName: "a.csv", rows })).rejects.toMatchObject({
+          code: "BAD_REQUEST",
+          message: "São 3 pacientes, mas a faixa Inicial só comporta mais 2. Mude de faixa ou reduza o arquivo.",
+        });
+        expect(await caller.patients.count()).toEqual({ total: 8, active: 8 });
+      }));
+
+    it("com assinatura ativa na Essencial, cadastra o 11º", () =>
+      withRollback(async (tx) => {
+        const nutri = await createNutritionist(tx);
+        await createSubscription(tx, nutri.id, { planId: "essencial" });
+        await withActive(tx, nutri.id, 10);
+        await expect(callerFor(tx, nutri).patients.create({ data: DATA, invite: "nenhum" })).resolves.toMatchObject({ invite: null });
+      }));
+  });
 });
