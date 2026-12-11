@@ -1,17 +1,17 @@
 import "server-only";
 import {
   BillingGatewayError,
+  declinedCard,
+  pixDuration,
   providerErrorLine,
+  toOrder,
   type BillingGateway,
-  type MpCardDecline,
-  type MpOrder,
   type MpPreapproval,
   type MpPreapprovalStatus,
 } from "@nutrindo/api";
 import { Invoice, MercadoPagoConfig, MercadoPagoError, MPPaymentError, Order, PreApproval } from "mercadopago";
 
 type PreApprovalResponse = Awaited<ReturnType<PreApproval["get"]>>;
-type OrderResponse = Awaited<ReturnType<Order["get"]>>;
 
 let gateway: BillingGateway | null | undefined;
 
@@ -43,45 +43,17 @@ function toPreapproval(res: PreApprovalResponse): MpPreapproval {
   };
 }
 
-function toOrder(res: OrderResponse): MpOrder {
-  if (!res.id || !res.status) throw new BillingGatewayError(null, "Mercado Pago: resposta de order inesperada");
-  const payment = res.transactions?.payments?.[0];
-  const amount = res.total_amount === undefined ? NaN : Number(res.total_amount);
-  return {
-    id: res.id,
-    status: res.status,
-    statusDetail: payment?.status_detail ?? res.status_detail ?? null,
-    method: payment?.payment_method?.id ?? null,
-    externalReference: res.external_reference ?? null,
-    amount: Number.isFinite(amount) ? amount : null,
-    // A order não traz a moeda: a de uma order online é a do país da conta.
-    currency: res.currency ?? (res.country_code === "BRA" ? "BRL" : null),
-    dateApproved: res.status === "processed" ? toDate(res.last_updated_date) : null,
-  };
-}
-
 /** Valor no formato da API de Orders: texto com 2 casas. */
 function orderAmount(amount: number): string {
   return amount.toFixed(2);
 }
 
-/** Validade do Pix em duração ISO 8601 (`PT60M`), contada de agora até `expiresAt`. */
-function pixDuration(expiresAt: Date): string {
-  return `PT${Math.floor((expiresAt.getTime() - Date.now()) / 60_000)}M`;
-}
+/** Texto curto na fatura do cartão (`statement_descriptor` do pagamento da order). */
+const STATEMENT_DESCRIPTOR = "NUTRINDO";
 
-/**
- * Cartão recusado: a API de Orders responde 402 e o SDK só guarda o corpo serializado na mensagem do erro.
- * Com a order no corpo (`data`), devolve ela; senão, só a recusa.
- */
-function declinedCard(e: MPPaymentError): MpOrder | MpCardDecline {
-  try {
-    const data = (JSON.parse(e.message) as { data?: OrderResponse } | null)?.data;
-    if (data) return { ...toOrder(data), status: "failed" };
-  } catch {
-    // mensagem que não é o corpo, ou corpo sem a order
-  }
-  return { id: null, status: "failed", statusDetail: null };
+/** Item único da order, com o texto do Nutrindo: sem item, o Mercado Pago mostrava "Venda de produtos". */
+function orderItems(description: string, amount: number) {
+  return [{ title: description, unit_price: orderAmount(amount), quantity: 1 }];
 }
 
 /**
@@ -168,12 +140,19 @@ export function getBillingGateway(): BillingGateway | null {
               total_amount: orderAmount(input.amount),
               external_reference: input.externalReference,
               description: input.description,
+              items: orderItems(input.description, input.amount),
               payer: { email: input.payerEmail, identification: input.card.identification },
               transactions: {
                 payments: [
                   {
                     amount: orderAmount(input.amount),
-                    payment_method: { id: input.card.paymentMethodId, type: "credit_card", token: input.card.token, installments: 1 },
+                    payment_method: {
+                      id: input.card.paymentMethodId,
+                      type: "credit_card",
+                      token: input.card.token,
+                      installments: 1,
+                      statement_descriptor: STATEMENT_DESCRIPTOR,
+                    },
                   },
                 ],
               },
@@ -183,8 +162,15 @@ export function getBillingGateway(): BillingGateway | null {
           return toOrder(res);
         } catch (e) {
           if (!(e instanceof MPPaymentError)) throw e;
-          console.warn(providerErrorLine("cobrar cartão (recusado)", { name: e.name, status: e.status, message: e.message, causes: e.causes }));
-          return declinedCard(e);
+          const declined = declinedCard(e.message);
+          // Só o código do motivo (sem dado pessoal). Sem ele, a linha mascarada do erro.
+          const reason = declined.statusDetail && /^[a-z0-9_]{1,60}$/i.test(declined.statusDetail) ? declined.statusDetail : null;
+          console.warn(
+            reason
+              ? `Mercado Pago: cobrar cartão recusado (${reason}).`
+              : providerErrorLine("cobrar cartão (recusado)", { name: e.name, status: e.status, message: e.message, causes: e.causes }),
+          );
+          return declined;
         }
       }),
     createPixOrder: (input) =>
@@ -196,13 +182,14 @@ export function getBillingGateway(): BillingGateway | null {
             total_amount: orderAmount(input.amount),
             external_reference: input.externalReference,
             description: input.description,
+            items: orderItems(input.description, input.amount),
             payer: { email: input.payerEmail },
             transactions: {
               payments: [
                 {
                   amount: orderAmount(input.amount),
                   payment_method: { id: "pix", type: "bank_transfer" },
-                  expiration_time: pixDuration(input.expiresAt),
+                  expiration_time: pixDuration(input.expiresAt, new Date()),
                 },
               ],
             },

@@ -62,7 +62,6 @@ const cardToken = z.string().trim().min(1).max(256).regex(/^[A-Za-z0-9_-]+$/);
 const cardInput = z.object({
   token: cardToken,
   paymentMethodId: z.string().regex(/^[a-z0-9_]{2,40}$/),
-  issuerId: z.string().regex(/^\d{1,12}$/).nullable(),
   identification: z.object({
     type: z.enum(["CPF", "CNPJ"]),
     number: z
@@ -247,6 +246,8 @@ export const subscriptionRouter = createTRPCRouter({
       // Pagamento aprovado de uma troca anterior (webhook perdido) é aplicado ou recusado antes de criar outra.
       const previous = await loadPendingChange(ctx.db, ctx.nutritionistId);
       if (previous) await gatewayCall(() => reconcileChange(ctx.db, billing, previous, now));
+      // Troca cujo Pix foi cancelado no Mercado Pago dentro da transação: se ela for desfeita, o QR não pode voltar.
+      const released: { changeId: string | null } = { changeId: null };
       const outcome = await ctx.db.transaction(async (tx): Promise<UpgradeResult | { kind: "card"; order: MpOrder | MpCardDecline }> => {
         await lockNutritionist(tx, ctx.nutritionistId);
         const { row, fromPlanId, target } = await upgradeTarget(tx, ctx.nutritionistId, input.planId, now);
@@ -285,10 +286,14 @@ export const subscriptionRouter = createTRPCRouter({
         let change: PlanChangeRow;
         if (same) {
           if ((await gatewayCall(() => releasePendingPix(billing, same))) === "busy") badRequest(PAYMENT_CONFIRMING);
-          if (same.pixQrCode) await tx.update(planChanges).set({ pixQrCode: null, pixQrCodeBase64: null }).where(eq(planChanges.id, same.id));
+          if (same.pixQrCode) {
+            released.changeId = same.id;
+            await tx.update(planChanges).set({ pixQrCode: null, pixQrCodeBase64: null }).where(eq(planChanges.id, same.id));
+          }
           change = same;
         } else {
           if (pending && (await gatewayCall(() => releasePendingPix(billing, pending))) === "busy") badRequest(PAYMENT_CONFIRMING);
+          if (pending?.pixQrCode) released.changeId = pending.id;
           await cancelPendingChanges(tx, ctx.nutritionistId);
           const [inserted] = await tx
             .insert(planChanges)
@@ -348,6 +353,10 @@ export const subscriptionRouter = createTRPCRouter({
           .set({ method: "card", ...(charged.id ? { mpOrderId: charged.id } : {}) })
           .where(eq(planChanges.id, change.id));
         return { kind: "card", order: charged };
+      }).catch(async (e: unknown) => {
+        const changeId = released.changeId;
+        if (changeId) await ctx.db.update(planChanges).set({ pixQrCode: null, pixQrCodeBase64: null }).where(eq(planChanges.id, changeId)).catch(() => {});
+        throw e;
       });
 
       if (outcome.kind !== "card") return outcome;

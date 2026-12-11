@@ -19,6 +19,30 @@ function appUrlFrom(headers: Headers): string {
   return LOCAL_HOST.test(host) ? `http://${host}` : "";
 }
 
+/** E-mail de usuário de teste do Mercado Pago (o único que `MP_TEST_PAYER_EMAIL` aceita). */
+const TEST_USER_EMAIL = /^test_user_[^@\s]+@testuser\.com$/i;
+
+let testPayerWarned = false;
+
+/**
+ * `MP_TEST_PAYER_EMAIL`: só um e-mail de usuário de teste substitui o pagador; outro valor é ignorado. Em
+ * qualquer caso, um aviso no log (uma vez por instância), para a variável não ficar esquecida com as credenciais reais.
+ */
+function testPayerEmail(): string | null {
+  const value = process.env.MP_TEST_PAYER_EMAIL?.trim().toLowerCase();
+  if (!value) return null;
+  const accepted = TEST_USER_EMAIL.test(value);
+  if (!testPayerWarned) {
+    testPayerWarned = true;
+    console.warn(
+      accepted
+        ? "MP_TEST_PAYER_EMAIL ativa: o Mercado Pago recebe o comprador de teste como pagador. Apague a variável antes das credenciais reais."
+        : "MP_TEST_PAYER_EMAIL ignorada: não é um e-mail de usuário de teste do Mercado Pago (test_user_...@testuser.com).",
+    );
+  }
+  return accepted ? value : null;
+}
+
 /**
  * Quando esta sessão entrou. A claim `amr` do token guarda a hora de cada método de entrada e não
  * muda ao renovar o token (ao contrário de `last_sign_in_at`, que vale para a conta toda).
@@ -64,6 +88,6 @@ export async function createContext(headers: Headers): Promise<TRPCContext> {
     appUrl: appUrlFrom(headers),
     email: getEmailSender(),
     billing: getBillingGateway(),
-    testPayerEmail: process.env.MP_TEST_PAYER_EMAIL?.trim().toLowerCase() || null,
+    testPayerEmail: testPayerEmail(),
   };
 }

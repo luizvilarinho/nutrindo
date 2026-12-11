@@ -1,5 +1,5 @@
-// Faixas da assinatura do nutricionista e a faixa que vale em cada momento. Valores e limites
-// ainda em validação: mude só aqui (a API, a tela e a landing leem deste arquivo).
+// Faixas da assinatura do nutricionista e a faixa que vale em cada momento. Valores e limites:
+// mude só aqui (a API, a tela e a landing leem deste arquivo).
 
 import { daysBetween } from "./dates";
 
@@ -83,7 +83,7 @@ export function effectivePlanId(subs: SubscriptionSnapshot[], now: Date): PlanId
 
 /**
  * Menor diferença cobrada na hora pela subida de faixa, em reais. Abaixo disso, a subida vale a partir
- * da próxima cobrança. Valor conservador: o mínimo do Checkout Pro ainda precisa ser confirmado no sandbox.
+ * da próxima cobrança. Valor conservador: o mínimo de uma order avulsa ainda precisa ser confirmado no teste.
  */
 export const MIN_PRORATION_AMOUNT = 5;
 

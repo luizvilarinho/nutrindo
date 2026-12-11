@@ -56,7 +56,6 @@ export type MpPixOrder = MpOrder & { qrCode: string; qrCodeBase64: string };
 export type CardInput = {
   token: string;
   paymentMethodId: string;
-  issuerId: string | null;
   identification: { type: "CPF" | "CNPJ"; number: string };
 };
 

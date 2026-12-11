@@ -12,6 +12,7 @@ import {
 } from "@nutrindo/core";
 import { schema, type Database, type NewSubscriptionRow, type PlanChangeRow, type SubscriptionRow } from "@nutrindo/db";
 import { and, eq, gt, inArray, lte, or, sql } from "drizzle-orm";
+import { z } from "zod";
 import type { DbExecutor } from "../db";
 import { BillingGatewayError, type BillingGateway, type MpPreapproval } from "./gateway";
 
@@ -21,6 +22,7 @@ const { nutritionists, patients, subscriptions } = schema;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const OPEN_STATUSES = ["pending", "active"] as const;
+const uuid = z.uuid();
 
 /** Trava a linha do nutricionista até o fim da transação: serializa as ações da assinatura e a checagem de limite. */
 export async function lockNutritionist(tx: DbExecutor, nutritionistId: string): Promise<void> {
@@ -151,7 +153,15 @@ export async function reconcilePreapproval(db: Database, gateway: BillingGateway
   const mp = await gateway.getPreapproval(mpPreapprovalId);
   return db.transaction(async (tx) => {
     const [row] = await tx.select().from(subscriptions).where(eq(subscriptions.mpPreapprovalId, mpPreapprovalId)).limit(1).for("update");
-    if (!row) return "unknown";
+    if (!row) {
+      // Autorizada com referência no formato do Nutrindo, sem linha no banco (criação que estourou o tempo ou gravação desfeita).
+      if (mp.status === "authorized" && mp.externalReference && uuid.safeParse(mp.externalReference).success) {
+        console.warn(
+          `Assinatura ${mp.id} autorizada no Mercado Pago (referência ${mp.externalReference}) sem registro no Nutrindo. Confira, cancele e estorne no painel do Mercado Pago.`,
+        );
+      }
+      return "unknown";
+    }
     const patch = changedOnly(row, applyPreapproval(row, mp, now));
     if (Object.keys(patch).length === 0) return "unchanged";
     await tx.update(subscriptions).set(patch).where(eq(subscriptions.id, row.id));

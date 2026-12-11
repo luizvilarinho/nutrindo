@@ -34,7 +34,8 @@ export const PIX_MIN_MINUTES = 31;
 
 /**
  * Cancela o Pix ainda não pago da última tentativa da troca (antes de pagar com cartão ou de substituí-la).
- * `busy`: a order dela está sem resultado, e a troca não pode ser paga de novo nem substituída.
+ * `busy`: a order dela está sem resultado, ou aprovada e ainda não aplicada, e a troca não pode ser paga de
+ * novo nem substituída.
  */
 export async function releasePendingPix(gateway: BillingGateway, change: PlanChangeRow): Promise<"free" | "busy"> {
   if (!change.mpOrderId) return "free";
@@ -43,7 +44,7 @@ export async function releasePendingPix(gateway: BillingGateway, change: PlanCha
     await gateway.cancelOrder(order.id);
     return "free";
   }
-  return ORDER_IN_PROGRESS.has(order.status) ? "busy" : "free";
+  return order.status === ORDER_APPROVED || ORDER_IN_PROGRESS.has(order.status) ? "busy" : "free";
 }
 
 /** A subida pendente mais recente do nutricionista (pode já ter expirado). */
@@ -126,7 +127,13 @@ export async function applyChangeOrder(db: Database, gateway: BillingGateway, or
   const ref = order.externalReference;
   if (!ref || !uuid.safeParse(ref).success) return "unknown";
   const [found] = await db.select().from(planChanges).where(eq(planChanges.id, ref)).limit(1);
-  if (!found) return "unknown";
+  if (!found) {
+    // Order aprovada com referência no formato do Nutrindo, sem a troca no banco (gravação desfeita depois da cobrança).
+    if (order.status === ORDER_APPROVED) {
+      console.warn(`Order ${order.id} aprovada no Mercado Pago (referência ${ref}) sem troca no Nutrindo. Confira e estorne no painel do Mercado Pago.`);
+    }
+    return "unknown";
+  }
   if (order.status !== ORDER_APPROVED) return "unchanged";
   // Ciclo atual direto do Mercado Pago, fora da transação.
   const [sub] = await db.select().from(subscriptions).where(eq(subscriptions.id, found.subscriptionId)).limit(1);

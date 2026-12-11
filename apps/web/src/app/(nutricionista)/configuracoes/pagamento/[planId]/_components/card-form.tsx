@@ -53,7 +53,6 @@ export function CardForm({
       submitRef.current({
         token: data.token,
         paymentMethodId: data.payment_method_id,
-        issuerId: data.issuer_id || null,
         identification: {
           type: data.payer.identification?.type === "CNPJ" ? "CNPJ" : "CPF",
           number: data.payer.identification?.number ?? "",
