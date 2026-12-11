@@ -3,7 +3,7 @@ import { schema, type Database } from "@nutrindo/db";
 import { eq } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { CARD_NOT_ACCEPTED } from "../billing/decline";
-import type { CardInput } from "../billing/gateway";
+import type { BillingGateway, CardInput } from "../billing/gateway";
 import { createCaller } from "../root";
 import { createFakeBilling } from "../test/fake-billing";
 import {
@@ -18,6 +18,7 @@ import {
   linkPatient,
   withRollback,
 } from "../test/harness";
+import type { AuthUser } from "../trpc";
 
 const DAY = 86_400_000;
 
@@ -91,6 +92,44 @@ describe.skipIf(!hasDb)("subscription", () => {
         ["pre-2", "pending"],
       ]);
       expect(rows.find((r) => r.mpPreapprovalId === "pre-1")?.paidUntil).toBeNull();
+    }));
+
+  it("com MP_TEST_PAYER_EMAIL, o Mercado Pago recebe o e-mail de teste como pagador (assinatura, cartão e Pix); sem ela, o da sessão", () =>
+    withRollback(async (tx) => {
+      const testPayerEmail = "test_user_123@testuser.com";
+      /** Gateway falso que registra o e-mail do pagador da assinatura, do cartão e do Pix. */
+      function recording(fake: ReturnType<typeof createFakeBilling>) {
+        const emails: string[] = [];
+        const gateway: BillingGateway = {
+          ...fake.gateway,
+          createPreapproval: (input) => (emails.push(input.payerEmail), fake.gateway.createPreapproval(input)),
+          createCardPayment: (input) => (emails.push(input.payerEmail), fake.gateway.createCardPayment(input)),
+          createPixPayment: (input) => (emails.push(input.payerEmail), fake.gateway.createPixPayment(input)),
+        };
+        return { emails, gateway };
+      }
+      const callerWith = (user: AuthUser, gateway: BillingGateway, email?: string | null) =>
+        createCaller({ db: tx, user, appUrl: "http://127.0.0.1:3200", email: null, billing: gateway, testPayerEmail: email });
+
+      // Um só Mercado Pago falso nas contratações: o id da assinatura é único no banco.
+      const checkoutFake = createFakeBilling();
+      for (const [i, email, expected] of [
+        [1, testPayerEmail, (_: AuthUser) => testPayerEmail],
+        [2, null, (user: AuthUser) => user.email],
+        [3, undefined, (user: AuthUser) => user.email],
+      ] as const) {
+        const nutri = await createNutritionist(tx);
+        const checkout = recording(checkoutFake);
+        await callerWith(nutri, checkout.gateway, email).subscription.startCheckout({ planId: "essencial", cardToken: `tok-${i}` });
+        expect(checkout.emails).toEqual([expected(nutri)]);
+
+        const active = await activeNutri(tx);
+        const upgrade = recording(active.fake);
+        const caller = callerWith(active.nutri, upgrade.gateway, email);
+        await caller.subscription.upgrade({ planId: "profissional", payment: { method: "pix" } });
+        await caller.subscription.upgrade({ planId: "profissional", payment: { method: "card", card: card("tok-2") } });
+        expect(upgrade.emails).toEqual([expected(active.nutri), expected(active.nutri)]);
+      }
     }));
 
   it("startCheckout recusa a gratuita, quem já assina, token ausente, e falha fechada sem gateway ou sem APP_URL", () =>

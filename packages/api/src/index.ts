@@ -12,6 +12,7 @@ export {
   type MpPreapprovalStatus,
 } from "./billing/gateway";
 export { CARD_NOT_ACCEPTED, declineMessage } from "./billing/decline";
+export { providerErrorLine } from "./billing/provider-log";
 export type { PixView, UpgradeResult } from "./routers/subscription";
 export { expireOverdueSubscriptions } from "./billing/subscriptions";
 export { handleMercadoPagoWebhook, verifyMercadoPagoSignature } from "./billing/webhook";

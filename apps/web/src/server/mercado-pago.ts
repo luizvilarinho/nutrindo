@@ -1,5 +1,5 @@
 import "server-only";
-import { BillingGatewayError, type BillingGateway, type MpPayment, type MpPreapproval, type MpPreapprovalStatus } from "@nutrindo/api";
+import { BillingGatewayError, providerErrorLine, type BillingGateway, type MpPayment, type MpPreapproval, type MpPreapprovalStatus } from "@nutrindo/api";
 import { Invoice, MercadoPagoConfig, MercadoPagoError, Payment, PreApproval } from "mercadopago";
 
 type PreApprovalResponse = Awaited<ReturnType<PreApproval["get"]>>;
@@ -59,12 +59,20 @@ function mpDateTime(date: Date): string {
   return new Date(date.getTime() - 3 * 60 * 60 * 1000).toISOString().replace("Z", "-03:00");
 }
 
-/** Chama o Mercado Pago e troca qualquer falha por um erro sem o texto devolvido por ele (pode ter o e-mail). */
+/**
+ * Chama o Mercado Pago e troca qualquer falha por um erro sem o texto devolvido por ele (pode ter o e-mail).
+ * O motivo vai só para o log do servidor, mascarado: status, códigos e mensagem, nunca a requisição.
+ */
 async function call<T>(operation: string, fn: () => Promise<T>): Promise<T> {
   try {
     return await fn();
   } catch (e) {
     if (e instanceof BillingGatewayError) throw e;
+    console.error(
+      e instanceof MercadoPagoError
+        ? providerErrorLine(operation, { name: e.name, status: e.status, message: e.message, causes: e.causes })
+        : `Mercado Pago: ${operation} falhou (${e instanceof Error ? e.name : "erro"}).`,
+    );
     const status = e instanceof MercadoPagoError && e.status > 0 ? e.status : null;
     throw new BillingGatewayError(status, `Mercado Pago: ${operation} falhou`);
   }

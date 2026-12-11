@@ -17,7 +17,7 @@ import {
 } from "../billing/plan-changes";
 import { cancelAtMercadoPago, loadSubscriptions, lockNutritionist, reconcilePreapproval, toView } from "../billing/subscriptions";
 import type { DbExecutor } from "../db";
-import { createTRPCRouter, nutritionistProcedure, type TRPCContext } from "../trpc";
+import { createTRPCRouter, nutritionistProcedure, type AuthUser, type TRPCContext } from "../trpc";
 
 // Assinatura do nutricionista (Mercado Pago). Em toda mudança, o Mercado Pago é chamado antes de gravar,
 // dentro da transação com o nutricionista travado: se ele falhar, nada muda no banco.
@@ -113,6 +113,11 @@ async function upgradeTarget(db: DbExecutor, nutritionistId: string, planId: Pla
   return { row, fromPlanId, target };
 }
 
+/** E-mail do pagador no Mercado Pago: o da sessão, nunca do navegador. Com `MP_TEST_PAYER_EMAIL`, o do usuário de teste. */
+function payerEmail(ctx: { user: AuthUser; testPayerEmail?: string | null }): string {
+  return ctx.testPayerEmail || ctx.user.email;
+}
+
 function logFailure(what: string, id: string, e: unknown) {
   // A tela mostra o que está no banco; o webhook ou a próxima leitura atualizam depois.
   console.error(`Falha ao conferir ${what} ${id} no Mercado Pago (${e instanceof Error ? e.name : "erro"}).`);
@@ -192,7 +197,7 @@ export const subscriptionRouter = createTRPCRouter({
               .createPreapproval({
                 reason: `Nutrindo, faixa ${plan.name}`,
                 externalReference: id,
-                payerEmail: ctx.user.email,
+                payerEmail: payerEmail(ctx),
                 amount: plan.monthlyPrice,
                 backUrl: `${ctx.appUrl}/configuracoes`,
                 cardToken: input.cardToken,
@@ -310,7 +315,7 @@ export const subscriptionRouter = createTRPCRouter({
               description,
               externalReference: change.id,
               amount: quote.amount,
-              payerEmail: ctx.user.email,
+              payerEmail: payerEmail(ctx),
               expiresAt: change.expiresAt,
               idempotencyKey: `${change.id}-pix-${now.getTime()}`,
             }),
@@ -330,7 +335,7 @@ export const subscriptionRouter = createTRPCRouter({
               description,
               externalReference: change.id,
               amount: quote.amount,
-              payerEmail: ctx.user.email,
+              payerEmail: payerEmail(ctx),
               card: payment.card,
               idempotencyKey: `${change.id}-${tokenHash}`,
             })
