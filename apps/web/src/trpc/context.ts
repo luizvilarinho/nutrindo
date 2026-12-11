@@ -64,5 +64,6 @@ export async function createContext(headers: Headers): Promise<TRPCContext> {
     appUrl: appUrlFrom(headers),
     email: getEmailSender(),
     billing: getBillingGateway(),
+    testPayerEmail: process.env.MP_TEST_PAYER_EMAIL?.trim().toLowerCase() || null,
   };
 }

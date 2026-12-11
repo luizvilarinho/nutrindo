@@ -30,6 +30,11 @@ export type TRPCContext = {
   email: EmailSender | null;
   /** Mercado Pago; null quando não há `MP_ACCESS_TOKEN`. */
   billing: BillingGateway | null;
+  /**
+   * `MP_TEST_PAYER_EMAIL`: e-mail de usuário de teste que substitui o da sessão como pagador em toda chamada
+   * ao Mercado Pago. Só com as credenciais de teste; vazio (null) com as reais.
+   */
+  testPayerEmail?: string | null;
 };
 
 export const INTERNAL_MESSAGE = "Algo deu errado. Tente de novo.";
