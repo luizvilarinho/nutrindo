@@ -1,7 +1,7 @@
 import { createHmac, randomUUID } from "node:crypto";
 import { schema, type Database } from "@nutrindo/db";
 import { eq } from "drizzle-orm";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { createFakeBilling } from "../test/fake-billing";
 import { closeTestDb, createNutritionist, createSubscription, hasDb, withRollback } from "../test/harness";
 import { handleMercadoPagoWebhook, verifyMercadoPagoSignature } from "./webhook";
@@ -201,5 +201,31 @@ describe.skipIf(!hasDb)("webhook do Mercado Pago", () => {
       fake.orders.set("ord-x", { id: "ord-x", status: "processed", statusDetail: "accredited", method: "visa", externalReference: null, amount: 65, currency: "BRL", dateApproved: new Date() });
       expect(await deliver(tx, fake, "ord-x", "order")).toEqual({ status: 200, result: "unknown" });
       expect(await deliver(tx, fake, "ord-nao-existe", "order")).toEqual({ status: 200, result: "unknown" });
+    }));
+
+  it("assinatura autorizada ou order aprovada com referência do Nutrindo, mas sem registro no banco, vai para o log", () =>
+    withRollback(async (tx) => {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        const fake = createFakeBilling();
+        const ref = randomUUID();
+        fake.put("pre-orfa", { externalReference: ref });
+        expect(await deliver(tx, fake, "pre-orfa", "subscription_preapproval")).toEqual({ status: 200, result: "unknown" });
+        const order = fake.pay(randomUUID(), { amount: 85 });
+        expect(await deliver(tx, fake, order.id, "order")).toEqual({ status: 200, result: "unknown" });
+        expect(warn.mock.calls.map(([line]) => String(line))).toEqual([
+          expect.stringContaining(`Assinatura pre-orfa autorizada no Mercado Pago (referência ${ref}) sem registro no Nutrindo`),
+          expect.stringContaining(`Order ${order.id} aprovada no Mercado Pago`),
+        ]);
+        // Cancelada, ou order ainda não aprovada: nada no log.
+        warn.mockClear();
+        fake.put("pre-cancelada", { externalReference: randomUUID(), status: "canceled" });
+        expect(await deliver(tx, fake, "pre-cancelada", "subscription_preapproval")).toEqual({ status: 200, result: "unknown" });
+        const waiting = fake.pay(randomUUID(), { amount: 85, status: "action_required", dateApproved: null });
+        expect(await deliver(tx, fake, waiting.id, "order")).toEqual({ status: 200, result: "unknown" });
+        expect(warn).not.toHaveBeenCalled();
+      } finally {
+        warn.mockRestore();
+      }
     }));
 });

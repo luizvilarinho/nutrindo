@@ -5,7 +5,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { createFakeBilling } from "../test/fake-billing";
 import { closeTestDb, createNutritionist, createSubscription, hasDb, withRollback } from "../test/harness";
 import type { MpOrder } from "./gateway";
-import { reconcileChange, reconcileOrder } from "./plan-changes";
+import { reconcileChange, reconcileOrder, releasePendingPix } from "./plan-changes";
 
 const DAY = 86_400_000;
 
@@ -129,5 +129,22 @@ describe.skipIf(!hasDb)("liberação da subida pela order da diferença", () => 
       await reconcileChange(tx, fake.gateway, (await state()).change, new Date());
       expect((await state()).sub.planId).toBe("profissional");
       expect((await state()).change).toMatchObject({ status: "applied", mpOrderId: order.id });
+    }));
+
+  it("liberar a troca: Pix aguardando é cancelado; order sem resultado ou aprovada e ainda não aplicada a deixa ocupada", () =>
+    withRollback(async (tx) => {
+      const { fake, change, pay } = await setup(tx);
+      expect(await releasePendingPix(fake.gateway, change)).toBe("free");
+      const cases: [Partial<MpOrder>, "free" | "busy"][] = [
+        [{ method: "pix", status: "action_required", dateApproved: null }, "free"],
+        [{ status: "processing", dateApproved: null }, "busy"],
+        [{ status: "processed" }, "busy"],
+        [{ status: "failed", dateApproved: null }, "free"],
+      ];
+      for (const [patch, expected] of cases) {
+        const order = pay(patch);
+        expect(await releasePendingPix(fake.gateway, { ...change, mpOrderId: order.id })).toBe(expected);
+      }
+      expect(fake.calls.filter((c) => c.startsWith("cancelorder:"))).toHaveLength(1);
     }));
 });

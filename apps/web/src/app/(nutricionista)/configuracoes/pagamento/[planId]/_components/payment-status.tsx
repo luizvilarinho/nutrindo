@@ -1,6 +1,6 @@
 "use client";
 
-import { CircleCheck, CircleX, LoaderCircle } from "lucide-react";
+import { CircleCheck, CircleX, Clock, LoaderCircle } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { PageContainer } from "@/components/page-container";
@@ -38,23 +38,37 @@ function ResultCard({ icon, title, children, actions }: { icon?: ReactNode; titl
 
 /**
  * Resultado do pagamento feito na própria tela: mostra o estado gravado no servidor, que confere no Mercado
- * Pago a cada leitura. `onRetry` volta ao formulário com um cartão novo.
+ * Pago a cada leitura. `onRetry` volta ao formulário com um cartão novo. `inReview`: o Mercado Pago deixou a
+ * diferença no cartão em análise.
  */
-export function PaymentStatus({ onRetry }: { onRetry: () => void }) {
+export function PaymentStatus({ inReview = false, onRetry }: { inReview?: boolean; onRetry: () => void }) {
   const subscription = useSubscription({ pollWhilePending: true });
   if (subscription.isPending) return <PageSkeleton />;
   const { pending, upgrade } = subscription;
 
-  if ((pending?.state === "processando" || upgrade) && !subscription.timedOut) {
+  // Até a releitura chegar, a troca pode ainda não estar no cache.
+  if (inReview && (upgrade || subscription.isFetching)) {
     return (
       <ResultCard
-        icon={<LoaderCircle aria-hidden="true" className="size-12 text-primary motion-safe:animate-spin" strokeWidth={1.5} />}
-        title="Confirmando seu pagamento"
+        icon={<Clock aria-hidden="true" className="size-12 text-primary" strokeWidth={1.5} />}
+        title="Seu pagamento está em análise"
+        actions={BACK}
       >
-        Isso costuma levar poucos segundos.
+        A faixa muda sozinha quando o Mercado Pago aprovar o pagamento. Você pode sair desta tela.
       </ResultCard>
     );
   }
+
+  const confirming = (
+    <ResultCard
+      icon={<LoaderCircle aria-hidden="true" className="size-12 text-primary motion-safe:animate-spin" strokeWidth={1.5} />}
+      title="Confirmando seu pagamento"
+    >
+      Isso costuma levar poucos segundos.
+    </ResultCard>
+  );
+
+  if ((pending?.state === "processando" || upgrade) && !subscription.timedOut) return confirming;
   if (upgrade) {
     const plan = getPlan(upgrade.planId);
     return (
@@ -64,7 +78,7 @@ export function PaymentStatus({ onRetry }: { onRetry: () => void }) {
           <>
             {BACK}
             <Button variant="secondary" onClick={onRetry}>
-              Tentar com outro cartão
+              Tentar de novo
             </Button>
           </>
         }
@@ -129,5 +143,7 @@ export function PaymentStatus({ onRetry }: { onRetry: () => void }) {
       </ResultCard>
     );
   }
+  // Logo depois de pagar, a releitura da assinatura ainda pode estar a caminho.
+  if (subscription.isFetching) return confirming;
   return <ResultCard title="Não encontramos um pagamento em andamento" actions={BACK} />;
 }

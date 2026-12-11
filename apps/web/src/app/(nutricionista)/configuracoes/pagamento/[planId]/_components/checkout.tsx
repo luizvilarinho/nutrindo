@@ -66,6 +66,8 @@ export function Checkout({ planId }: { planId: string }) {
   const [scheduledFor, setScheduledFor] = useState<string | null>(null);
   // Pagamento enviado: a tela mostra o resultado (que acompanha o servidor) em vez do formulário.
   const [submitted, setSubmitted] = useState(false);
+  // Diferença no cartão que o Mercado Pago deixou em análise: a faixa muda pelo webhook.
+  const [inReview, setInReview] = useState(false);
   // Pix na tela: quando ele é aprovado, a faixa muda e a tela mostra o resultado.
   const [pixShown, setPixShown] = useState(false);
   const onPixShown = useCallback(() => setPixShown(true), [setPixShown]);
@@ -111,8 +113,10 @@ export function Checkout({ planId }: { planId: string }) {
   if (submitted || (pixShown && !mode) || (mode === "assinar" && subscription.pending?.state === "processando")) {
     return (
       <PaymentStatus
+        inReview={inReview}
         onRetry={() => {
           setSubmitted(false);
+          setInReview(false);
           setPixShown(false);
         }}
       />
@@ -138,7 +142,10 @@ export function Checkout({ planId }: { planId: string }) {
       current={current}
       subscription={subscription}
       onScheduled={setScheduledFor}
-      onSubmitted={() => setSubmitted(true)}
+      onSubmitted={(review) => {
+        setInReview(review);
+        setSubmitted(true);
+      }}
       onPixShown={onPixShown}
     />
   );
@@ -158,7 +165,7 @@ function CheckoutForm({
   current: Plan;
   subscription: Subscription;
   onScheduled: (date: string) => void;
-  onSubmitted: () => void;
+  onSubmitted: (inReview: boolean) => void;
   onPixShown: () => void;
 }) {
   // Só para esconder o campo de e-mail do formulário: o servidor usa o e-mail da sessão.
@@ -185,6 +192,7 @@ function CheckoutForm({
   async function payWithCard(card: CardInput) {
     setCardError(null);
     try {
+      let inReview = false;
       if (mode === "assinar") {
         await startCheckout.mutateAsync({ planId: plan.id, cardToken: card.token });
       } else if (mode === "regularizar") {
@@ -192,8 +200,9 @@ function CheckoutForm({
       } else {
         const result = await upgrade.mutateAsync({ planId: plan.id, payment: { method: "card", card } });
         if (result.kind === "rejected") return failCard(result.message);
+        inReview = result.kind === "processing";
       }
-      onSubmitted();
+      onSubmitted(inReview);
     } catch (e) {
       failCard(
         subscriptionErrorMessage(

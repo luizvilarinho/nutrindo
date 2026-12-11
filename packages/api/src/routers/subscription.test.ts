@@ -24,7 +24,7 @@ const DAY = 86_400_000;
 
 /** Cartão como o formulário devolve (CPF com pontuação: o servidor guarda só os dígitos para a cobrança). */
 function card(token: string): CardInput {
-  return { token, paymentMethodId: "visa", issuerId: "25", identification: { type: "CPF", number: "123.456.789-09" } };
+  return { token, paymentMethodId: "visa", identification: { type: "CPF", number: "123.456.789-09" } };
 }
 
 async function rowsOf(tx: Database, nutritionistId: string) {
@@ -296,7 +296,7 @@ describe.skipIf(!hasDb)("subscription", () => {
       const [request] = [...fake.cardRequests.values()];
       expect(request).toMatchObject({
         payerEmail: nutri.email,
-        card: { token: "tok-1", paymentMethodId: "visa", issuerId: "25", identification: { type: "CPF", number: "12345678909" } },
+        card: { token: "tok-1", paymentMethodId: "visa", identification: { type: "CPF", number: "12345678909" } },
       });
       const [change] = await tx.select().from(schema.planChanges).where(eq(schema.planChanges.nutritionistId, nutri.id));
       expect(change).toMatchObject({ status: "applied", method: "card" });
@@ -380,6 +380,23 @@ describe.skipIf(!hasDb)("subscription", () => {
       const pix = [...fake.orders.values()].filter((o) => o.method === "pix");
       expect(pix.map((o) => o.status)).toEqual(["canceled", "action_required"]);
       expect(await tx.select().from(schema.planChanges).where(eq(schema.planChanges.nutritionistId, nutri.id))).toHaveLength(1);
+    }));
+
+  it("upgrade: Pix e depois cartão não aceito (400) na mesma troca: o Pix cancelado não volta para a tela", () =>
+    withRollback(async (tx) => {
+      const { nutri, caller, fake } = await activeNutri(tx);
+      await caller.subscription.upgrade({ planId: "profissional", payment: { method: "pix" } });
+      const [pix] = [...fake.orders.values()];
+      await expect(
+        caller.subscription.upgrade({ planId: "profissional", payment: { method: "card", card: card("invalido-1") } }),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST", message: CARD_NOT_ACCEPTED });
+      expect(pix!.status).toBe("canceled");
+      expect(await caller.subscription.upgradePix({ planId: "profissional" })).toBeNull();
+      const [change] = await tx.select().from(schema.planChanges).where(eq(schema.planChanges.nutritionistId, nutri.id));
+      expect(change).toMatchObject({ status: "pending", pixQrCode: null, pixQrCodeBase64: null });
+      const again = await caller.subscription.upgrade({ planId: "profissional", payment: { method: "pix" } });
+      expect(again).toMatchObject({ kind: "pix" });
+      expect([...fake.orders.values()].filter((o) => o.method === "pix").map((o) => o.status)).toEqual(["canceled", "action_required"]);
     }));
 
   it("upgrade: cartão recusado sem a order na resposta (402) devolve a recusa e a troca guarda a order anterior", () =>

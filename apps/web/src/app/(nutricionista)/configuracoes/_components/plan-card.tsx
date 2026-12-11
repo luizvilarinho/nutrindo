@@ -239,7 +239,7 @@ export function PlanCard() {
           </li>
         </ul>
         <p className="type-body-sm text-text-secondary">
-          Você muda de faixa ou cancela aqui mesmo, quando quiser, e pode exportar seus dados antes e depois. Valores em validação.
+          Você muda de faixa ou cancela aqui mesmo, quando quiser, e pode exportar seus dados antes e depois.
         </p>
       </div>
 

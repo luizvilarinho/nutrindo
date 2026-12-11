@@ -64,6 +64,9 @@ export function PixPayment({
           <Button variant="secondary" onClick={() => copy(pix.qrCode)}>
             {copied ? "Copiado" : "Copiar código"}
           </Button>
+          <span aria-live="polite" className="sr-only">
+            {copied ? "Código Pix copiado" : ""}
+          </span>
         </div>
       </Field>
       <p className="type-body-sm text-text-secondary">

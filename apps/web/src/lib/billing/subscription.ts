@@ -55,7 +55,12 @@ export function useSubscription({
       refetchInterval: (query) => (pollWhilePending && !expired && awaitingPayment(query.state.data) ? pollIntervalMs : false),
     }),
   );
-  return { ...(q.data ?? FREE_VIEW), isPending: q.isPending, timedOut: pollWhilePending && expired && awaitingPayment(q.data) };
+  return {
+    ...(q.data ?? FREE_VIEW),
+    isPending: q.isPending,
+    isFetching: q.isFetching,
+    timedOut: pollWhilePending && expired && awaitingPayment(q.data),
+  };
 }
 
 /** Orçamento da subida (diferença proporcional calculada no servidor com as datas do Mercado Pago). */
