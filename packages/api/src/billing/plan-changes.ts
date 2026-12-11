@@ -15,9 +15,9 @@ import type { DbExecutor } from "../db";
 import type { BillingGateway, MpPayment, MpPreapproval } from "./gateway";
 import { lockNutritionist, type ReconcileResult } from "./subscriptions";
 
-// Subida de faixa com a diferença proporcional paga na hora pelo Checkout Pro. O valor é calculado e
-// gravado aqui (o navegador nunca manda valor) e a faixa só muda quando um pagamento aprovado, consultado
-// na API do Mercado Pago, confere com a troca gravada.
+// Subida de faixa com a diferença proporcional paga na tela, com cartão ou Pix, pela API de pagamentos.
+// O valor é calculado e gravado aqui (o navegador nunca manda valor) e a faixa só muda quando um pagamento
+// aprovado, consultado ou recebido da API do Mercado Pago, confere com a troca gravada.
 
 const { planChanges, subscriptions } = schema;
 
@@ -25,6 +25,22 @@ const uuid = z.uuid();
 
 /** Pagamento ainda sem resultado: não dá para substituir a troca dele. */
 export const PAYMENT_IN_PROGRESS = new Set(["pending", "in_process", "authorized"]);
+
+/** O Pix exige pelo menos 30 minutos de validade; com 1 de folga. */
+export const PIX_MIN_MINUTES = 31;
+
+/**
+ * Cancela os Pix ainda não pagos da troca (antes de pagar com cartão ou de substituí-la). `busy`: há outro
+ * pagamento dela sem resultado, e a troca não pode ser paga de novo nem substituída.
+ */
+export async function releasePendingPix(gateway: BillingGateway, changeId: string): Promise<"free" | "busy"> {
+  let busy = false;
+  for (const payment of await gateway.searchPayments(changeId)) {
+    if (payment.method === "pix" && payment.status === "pending") await gateway.cancelPayment(payment.id);
+    else if (PAYMENT_IN_PROGRESS.has(payment.status)) busy = true;
+  }
+  return busy ? "busy" : "free";
+}
 
 /** A subida pendente mais recente do nutricionista (pode já ter expirado). */
 export async function loadPendingChange(db: DbExecutor, nutritionistId: string): Promise<PlanChangeRow | null> {
@@ -142,7 +158,7 @@ export async function reconcilePayment(db: Database, gateway: BillingGateway, pa
   return applyChangePayment(db, gateway, await gateway.getPayment(paymentId), now);
 }
 
-/** Retorno do checkout e Meu plano: procura os pagamentos da troca no Mercado Pago e aplica os aprovados. */
+/** Tela de pagamento e Meu plano: procura os pagamentos da troca no Mercado Pago e aplica os aprovados. */
 export async function reconcileChange(db: Database, gateway: BillingGateway, changeId: string, now: Date): Promise<void> {
   for (const payment of await gateway.searchPayments(changeId)) {
     if (payment.status === "approved") await applyChangePayment(db, gateway, payment, now);

@@ -95,7 +95,7 @@ export function PlanCard() {
       )}
       {pending?.state === "processando" && (
         <Alert tone="info" title={`Estamos confirmando o pagamento da faixa ${pending.plan.name}`}>
-          Assim que o Mercado Pago confirmar, a faixa muda sozinha. Pode levar alguns minutos.
+          Assim que o pagamento for confirmado, a faixa muda sozinha. Pode levar alguns minutos.
         </Alert>
       )}
       {pending?.state === "recusado" && (
@@ -121,7 +121,7 @@ export function PlanCard() {
             </Link>
           }
         >
-          Se você já pagou, a faixa muda assim que o Mercado Pago confirmar. Se ainda não, o valor vale até {fmtTime(upgrade.expiresAt)}.
+          Se você já pagou, a faixa muda assim que o pagamento for confirmado. Se ainda não, pague até {fmtTime(upgrade.expiresAt)} com cartão ou Pix.
         </Alert>
       )}
       {scheduled && (

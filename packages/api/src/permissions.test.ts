@@ -229,16 +229,21 @@ const PROCEDURES: Record<string, Entry> = {
   },
   "subscription.startCheckout": {
     kind: "nutritionist",
-    call: (c) => subscriptionRefusal(c.subscription.startCheckout({ planId: "essencial", payerEmail: "pagador@exemplo.test" })),
+    call: (c) => subscriptionRefusal(c.subscription.startCheckout({ planId: "essencial", cardToken: "tok" })),
     own: refused,
   },
-  "subscription.regularize": { kind: "nutritionist", call: (c) => subscriptionRefusal(c.subscription.regularize()), own: refused },
+  "subscription.regularize": { kind: "nutritionist", call: (c) => subscriptionRefusal(c.subscription.regularize({ cardToken: "tok" })), own: refused },
   "subscription.upgradeQuote": {
     kind: "nutritionist",
     call: (c) => subscriptionRefusal(c.subscription.upgradeQuote({ planId: "profissional" })),
     own: refused,
   },
-  "subscription.upgrade": { kind: "nutritionist", call: (c) => subscriptionRefusal(c.subscription.upgrade({ planId: "profissional" })), own: refused },
+  "subscription.upgrade": {
+    kind: "nutritionist",
+    call: (c) => subscriptionRefusal(c.subscription.upgrade({ planId: "profissional", payment: { method: "pix" } })),
+    own: refused,
+  },
+  "subscription.upgradePix": { kind: "nutritionist", call: (c) => c.subscription.upgradePix({ planId: "profissional" }), own: (r: unknown) => expect(r).toBeNull() },
   "subscription.scheduleDowngrade": {
     kind: "nutritionist",
     call: (c) => subscriptionRefusal(c.subscription.scheduleDowngrade({ planId: "essencial" })),

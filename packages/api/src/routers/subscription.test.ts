@@ -2,7 +2,8 @@ import { APP_TIME_ZONE, prorateUpgrade, toISODateIn } from "@nutrindo/core";
 import { schema, type Database } from "@nutrindo/db";
 import { eq } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
-import { BillingGatewayError } from "../billing/gateway";
+import { CARD_NOT_ACCEPTED } from "../billing/decline";
+import type { CardInput } from "../billing/gateway";
 import { createCaller } from "../root";
 import { createFakeBilling } from "../test/fake-billing";
 import {
@@ -19,6 +20,11 @@ import {
 } from "../test/harness";
 
 const DAY = 86_400_000;
+
+/** Cartão como o formulário devolve (CPF com pontuação: o servidor guarda só os dígitos para a cobrança). */
+function card(token: string): CardInput {
+  return { token, paymentMethodId: "visa", issuerId: "25", identification: { type: "CPF", number: "123.456.789-09" } };
+}
 
 async function rowsOf(tx: Database, nutritionistId: string) {
   return tx.select().from(schema.subscriptions).where(eq(schema.subscriptions.nutritionistId, nutritionistId));
@@ -54,21 +60,30 @@ describe.skipIf(!hasDb)("subscription", () => {
       });
     }));
 
-  it("startCheckout cria a contratação pendente; uma segunda substitui a anterior", () =>
+  it("startCheckout cria a assinatura autorizada com o cartão e o e-mail da sessão; uma segunda substitui a recusada", () =>
     withRollback(async (tx) => {
       const nutri = await createNutritionist(tx);
       const fake = createFakeBilling();
       const caller = callerFor(tx, nutri, { billing: fake.gateway });
-      const { url } = await caller.subscription.startCheckout({ planId: "essencial", payerEmail: " Pagador@Exemplo.test " });
-      expect(url).toBe("https://mp.test/checkout?preapproval_id=pre-1");
+      expect(await caller.subscription.startCheckout({ planId: "essencial", cardToken: "tok-1" })).toEqual({ ok: true });
       const sent = fake.preapprovals.get("pre-1")!;
-      expect(sent).toMatchObject({ payerEmail: "pagador@exemplo.test", amount: 65, backUrl: "http://127.0.0.1:3200/configuracoes/pagamento/retorno" });
+      expect(sent).toMatchObject({
+        status: "authorized",
+        payerEmail: nutri.email,
+        cardToken: "tok-1",
+        amount: 65,
+        backUrl: "http://127.0.0.1:3200/configuracoes",
+      });
       const [row] = await rowsOf(tx, nutri.id);
-      expect(row).toMatchObject({ status: "pending", planId: "essencial", mpPreapprovalId: "pre-1", initPoint: url });
+      expect(row).toMatchObject({ status: "pending", planId: "essencial", mpPreapprovalId: "pre-1" });
+      expect(row).not.toHaveProperty("initPoint");
       expect(sent.externalReference).toBe(row!.id);
       expect(await caller.subscription.get()).toMatchObject({ planId: "inicial", status: "free", pending: { planId: "essencial", state: "processando" } });
 
-      await caller.subscription.startCheckout({ planId: "profissional", payerEmail: "pagador@exemplo.test" });
+      // Primeira cobrança recusada: a pessoa tenta com outro cartão.
+      await tx.update(schema.subscriptions).set({ overdueSince: new Date() }).where(eq(schema.subscriptions.id, row!.id));
+      expect(await caller.subscription.get()).toMatchObject({ pending: { planId: "essencial", state: "recusado" } });
+      await caller.subscription.startCheckout({ planId: "profissional", cardToken: "tok-2" });
       expect(fake.preapprovals.get("pre-1")?.status).toBe("canceled");
       const rows = await rowsOf(tx, nutri.id);
       expect(rows.map((r) => [r.mpPreapprovalId, r.status]).sort()).toEqual([
@@ -78,14 +93,19 @@ describe.skipIf(!hasDb)("subscription", () => {
       expect(rows.find((r) => r.mpPreapprovalId === "pre-1")?.paidUntil).toBeNull();
     }));
 
-  it("startCheckout recusa a gratuita, quem já assina, e falha fechada sem gateway ou sem APP_URL", () =>
+  it("startCheckout recusa a gratuita, quem já assina, token ausente, e falha fechada sem gateway ou sem APP_URL", () =>
     withRollback(async (tx) => {
       const nutri = await createNutritionist(tx);
       const fake = createFakeBilling();
-      const input = { planId: "essencial" as const, payerEmail: "pagador@exemplo.test" };
+      const input = { planId: "essencial" as const, cardToken: "tok-1" };
       await expect(callerFor(tx, nutri, { billing: fake.gateway }).subscription.startCheckout({ ...input, planId: "inicial" })).rejects.toMatchObject({
         code: "BAD_REQUEST",
       });
+      for (const cardToken of ["", "   ", "tok com espaço"]) {
+        await expect(callerFor(tx, nutri, { billing: fake.gateway }).subscription.startCheckout({ ...input, cardToken })).rejects.toMatchObject({
+          code: "BAD_REQUEST",
+        });
+      }
       await expect(callerFor(tx, nutri).subscription.startCheckout(input)).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
       const noAppUrl = createCaller({ db: tx, user: nutri, appUrl: "", email: null, billing: fake.gateway });
       await expect(noAppUrl.subscription.startCheckout(input)).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
@@ -98,15 +118,47 @@ describe.skipIf(!hasDb)("subscription", () => {
       });
     }));
 
-  it("startCheckout com e-mail recusado pelo Mercado Pago responde BAD_REQUEST e não grava", () =>
+  it("startCheckout com cartão recusado na criação (ou token reaproveitado) responde CARD_NOT_ACCEPTED e não grava", () =>
     withRollback(async (tx) => {
       const nutri = await createNutritionist(tx);
       const fake = createFakeBilling();
-      fake.gateway.createPreapproval = () => Promise.reject(new BillingGatewayError(400, "Mercado Pago: criar assinatura falhou"));
-      await expect(
-        callerFor(tx, nutri, { billing: fake.gateway }).subscription.startCheckout({ planId: "essencial", payerEmail: "outro@exemplo.test" }),
-      ).rejects.toMatchObject({ code: "BAD_REQUEST", message: "O Mercado Pago não aceitou este e-mail. Confira se é o e-mail da sua conta no Mercado Pago." });
+      const caller = callerFor(tx, nutri, { billing: fake.gateway });
+      await expect(caller.subscription.startCheckout({ planId: "essencial", cardToken: "invalido-1" })).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        message: CARD_NOT_ACCEPTED,
+      });
       expect(await rowsOf(tx, nutri.id)).toEqual([]);
+      expect(fake.preapprovals.size).toBe(0);
+
+      // Token já usado em outra conta: o Mercado Pago recusa de novo.
+      const other = await createNutritionist(tx);
+      await callerFor(tx, other, { billing: fake.gateway }).subscription.startCheckout({ planId: "essencial", cardToken: "tok-1" });
+      await expect(caller.subscription.startCheckout({ planId: "essencial", cardToken: "tok-1" })).rejects.toMatchObject({ message: CARD_NOT_ACCEPTED });
+      expect(await rowsOf(tx, nutri.id)).toEqual([]);
+    }));
+
+  it("startCheckout: falha ao gravar depois de criar no Mercado Pago cancela a assinatura lá", () =>
+    withRollback(async (tx) => {
+      const nutri = await createNutritionist(tx);
+      const fake = createFakeBilling();
+      const create = fake.gateway.createPreapproval;
+      // Assinatura com o mesmo id no Mercado Pago já gravada: a inserção nova viola a unicidade.
+      fake.gateway.createPreapproval = async (input) => ({ ...(await create(input)), id: "pre-repetido" });
+      fake.put("pre-repetido", { chargedQuantity: 0 });
+      const other = await createNutritionist(tx);
+      await createSubscription(tx, other.id, { mpPreapprovalId: "pre-repetido" });
+      const errors: unknown[] = [];
+      const original = console.error;
+      console.error = (...args: unknown[]) => errors.push(args.join(" "));
+      try {
+        // A transação da API é um savepoint aqui: a falha desfaz só ela.
+        await expect(callerFor(tx, nutri, { billing: fake.gateway }).subscription.startCheckout({ planId: "essencial", cardToken: "tok-1" })).rejects.toBeTruthy();
+      } finally {
+        console.error = original;
+      }
+      expect(fake.calls).toContain("cancel:pre-repetido");
+      expect(errors.join("\n")).toContain("pre-repetido");
+      expect(errors.join("\n")).not.toContain(nutri.email);
     }));
 
   it("get com contratação pendente confere no Mercado Pago e já mostra a faixa nova", () =>
@@ -114,13 +166,33 @@ describe.skipIf(!hasDb)("subscription", () => {
       const nutri = await createNutritionist(tx);
       const fake = createFakeBilling();
       const caller = callerFor(tx, nutri, { billing: fake.gateway });
-      await caller.subscription.startCheckout({ planId: "essencial", payerEmail: "pagador@exemplo.test" });
+      await caller.subscription.startCheckout({ planId: "essencial", cardToken: "tok-1" });
       const next = new Date(Date.now() + 30 * DAY);
       Object.assign(fake.preapprovals.get("pre-1")!, { status: "authorized", chargedQuantity: 1, nextPaymentDate: next });
       expect(await caller.subscription.get()).toMatchObject({ planId: "essencial", status: "active", method: "cartao", pending: null });
     }));
 
-  it("upgradeQuote calcula a diferença com a data do Mercado Pago; upgrade grava a troca e devolve o Checkout Pro", () =>
+  it("regularize troca o cartão da assinatura em atraso; sem atraso ou com cartão recusado, BAD_REQUEST", () =>
+    withRollback(async (tx) => {
+      const late = await activeNutri(tx, { overdueSince: new Date(Date.now() - 2 * DAY) });
+      expect(await late.caller.subscription.regularize({ cardToken: "tok-1" })).toEqual({ ok: true });
+      expect(late.fake.calls).toEqual([`card:${late.row.mpPreapprovalId}`]);
+      expect(late.fake.preapprovals.get(late.row.mpPreapprovalId)?.cardToken).toBe("tok-1");
+      // Nada muda no banco: o atraso some quando o Mercado Pago aprovar a cobrança.
+      const [saved] = await rowsOf(tx, late.row.nutritionistId);
+      expect(saved!.overdueSince).not.toBeNull();
+      await expect(late.caller.subscription.regularize({ cardToken: "tok-1" })).rejects.toMatchObject({ code: "BAD_REQUEST", message: CARD_NOT_ACCEPTED });
+      await expect(late.caller.subscription.regularize({ cardToken: "" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+      const { caller, fake } = await activeNutri(tx);
+      await expect(caller.subscription.regularize({ cardToken: "tok-2" })).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        message: "Não há pagamento para regularizar.",
+      });
+      expect(fake.calls).toEqual([]);
+    }));
+
+  it("upgradeQuote calcula a diferença com a data do Mercado Pago; upgrade com Pix grava a troca e devolve o mesmo Pix de novo", () =>
     withRollback(async (tx) => {
       const { nutri, caller, fake, row } = await activeNutri(tx);
       // A data do banco está velha; vale a do Mercado Pago.
@@ -135,33 +207,139 @@ describe.skipIf(!hasDb)("subscription", () => {
       const quote = await caller.subscription.upgradeQuote({ planId: "profissional" });
       expect(quote).toMatchObject({ ...expected, planId: "profissional", chargeNow: true, nextChargeAt: toISODateIn(next, APP_TIME_ZONE) });
 
-      const { url } = await caller.subscription.upgrade({ planId: "profissional" });
-      const [preference] = [...fake.preferences.values()];
-      expect(url).toBe(preference!.initPoint);
-      expect(preference).toMatchObject({ amount: expected.amount, backUrl: "http://127.0.0.1:3200/configuracoes/pagamento/retorno" });
+      // Sem forma de pagamento, não cria nada.
+      await expect(caller.subscription.upgrade({ planId: "profissional" })).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        message: "Escolha a forma de pagamento.",
+      });
+
+      const result = await caller.subscription.upgrade({ planId: "profissional", payment: { method: "pix" } });
       const [change] = await tx.select().from(schema.planChanges).where(eq(schema.planChanges.nutritionistId, nutri.id));
       expect(change).toMatchObject({
-        id: preference!.externalReference,
         status: "pending",
+        method: "pix",
         fromPlanId: "essencial",
         toPlanId: "profissional",
         amountCents: Math.round(expected.amount * 100),
         cycleEnd: next,
       });
+      expect(result).toEqual({
+        kind: "pix",
+        pix: { qrCode: change!.pixQrCode, qrCodeBase64: "cXItZmFrZQ==", expiresAt: change!.expiresAt.toISOString() },
+      });
       expect(change!.expiresAt.getTime() - Date.now()).toBeGreaterThan(50 * 60_000);
+      expect(fake.calls.filter((c) => c.startsWith("pix:"))).toEqual([`pix:${change!.id}:${expected.amount}`]);
       // Sem pagamento, nada muda: nem a faixa nem o valor da assinatura.
       expect(fake.calls.some((c) => c.startsWith("update:"))).toBe(false);
-      const view = await caller.subscription.get();
-      expect(view).toMatchObject({ planId: "essencial", upgrade: { planId: "profissional", amount: expected.amount } });
+      expect(await caller.subscription.get()).toMatchObject({ planId: "essencial", upgrade: { planId: "profissional", amount: expected.amount } });
 
-      // De novo, no mesmo ciclo e valor: o mesmo link, sem outra troca.
-      expect((await caller.subscription.upgrade({ planId: "profissional" })).url).toBe(url);
-      expect(fake.preferences.size).toBe(1);
+      // De novo, no mesmo ciclo e valor: o mesmo Pix, sem gerar outro no Mercado Pago.
+      expect(await caller.subscription.upgrade({ planId: "profissional", payment: { method: "pix" } })).toEqual(result);
+      expect(fake.calls.filter((c) => c.startsWith("pix:") || c.startsWith("cancelpay:"))).toHaveLength(1);
+      expect(await caller.subscription.upgradePix({ planId: "profissional" })).toEqual(result.kind === "pix" ? result.pix : null);
+      expect(await caller.subscription.upgradePix({ planId: "essencial" })).toBeNull();
 
-      // Pago e aprovado: o retorno (get) acha o pagamento, libera a faixa e muda o valor mensal.
+      // Pix pago: a leitura acha o pagamento, libera a faixa e muda o valor mensal.
       fake.pay(change!.id);
       expect(await caller.subscription.get()).toMatchObject({ planId: "profissional", upgrade: null });
       expect(fake.calls).toContain(`update:${row.mpPreapprovalId}:150`);
+      expect(await caller.subscription.upgradePix({ planId: "profissional" })).toBeNull();
+    }));
+
+  it("upgrade com cartão aprovado libera a faixa na hora, com o e-mail da sessão e o documento só com dígitos", () =>
+    withRollback(async (tx) => {
+      const { nutri, caller, fake, row } = await activeNutri(tx);
+      const result = await caller.subscription.upgrade({ planId: "profissional", payment: { method: "card", card: card("tok-1") } });
+      expect(result).toEqual({ kind: "approved" });
+      expect(await caller.subscription.get()).toMatchObject({ planId: "profissional", upgrade: null });
+      expect(fake.calls).toContain(`update:${row.mpPreapprovalId}:150`);
+      const [request] = [...fake.cardRequests.values()];
+      expect(request).toMatchObject({
+        payerEmail: nutri.email,
+        card: { token: "tok-1", paymentMethodId: "visa", issuerId: "25", identification: { type: "CPF", number: "12345678909" } },
+      });
+      const [change] = await tx.select().from(schema.planChanges).where(eq(schema.planChanges.nutritionistId, nutri.id));
+      expect(change).toMatchObject({ status: "applied", method: "card" });
+      expect(request!.idempotencyKey.startsWith(`${change!.id}-`)).toBe(true);
+      expect(request!.idempotencyKey).not.toContain("tok-1");
+
+      // Reenvio depois de aprovado: nenhuma segunda cobrança.
+      await expect(caller.subscription.upgrade({ planId: "profissional", payment: { method: "card", card: card("tok-1") } })).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+      });
+      expect(fake.payments.size).toBe(1);
+    }));
+
+  it("upgrade com cartão recusado devolve a mensagem própria; o reenvio do mesmo token dá o mesmo pagamento; outro cartão usa a mesma troca", () =>
+    withRollback(async (tx) => {
+      const { nutri, caller, fake } = await activeNutri(tx);
+      fake.setCardOutcome({ status: "rejected", statusDetail: "cc_rejected_insufficient_amount" });
+      const rejected = { kind: "rejected", message: "O cartão não tem limite suficiente para este valor. Tente com outro cartão." };
+      expect(await caller.subscription.upgrade({ planId: "profissional", payment: { method: "card", card: card("tok-1") } })).toEqual(rejected);
+      const [first] = await tx.select().from(schema.planChanges).where(eq(schema.planChanges.nutritionistId, nutri.id));
+      expect(first).toMatchObject({ status: "pending", method: "card" });
+      expect(await caller.subscription.get()).toMatchObject({ planId: "essencial" });
+
+      // Duplo clique: a mesma chave de idempotência, o mesmo pagamento.
+      expect(await caller.subscription.upgrade({ planId: "profissional", payment: { method: "card", card: card("tok-1") } })).toEqual(rejected);
+      expect(fake.payments.size).toBe(1);
+
+      fake.setCardOutcome({ status: "approved", statusDetail: "accredited" });
+      expect(await caller.subscription.upgrade({ planId: "profissional", payment: { method: "card", card: card("tok-2") } })).toEqual({ kind: "approved" });
+      const changes = await tx.select().from(schema.planChanges).where(eq(schema.planChanges.nutritionistId, nutri.id));
+      expect(changes).toHaveLength(1);
+      expect(changes[0]).toMatchObject({ id: first!.id, status: "applied" });
+      expect(fake.payments.size).toBe(2);
+    }));
+
+  it("upgrade com cartão em análise: a faixa só muda quando o Mercado Pago aprovar", () =>
+    withRollback(async (tx) => {
+      const { nutri, caller, fake } = await activeNutri(tx);
+      fake.setCardOutcome({ status: "in_process", statusDetail: "pending_contingency" });
+      expect(await caller.subscription.upgrade({ planId: "profissional", payment: { method: "card", card: card("tok-1") } })).toEqual({ kind: "processing" });
+      expect(await caller.subscription.get()).toMatchObject({ planId: "essencial", upgrade: { planId: "profissional" } });
+      // Enquanto em análise, outra tentativa na mesma troca é recusada.
+      await expect(caller.subscription.upgrade({ planId: "profissional", payment: { method: "pix" } })).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        message: "O pagamento da diferença ainda está sendo confirmado. Aguarde alguns minutos e confira em Meu plano.",
+      });
+      const [change] = await tx.select().from(schema.planChanges).where(eq(schema.planChanges.nutritionistId, nutri.id));
+      const [payment] = [...fake.payments.values()];
+      Object.assign(payment!, { status: "approved", dateApproved: new Date() });
+      expect(change!.id).toBe(payment!.externalReference);
+      expect(await caller.subscription.get()).toMatchObject({ planId: "profissional", upgrade: null });
+    }));
+
+  it("upgrade: Pix gerado e depois cartão na mesma troca cancela o Pix antes de cobrar", () =>
+    withRollback(async (tx) => {
+      const { nutri, caller, fake } = await activeNutri(tx);
+      await caller.subscription.upgrade({ planId: "profissional", payment: { method: "pix" } });
+      const [pix] = [...fake.payments.values()];
+      expect(await caller.subscription.upgrade({ planId: "profissional", payment: { method: "card", card: card("tok-1") } })).toEqual({ kind: "approved" });
+      const cancelAt = fake.calls.indexOf(`cancelpay:${pix!.id}`);
+      expect(cancelAt).toBeGreaterThan(-1);
+      expect(cancelAt).toBeLessThan(fake.calls.findIndex((c) => c.startsWith("cardpay:")));
+      expect(pix!.status).toBe("cancelled");
+      const changes = await tx.select().from(schema.planChanges).where(eq(schema.planChanges.nutritionistId, nutri.id));
+      expect(changes).toHaveLength(1);
+      expect(changes[0]).toMatchObject({ status: "applied", method: "card", pixQrCode: null, pixQrCodeBase64: null });
+    }));
+
+  it("upgrade: Pix, cartão recusado e Pix de novo na mesma troca gera um Pix novo (o cancelado não volta)", () =>
+    withRollback(async (tx) => {
+      const { nutri, caller, fake } = await activeNutri(tx);
+      const first = await caller.subscription.upgrade({ planId: "profissional", payment: { method: "pix" } });
+      fake.setCardOutcome({ status: "rejected", statusDetail: "cc_rejected_other_reason" });
+      expect(await caller.subscription.upgrade({ planId: "profissional", payment: { method: "card", card: card("tok-1") } })).toMatchObject({
+        kind: "rejected",
+      });
+      expect(await caller.subscription.upgradePix({ planId: "profissional" })).toBeNull();
+      const second = await caller.subscription.upgrade({ planId: "profissional", payment: { method: "pix" } });
+      expect(second).toMatchObject({ kind: "pix" });
+      expect(second).not.toEqual(first);
+      const pix = [...fake.payments.values()].filter((p) => p.method === "pix");
+      expect(pix.map((p) => p.status)).toEqual(["cancelled", "pending"]);
+      expect(await tx.select().from(schema.planChanges).where(eq(schema.planChanges.nutritionistId, nutri.id))).toHaveLength(1);
     }));
 
   it("upgrade: abaixo do mínimo, a subida fica para a próxima cobrança, já no valor novo", () =>
@@ -170,8 +348,8 @@ describe.skipIf(!hasDb)("subscription", () => {
       const next = new Date(Date.now() + DAY);
       fake.preapprovals.get(row.mpPreapprovalId)!.nextPaymentDate = next;
       expect(await caller.subscription.upgradeQuote({ planId: "profissional" })).toMatchObject({ chargeNow: false, remainingDays: 1 });
-      expect(await caller.subscription.upgrade({ planId: "profissional" })).toEqual({ url: null });
-      expect(fake.preferences.size).toBe(0);
+      expect(await caller.subscription.upgrade({ planId: "profissional" })).toEqual({ kind: "scheduled" });
+      expect(fake.payments.size).toBe(0);
       expect(fake.calls).toContain(`update:${row.mpPreapprovalId}:150`);
       expect(await caller.subscription.get()).toMatchObject({
         planId: "essencial",
@@ -180,48 +358,67 @@ describe.skipIf(!hasDb)("subscription", () => {
       });
     }));
 
-  it("upgrade recusa em atraso, faixa menor e pagamento anterior em processamento", () =>
+  it("upgrade recusa em atraso, faixa menor, cartão inválido e pagamento anterior em processamento", () =>
     withRollback(async (tx) => {
       const late = await activeNutri(tx, { overdueSince: new Date(Date.now() - 2 * DAY) });
-      await expect(late.caller.subscription.upgrade({ planId: "profissional" })).rejects.toMatchObject({
+      await expect(late.caller.subscription.upgrade({ planId: "profissional", payment: { method: "pix" } })).rejects.toMatchObject({
         code: "BAD_REQUEST",
         message: "Regularize o pagamento antes de mudar de faixa.",
       });
       expect(late.fake.calls).toEqual([]);
 
-      const { caller, fake, row } = await activeNutri(tx);
-      await expect(caller.subscription.upgrade({ planId: "essencial" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
-      await caller.subscription.upgrade({ planId: "profissional" });
-      const [first] = [...fake.preferences.values()];
-      fake.pay(first!.externalReference, { status: "in_process", dateApproved: null });
+      const { nutri, caller, fake, row } = await activeNutri(tx);
+      await expect(caller.subscription.upgrade({ planId: "essencial", payment: { method: "pix" } })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      await expect(
+        caller.subscription.upgrade({ planId: "profissional", payment: { method: "card", card: { ...card("tok-1"), identification: { type: "CPF", number: "123" } } } }),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      await expect(caller.subscription.upgrade({ planId: "profissional", payment: { method: "card", card: card("") } })).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+      });
+      // Token recusado pelo Mercado Pago: a troca nova é desfeita.
+      await expect(caller.subscription.upgrade({ planId: "profissional", payment: { method: "card", card: card("invalido-1") } })).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        message: CARD_NOT_ACCEPTED,
+      });
+      expect(await tx.select().from(schema.planChanges).where(eq(schema.planChanges.nutritionistId, nutri.id))).toEqual([]);
+
+      fake.setCardOutcome({ status: "in_process", statusDetail: "pending_review_manual" });
+      await caller.subscription.upgrade({ planId: "profissional", payment: { method: "card", card: card("tok-1") } });
       // O ciclo mudou no Mercado Pago: a troca anterior não serve, mas o pagamento dela ainda está em análise.
       fake.preapprovals.get(row.mpPreapprovalId)!.nextPaymentDate = new Date(Date.now() + 25 * DAY);
-      await expect(caller.subscription.upgrade({ planId: "profissional" })).rejects.toMatchObject({
+      await expect(caller.subscription.upgrade({ planId: "profissional", payment: { method: "pix" } })).rejects.toMatchObject({
         code: "BAD_REQUEST",
         message: "O pagamento da diferença ainda está sendo confirmado. Aguarde alguns minutos e confira em Meu plano.",
       });
     }));
 
-  it("startCheckout não substitui a contratação pendente que já foi paga ou autorizada no Mercado Pago", () =>
+  it("startCheckout não substitui a contratação autorizada ainda sem resultado, nem a já cobrada", () =>
     withRollback(async (tx) => {
       const nutri = await createNutritionist(tx);
       const fake = createFakeBilling();
       const caller = callerFor(tx, nutri, { billing: fake.gateway });
-      await caller.subscription.startCheckout({ planId: "essencial", payerEmail: "pagador@exemplo.test" });
-      fake.preapprovals.get("pre-1")!.status = "authorized";
-      await expect(caller.subscription.startCheckout({ planId: "profissional", payerEmail: "pagador@exemplo.test" })).rejects.toMatchObject({
+      await caller.subscription.startCheckout({ planId: "essencial", cardToken: "tok-1" });
+      const refused = {
         code: "BAD_REQUEST",
         message: "O pagamento da sua assinatura anterior ainda está sendo confirmado. Aguarde alguns minutos e confira em Meu plano.",
-      });
-      expect(fake.calls).not.toContain("cancel:pre-1");
+      };
+      // Duplo clique: a segunda requisição não cria outra assinatura.
+      await expect(caller.subscription.startCheckout({ planId: "essencial", cardToken: "tok-2" })).rejects.toMatchObject(refused);
+      fake.preapprovals.get("pre-1")!.chargedQuantity = 1;
       const [row] = await rowsOf(tx, nutri.id);
-      expect(row).toMatchObject({ status: "pending", mpPreapprovalId: "pre-1" });
+      await tx.update(schema.subscriptions).set({ overdueSince: new Date() }).where(eq(schema.subscriptions.id, row!.id));
+      await expect(caller.subscription.startCheckout({ planId: "profissional", cardToken: "tok-3" })).rejects.toMatchObject(refused);
+      expect(fake.calls).not.toContain("cancel:pre-1");
+      expect(fake.preapprovals.size).toBe(1);
+      const rows = await rowsOf(tx, nutri.id);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ status: "pending", mpPreapprovalId: "pre-1" });
     }));
 
   it("startCheckout com o atraso vencido encerra a assinatura antiga e abre a nova", () =>
     withRollback(async (tx) => {
       const { caller, fake, row } = await activeNutri(tx, { overdueSince: new Date(Date.now() - 16 * DAY) });
-      await caller.subscription.startCheckout({ planId: "essencial", payerEmail: "pagador@exemplo.test" });
+      await caller.subscription.startCheckout({ planId: "essencial", cardToken: "tok-1" });
       expect(fake.preapprovals.get(row.mpPreapprovalId)?.status).toBe("canceled");
       const rows = await rowsOf(tx, row.nutritionistId);
       expect(rows.map((r) => r.status).sort()).toEqual(["canceled", "pending"]);

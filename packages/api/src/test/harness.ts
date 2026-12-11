@@ -172,7 +172,6 @@ export async function createSubscription(
       planId: "essencial",
       status: "active",
       mpPreapprovalId: `pre-${id}`,
-      initPoint: `https://mp.test/checkout?preapproval_id=pre-${id}`,
       nextPaymentDate: new Date(Date.now() + 12 * 86_400_000),
       ...opts,
       id,

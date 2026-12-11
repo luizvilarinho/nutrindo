@@ -19,7 +19,6 @@ function row(patch: Partial<SubscriptionRow> = {}): SubscriptionRow {
     scheduledFrom: null,
     status: "active",
     mpPreapprovalId: "pre-1",
-    initPoint: "https://mp.test/checkout?preapproval_id=pre-1",
     nextPaymentDate: NEXT,
     overdueSince: null,
     paidUntil: null,

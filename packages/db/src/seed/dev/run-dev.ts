@@ -177,7 +177,6 @@ try {
       planId: "essencial",
       status: "active",
       mpPreapprovalId: "dev-seed-nutri",
-      initPoint: "",
       nextPaymentDate: new Date(now.getTime() + 12 * 24 * 60 * 60 * 1000),
     });
     // Aceite LGPD do cadastro de cada conta.
