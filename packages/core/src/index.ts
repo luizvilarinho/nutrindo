@@ -1,5 +1,6 @@
 export * from "./access";
 export * from "./adherence";
+export * from "./billing";
 export * from "./csv";
 export * from "./dates";
 export * from "./domain";

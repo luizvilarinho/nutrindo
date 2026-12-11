@@ -1,137 +1,86 @@
-// Assinatura simulada: a faixa escolhida fica só neste navegador, guardada por conta.
-// Ponto único de leitura (`useSubscription`) e de escrita (`useSubscriptionActions`); o backend troca este arquivo.
-import { useEffect, useSyncExternalStore } from "react";
-import { useViewer } from "@/lib/api/viewer";
-import { addDays, toISODate } from "@/lib/format";
-import { PLANS, findPlan, type PaymentMethod, type PlanId } from "./plans";
-import { usePatientUsage } from "./usage";
+"use client";
 
-export type Subscription = {
-  /** Faixa em vigor. */
-  planId: PlanId;
-  method: PaymentMethod | null;
-  /** "AAAA-MM-DD"; `null` na faixa gratuita. */
-  nextChargeAt: string | null;
-  /** Mudança para uma faixa menor, agendada para a próxima cobrança. */
-  scheduledPlanId: PlanId | null;
-  /** "AAAA-MM-DD" do pagamento que falhou; `null` = em dia. */
-  overdueSince: string | null;
+// Ponto único de leitura e escrita da assinatura. O estado vem da API (Mercado Pago); nada é decidido no navegador.
+import type { PlanId, SubscriptionView } from "@nutrindo/core";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
+import { errorCode, errorMessage } from "@/lib/api/errors";
+import { useTRPC } from "@/trpc/client";
+
+export type Subscription = SubscriptionView;
+
+const FREE_VIEW: Subscription = {
+  planId: "inicial",
+  status: "free",
+  method: null,
+  nextChargeAt: null,
+  scheduledPlanId: null,
+  scheduledAt: null,
+  overdueSince: null,
+  overdueUntil: null,
+  paidUntil: null,
+  pending: null,
+  upgrade: null,
 };
 
-/** Uma chave por conta: trocar de conta no mesmo navegador não herda a assinatura da anterior. */
-const STORAGE_PREFIX = "nutrindo:assinatura-simulada:v1";
+/** Por quanto tempo a tela de retorno consulta enquanto o pagamento está em processamento. */
+const POLL_LIMIT_MS = 60_000;
 
-const FREE: Subscription = { planId: "inicial", method: null, nextChargeAt: null, scheduledPlanId: null, overdueSince: null };
-
-/** Escolha guardada por conta (`null` = a conta ainda não escolheu faixa). */
-const stored = new Map<string, Subscription | null>();
-const listeners = new Set<() => void>();
-
-function nextMonth(): string {
-  const d = new Date();
-  d.setMonth(d.getMonth() + 1);
-  return toISODate(d);
+/** Contratação em processamento ou subida aguardando o pagamento da diferença. */
+function awaitingPayment(view: Subscription | undefined): boolean {
+  return view?.pending?.state === "processando" || Boolean(view?.upgrade);
 }
 
 /**
- * Simulação, enquanto a conta não escolheu: a menor faixa que comporta os pacientes ativos (a gratuita quando cabe).
- * Numa faixa paga, finge um cartão com cobrança em 12 dias. Com a cobrança real, a faixa vem do servidor.
+ * Assinatura da conta logada (a gratuita enquanto carrega; veja `isPending`).
+ * `pollWhilePending`: consulta a cada 3 s enquanto há pagamento em processamento (contratação ou
+ * diferença da subida), por até 60 s (cada leitura confere no Mercado Pago). Depois disso, `timedOut`.
  */
-function initial(activePatients: number): Subscription {
-  const plan = PLANS.find((p) => p.maxPatients >= activePatients) ?? PLANS[PLANS.length - 1];
-  if (!plan || plan.monthlyPrice === 0) return FREE;
-  return { ...FREE, planId: plan.id, method: "cartao", nextChargeAt: addDays(new Date(), 12) };
-}
-
-function storageKey(userId: string): string {
-  return `${STORAGE_PREFIX}:${userId}`;
-}
-
-function read(userId: string): Subscription | null {
-  try {
-    const raw = window.localStorage.getItem(storageKey(userId));
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<Subscription>;
-      const plan = findPlan(parsed.planId);
-      if (plan) return { ...FREE, ...parsed, planId: plan.id, scheduledPlanId: findPlan(parsed.scheduledPlanId)?.id ?? null };
-    }
-  } catch {
-    // JSON inválido ou localStorage bloqueado: recomeça do padrão.
-  }
-  return null;
-}
-
-function getStored(userId: string): Subscription | null {
-  if (!stored.has(userId)) stored.set(userId, read(userId));
-  return stored.get(userId) ?? null;
-}
-
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  return () => listeners.delete(listener);
-}
-
-function write(userId: string, next: Subscription): void {
-  stored.set(userId, next);
-  try {
-    window.localStorage.setItem(storageKey(userId), JSON.stringify(next));
-  } catch {
-    // Bloqueado: segue só em memória.
-  }
-  for (const l of listeners) l();
-}
-
-/** Escolha guardada da conta logada (`null` enquanto a conta carrega ou sem escolha). */
-function useStored(userId: string | null): Subscription | null {
-  return useSyncExternalStore(
-    subscribe,
-    () => (userId ? getStored(userId) : null),
-    () => null,
-  );
-}
-
-/**
- * Assinatura da conta logada: a escolha guardada ou, sem escolha, a faixa que comporta os pacientes ativos.
- * Com a contagem carregada, essa faixa inicial é guardada, para não mudar sozinha depois.
- */
-export function useSubscription(): Subscription {
-  const userId = useViewer().data?.userId ?? null;
-  const { count, isPending } = usePatientUsage();
-  const saved = useStored(userId);
+export function useSubscription({ pollWhilePending = false }: { pollWhilePending?: boolean } = {}) {
+  const trpc = useTRPC();
+  const [expired, setExpired] = useState(false);
   useEffect(() => {
-    if (userId && !isPending && getStored(userId) === null) write(userId, initial(count));
-  }, [userId, isPending, count]);
-  return saved ?? initial(count);
+    if (!pollWhilePending) return;
+    const timer = setTimeout(() => setExpired(true), POLL_LIMIT_MS);
+    return () => clearTimeout(timer);
+  }, [pollWhilePending]);
+  const q = useQuery(
+    trpc.subscription.get.queryOptions(undefined, {
+      staleTime: 60_000,
+      refetchInterval: (query) => (pollWhilePending && !expired && awaitingPayment(query.state.data) ? 3000 : false),
+    }),
+  );
+  return { ...(q.data ?? FREE_VIEW), isPending: q.isPending, timedOut: pollWhilePending && expired && awaitingPayment(q.data) };
 }
 
-/** Ações da simulação sobre a assinatura da conta logada. */
+/** Orçamento da subida (diferença proporcional calculada no servidor com as datas do Mercado Pago). */
+export function useUpgradeQuote(planId: PlanId, enabled: boolean) {
+  const trpc = useTRPC();
+  return useQuery(trpc.subscription.upgradeQuote.queryOptions({ planId }, { enabled, staleTime: 60_000, retry: false }));
+}
+
+/** Mensagem de erro das ações: sem Mercado Pago configurado, o servidor responde PRECONDITION_FAILED. */
+export function subscriptionErrorMessage(error: unknown, fallback: string): string {
+  return errorCode(error) === "PRECONDITION_FAILED" ? "O pagamento está indisponível no momento. Tente mais tarde." : errorMessage(error, fallback);
+}
+
+/** Ações sobre a assinatura. Contratar, regularizar e pagar a diferença da subida levam ao Mercado Pago. */
 export function useSubscriptionActions() {
-  const userId = useViewer().data?.userId ?? null;
-  const current = useSubscription();
-  const save = (next: Subscription) => {
-    if (userId) write(userId, next);
+  const trpc = useTRPC();
+  const queryClient = useQueryClient();
+  const invalidate = () => queryClient.invalidateQueries({ queryKey: trpc.subscription.pathKey() });
+  const goTo = async ({ url }: { url: string }) => {
+    await invalidate();
+    window.location.assign(url);
   };
   return {
-    /** Pagamento simulado aprovado: a faixa vale na hora e a próxima cobrança fica para daqui a um mês. */
-    activatePlan(planId: PlanId, method: PaymentMethod) {
-      save({ planId, method, nextChargeAt: nextMonth(), scheduledPlanId: null, overdueSince: null });
-    },
-    /** Agenda a mudança para uma faixa menor na data da próxima cobrança. */
-    schedulePlanChange(planId: PlanId) {
-      save({ ...current, scheduledPlanId: planId });
-    },
-    cancelScheduledChange() {
-      save({ ...current, scheduledPlanId: null });
-    },
-    /** Só da simulação: aplica agora a mudança agendada, como se a data da próxima cobrança tivesse chegado. */
-    applyScheduledChange() {
-      const plan = findPlan(current.scheduledPlanId);
-      if (!plan) return;
-      save(plan.monthlyPrice === 0 ? FREE : { ...current, planId: plan.id, nextChargeAt: nextMonth(), scheduledPlanId: null });
-    },
-    /** Só da simulação: marca ou desmarca a assinatura como em atraso. */
-    setOverdue(overdue: boolean) {
-      save({ ...current, overdueSince: overdue ? toISODate() : null });
-    },
+    startCheckout: useMutation(trpc.subscription.startCheckout.mutationOptions({ onSuccess: goTo })),
+    regularize: useMutation(trpc.subscription.regularize.mutationOptions({ onSuccess: goTo })),
+    upgrade: useMutation(
+      trpc.subscription.upgrade.mutationOptions({ onSuccess: ({ url }) => (url ? goTo({ url }) : invalidate()) }),
+    ),
+    scheduleDowngrade: useMutation(trpc.subscription.scheduleDowngrade.mutationOptions({ onSuccess: invalidate })),
+    cancelScheduledChange: useMutation(trpc.subscription.cancelScheduledChange.mutationOptions({ onSuccess: invalidate })),
+    cancel: useMutation(trpc.subscription.cancel.mutationOptions({ onSuccess: invalidate })),
   };
 }

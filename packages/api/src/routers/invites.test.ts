@@ -47,7 +47,7 @@ describe.skipIf(!hasDb)("invites", () => {
       const sent: { to: string; subject: string; text: string }[] = [];
       const ok: EmailSender = { send: async (m) => void sent.push(m) };
       const caller = (email: EmailSender) =>
-        createCallerFactory(appRouter)({ db: tx, user: nutri, appUrl: "http://127.0.0.1:3200", email });
+        createCallerFactory(appRouter)({ db: tx, user: nutri, appUrl: "http://127.0.0.1:3200", email, billing: null });
 
       const result = await caller(ok).invites.create({ patientId: patient.id, channel: "email" });
       expect(result.emailSent).toBe(true);

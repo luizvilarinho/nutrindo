@@ -18,6 +18,7 @@ import { schema } from "@nutrindo/db";
 import { and, asc, count, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import { audit } from "../audit";
+import { assertPatientCapacity } from "../billing/subscriptions";
 import type { DbExecutor } from "../db";
 import { toDomainConsent } from "../mappers/consent";
 import { toDomainGoal } from "../mappers/goal";
@@ -219,6 +220,7 @@ export const patientsRouter = createTRPCRouter({
       const { patient, invite } = await ctx.db
         .transaction(async (tx) => {
           if (await emailTaken(tx, ctx.nutritionistId, data.email)) throw new TRPCError({ code: "CONFLICT", message: DUPLICATE_EMAIL });
+          await assertPatientCapacity(tx, ctx.nutritionistId, 1, now);
           const settings = await settingsOf(tx, ctx.nutritionistId);
           const [patient] = await tx
             .insert(patients)
@@ -262,6 +264,7 @@ export const patientsRouter = createTRPCRouter({
     await ctx.db.transaction(async (tx) => {
       const patient = await assertOwnPatient(tx, ctx.nutritionistId, input.id);
       if (patient.active === input.active) return;
+      if (input.active) await assertPatientCapacity(tx, ctx.nutritionistId, 1, new Date());
       await tx
         .update(patients)
         .set({ active: input.active, deactivatedAt: input.active ? null : new Date() })
@@ -313,6 +316,7 @@ export const patientsRouter = createTRPCRouter({
           if (taken.length > 0) {
             throw new TRPCError({ code: "BAD_REQUEST", message: "Algum e-mail do arquivo já está em outro paciente. Confira e envie de novo." });
           }
+          await assertPatientCapacity(tx, ctx.nutritionistId, input.rows.length, new Date());
           const settings = await settingsOf(tx, ctx.nutritionistId);
           const inserted = await tx
             .insert(patients)

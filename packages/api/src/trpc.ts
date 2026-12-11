@@ -3,6 +3,7 @@ import { canEnterPatientArea } from "@nutrindo/core";
 import type { Database } from "@nutrindo/db";
 import superjson from "superjson";
 import { ZodError } from "zod";
+import type { BillingGateway } from "./billing/gateway";
 import type { EmailSender } from "./email";
 import { loadViewer } from "./load-viewer";
 
@@ -27,6 +28,8 @@ export type TRPCContext = {
   appUrl: string;
   /** Envio de e-mail do app; null quando não há SMTP configurado. */
   email: EmailSender | null;
+  /** Mercado Pago; null quando não há `MP_ACCESS_TOKEN`. */
+  billing: BillingGateway | null;
 };
 
 export const INTERNAL_MESSAGE = "Algo deu errado. Tente de novo.";

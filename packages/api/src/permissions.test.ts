@@ -1,3 +1,4 @@
+import { TRPCError } from "@trpc/server";
 import { APP_TIME_ZONE, TERMS_VERSION, todayIn, type GoalValues, type PatientData } from "@nutrindo/core";
 import { schema, type Database } from "@nutrindo/db";
 import { eq } from "drizzle-orm";
@@ -10,6 +11,7 @@ import {
   createPatient,
   createPlan,
   createProfile,
+  createSubscription,
   createUser,
   hasDb,
   linkPatient,
@@ -54,6 +56,18 @@ const OWN_FOOD = { name: "Pão da casa", group: null, referenceGrams: 50, kcal: 
 const GOAL: GoalValues = { kcal: 1800, proteinG: 110, carbsG: 200, fatG: 60, fiberG: 25, macroInputMode: "g", referenceWeightKg: null, source: "manual" };
 const CONTENT = { generalNotes: "", meals: [{ id: "m1", name: "Almoço", time: "12:00", items: [], notes: "", options: [] }] };
 const MEASURE = { label: "fatia", plural: "fatias", grams: 25 };
+
+/**
+ * Assinatura: as ações valem só para a assinatura de quem chama. A nutricionista A, sem assinatura e sem
+ * Mercado Pago no contexto, recebe a recusa da regra (o código vira o resultado).
+ */
+function subscriptionRefusal(promise: Promise<unknown>): Promise<unknown> {
+  return promise.catch((e: unknown) => {
+    if (e instanceof TRPCError && (e.code === "BAD_REQUEST" || e.code === "PRECONDITION_FAILED")) return e.code;
+    throw e;
+  });
+}
+const refused = (r: unknown) => expect(["BAD_REQUEST", "PRECONDITION_FAILED"]).toContain(r);
 
 /** Nome que só existe nos dados da nutricionista B. */
 const B_NAME = "Beatriz Exclusiva";
@@ -208,6 +222,31 @@ const PROCEDURES: Record<string, Entry> = {
   // Só a exportação que a A acabou de fazer na linha de cima (a da B, feita no setup, não aparece).
   "exports.recent": { kind: "nutritionist", call: (c) => c.exports.recent(), own: (r: unknown[]) => expect(r).toHaveLength(1) },
 
+  "subscription.get": {
+    kind: "nutritionist",
+    call: (c) => c.subscription.get(),
+    own: (r: { planId: string; status: string }) => expect(r).toMatchObject({ planId: "inicial", status: "free" }),
+  },
+  "subscription.startCheckout": {
+    kind: "nutritionist",
+    call: (c) => subscriptionRefusal(c.subscription.startCheckout({ planId: "essencial", payerEmail: "pagador@exemplo.test" })),
+    own: refused,
+  },
+  "subscription.regularize": { kind: "nutritionist", call: (c) => subscriptionRefusal(c.subscription.regularize()), own: refused },
+  "subscription.upgradeQuote": {
+    kind: "nutritionist",
+    call: (c) => subscriptionRefusal(c.subscription.upgradeQuote({ planId: "profissional" })),
+    own: refused,
+  },
+  "subscription.upgrade": { kind: "nutritionist", call: (c) => subscriptionRefusal(c.subscription.upgrade({ planId: "profissional" })), own: refused },
+  "subscription.scheduleDowngrade": {
+    kind: "nutritionist",
+    call: (c) => subscriptionRefusal(c.subscription.scheduleDowngrade({ planId: "essencial" })),
+    own: refused,
+  },
+  "subscription.cancelScheduledChange": { kind: "nutritionist", call: (c) => subscriptionRefusal(c.subscription.cancelScheduledChange()), own: refused },
+  "subscription.cancel": { kind: "nutritionist", call: (c) => subscriptionRefusal(c.subscription.cancel()), own: refused },
+
   "patientArea.home": {
     kind: "authed",
     call: (c) => c.patientArea.home(),
@@ -244,6 +283,7 @@ async function setup(tx: Database) {
   const patientA = await createPatient(tx, a.id, { name: "Paciente da A" });
 
   const ofB = await linkedPatient(tx, b.id, { name: B_NAME });
+  await createSubscription(tx, b.id, { planId: "profissional", overdueSince: new Date() });
   const draftB = await createPlan(tx, ofB.patient, b.id, { status: "draft" });
   const [template] = await tx
     .insert(schema.templates)

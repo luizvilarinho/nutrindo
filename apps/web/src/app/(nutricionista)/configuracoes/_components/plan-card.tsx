@@ -9,11 +9,10 @@ import { Button, buttonClasses } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { Dialog } from "@/components/ui/dialog";
 import { Meter } from "@/components/ui/meter";
-import { Segmented } from "@/components/ui/segmented";
+import { useToast } from "@/components/ui/toast";
 import { usePlanLimit } from "@/lib/billing/limit";
 import {
   CONTACT_TIER,
-  OVERDUE_GRACE_DAYS,
   PAYMENT_METHOD_LABEL,
   PLANS,
   PLAN_SECTION_ID,
@@ -22,9 +21,9 @@ import {
   getPlan,
   type Plan,
 } from "@/lib/billing/plans";
-import { useSubscription, useSubscriptionActions } from "@/lib/billing/subscription";
+import { subscriptionErrorMessage, useSubscription, useSubscriptionActions } from "@/lib/billing/subscription";
 import { cn } from "@/lib/cn";
-import { addDays, fmtDayMonth, fmtNumber } from "@/lib/format";
+import { fmtDayMonth, fmtNumber, fmtTime } from "@/lib/format";
 
 const TIER = "flex flex-col gap-4 rounded-md border p-4";
 
@@ -39,13 +38,27 @@ function priceLabel(plan: Plan): string {
 /** "Meu plano": faixa atual, uso de pacientes diante do limite, comparação das faixas e troca. */
 export function PlanCard() {
   const subscription = useSubscription();
-  const { applyScheduledChange, cancelScheduledChange, setOverdue } = useSubscriptionActions();
+  const { cancelScheduledChange } = useSubscriptionActions();
+  const toast = useToast();
   const { plan: current, count, level } = usePlanLimit();
   const [target, setTarget] = useState<Plan | null>(null);
 
   const paid = current.monthlyPrice > 0;
+  const overdue = subscription.overdueSince !== null;
+  const canceled = subscription.status === "canceled";
   const scheduled = subscription.scheduledPlanId ? getPlan(subscription.scheduledPlanId) : null;
+  const pending = subscription.pending ? { plan: getPlan(subscription.pending.planId), state: subscription.pending.state } : null;
+  const upgrade = subscription.upgrade ? { plan: getPlan(subscription.upgrade.planId), expiresAt: subscription.upgrade.expiresAt } : null;
   const changeDate = subscription.nextChargeAt ? fmtDayMonth(subscription.nextChargeAt) : null;
+  const paidUntil = subscription.paidUntil ? fmtDayMonth(subscription.paidUntil) : null;
+  const validity =
+    scheduled && subscription.scheduledAt
+      ? `Válida até ${fmtDayMonth(subscription.scheduledAt)}`
+      : canceled && paidUntil
+        ? `Válida até ${paidUntil}`
+        : changeDate
+          ? `Próxima cobrança em ${changeDate}`
+          : null;
   // Um único botão primário: a faixa logo acima da atual.
   const nextUp = PLANS.find((p) => p.maxPatients > current.maxPatients);
   const usage = `${fmtNumber(count)} de ${fmtNumber(current.maxPatients)} pacientes`;
@@ -64,10 +77,9 @@ export function PlanCard() {
         id="meu-plano-titulo"
         title="Meu plano"
         description="Sua assinatura do Nutrindo. Seus pacientes usam de graça."
-        action={<Badge tone="info">Simulação</Badge>}
       />
 
-      {subscription.overdueSince && (
+      {subscription.overdueUntil && (
         <Alert
           tone="danger"
           title="Não conseguimos concluir o pagamento da sua assinatura"
@@ -77,27 +89,74 @@ export function PlanCard() {
             </Link>
           }
         >
-          Regularize até {fmtDayMonth(addDays(subscription.overdueSince, OVERDUE_GRACE_DAYS))} para continuar na faixa {current.name}. Até lá
+          Regularize até {fmtDayMonth(subscription.overdueUntil)} para continuar na faixa {current.name}. Até lá
           nada muda, e seus dados continuam guardados.
+        </Alert>
+      )}
+      {pending?.state === "processando" && (
+        <Alert tone="info" title={`Estamos confirmando o pagamento da faixa ${pending.plan.name}`}>
+          Assim que o Mercado Pago confirmar, a faixa muda sozinha. Pode levar alguns minutos.
+        </Alert>
+      )}
+      {pending?.state === "recusado" && (
+        <Alert
+          tone="danger"
+          title={`O pagamento da faixa ${pending.plan.name} não foi aprovado`}
+          action={
+            <Link href={checkoutHref(pending.plan)} className={buttonClasses("secondary", "sm")}>
+              Tentar de novo
+            </Link>
+          }
+        >
+          Sua faixa não mudou.
+        </Alert>
+      )}
+      {upgrade && (
+        <Alert
+          tone="info"
+          title={`Aguardando o pagamento da diferença para a faixa ${upgrade.plan.name}`}
+          action={
+            <Link href={checkoutHref(upgrade.plan)} className={buttonClasses("secondary", "sm")}>
+              Pagar a diferença
+            </Link>
+          }
+        >
+          Se você já pagou, a faixa muda assim que o Mercado Pago confirmar. Se ainda não, o valor vale até {fmtTime(upgrade.expiresAt)}.
         </Alert>
       )}
       {scheduled && (
         <Alert
           tone="info"
-          title={`Mudança para a faixa ${scheduled.name} agendada${changeDate ? ` para ${changeDate}` : ""}`}
+          title={`Mudança para a faixa ${scheduled.name} agendada${subscription.scheduledAt ? ` para ${fmtDayMonth(subscription.scheduledAt)}` : ""}`}
           action={
-            <>
-              <Button size="sm" onClick={cancelScheduledChange}>
-                Desfazer
-              </Button>
-              <Button size="sm" variant="ghost" onClick={applyScheduledChange}>
-                Aplicar agora (simulação)
-              </Button>
-            </>
+            <Button
+              size="sm"
+              disabled={cancelScheduledChange.isPending}
+              onClick={() =>
+                cancelScheduledChange.mutate(undefined, {
+                  onError: (e) => toast(subscriptionErrorMessage(e, "Não foi possível desfazer. Tente de novo."), "info"),
+                })
+              }
+            >
+              Desfazer
+            </Button>
           }
         >
           Até lá você continua na faixa {current.name}.
-          {scheduled.monthlyPrice === 0 ? " Depois dessa data não há mais cobrança." : ""}
+        </Alert>
+      )}
+      {canceled && (
+        <Alert
+          tone="info"
+          title="Assinatura cancelada"
+          action={
+            <Link href={checkoutHref(current)} className={buttonClasses("secondary", "sm")}>
+              Assinar de novo
+            </Link>
+          }
+        >
+          Você continua na faixa {current.name} até {paidUntil}, porque esse período já está pago. Depois passa para a faixa Inicial, sem
+          cobrança.
         </Alert>
       )}
 
@@ -109,11 +168,7 @@ export function PlanCard() {
             {priceLabel(current)}
             {paid && subscription.method ? ` · ${PAYMENT_METHOD_LABEL[subscription.method]}` : ""}
           </p>
-          {paid && changeDate && (
-            <p className="type-body-sm text-text-secondary">
-              {scheduled ? "Válida até" : "Próxima cobrança em"} {changeDate}
-            </p>
-          )}
+          {paid && validity && <p className="type-body-sm text-text-secondary">{validity}</p>}
         </div>
         <div className="flex flex-col gap-2">
           <p className="type-caption text-text-tertiary">Uso</p>
@@ -154,15 +209,17 @@ export function PlanCard() {
                   <p className="type-body-sm text-text-secondary">{plan.monthlyPrice === 0 ? "sem custo" : "por mês"}</p>
                 </div>
                 <p className="flex-1 type-body-sm text-text">Até {fmtNumber(plan.maxPatients)} pacientes</p>
-                {!isCurrent &&
+                {!subscription.isPending &&
+                  !isCurrent &&
                   !isScheduled &&
-                  (plan.maxPatients > current.maxPatients ? (
-                    <Link href={checkoutHref(plan)} className={buttonClasses(plan.id === nextUp?.id ? "primary" : "secondary")}>
-                      Assinar
-                    </Link>
-                  ) : (
-                    <Button onClick={() => setTarget(plan)}>Mudar para esta</Button>
-                  ))}
+                  (plan.maxPatients > current.maxPatients
+                    ? !overdue && (
+                        <Link href={checkoutHref(plan)} className={buttonClasses(plan.id === nextUp?.id ? "primary" : "secondary")}>
+                          {subscription.status === "active" ? "Mudar para esta" : "Assinar"}
+                        </Link>
+                      )
+                    : !canceled &&
+                      (!overdue || plan.monthlyPrice === 0) && <Button onClick={() => setTarget(plan)}>Mudar para esta</Button>)}
               </li>
             );
           })}
@@ -186,27 +243,13 @@ export function PlanCard() {
         </p>
       </div>
 
-      {paid && (
-        <div className="flex flex-col gap-2 border-t border-border pt-4 sm:flex-row sm:items-center sm:justify-between">
-          <p className="type-body-sm text-text-secondary">Simulação: estado do pagamento desta assinatura.</p>
-          <Segmented
-            label="Estado do pagamento (simulação)"
-            value={subscription.overdueSince ? "atraso" : "em-dia"}
-            onChange={(v) => setOverdue(v === "atraso")}
-            options={[
-              { value: "em-dia", label: "Em dia" },
-              { value: "atraso", label: "Em atraso" },
-            ]}
-          />
-        </div>
-      )}
-
       {target && (
         <ChangeDialog
           current={current}
           target={target}
           count={count}
           changeDate={changeDate}
+          overdue={overdue}
           onClose={() => setTarget(null)}
         />
       )}
@@ -214,49 +257,35 @@ export function PlanCard() {
   );
 }
 
-/** Mudança para uma faixa menor: agenda para a próxima cobrança, ou explica por que ainda não dá. */
+/**
+ * Mudança para uma faixa menor: agenda a descida paga para a próxima cobrança, ou cancela a assinatura
+ * (faixa gratuita). Acima do limite da faixa nova, avisa sem bloquear: nada é apagado nem desativado.
+ */
 function ChangeDialog({
   current,
   target,
   count,
   changeDate,
+  overdue,
   onClose,
 }: {
   current: Plan;
   target: Plan;
   count: number;
   changeDate: string | null;
+  overdue: boolean;
   onClose: () => void;
 }) {
-  const { schedulePlanChange } = useSubscriptionActions();
+  const { scheduleDowngrade, cancel } = useSubscriptionActions();
+  const free = target.monthlyPrice === 0;
+  const mutation = free ? cancel : scheduleDowngrade;
   const excess = count - target.maxPatients;
 
-  if (excess > 0) {
-    return (
-      <Dialog
-        open
-        onClose={onClose}
-        size="sm"
-        title={`Ainda não dá para mudar para a faixa ${target.name}`}
-        footer={
-          <>
-            <Button onClick={onClose}>Fechar</Button>
-            <Link href="/pacientes" className={buttonClasses("primary")}>
-              Ver pacientes
-            </Link>
-          </>
-        }
-      >
-        <p className="type-body text-text-secondary">
-          Você tem {fmtNumber(count)} pacientes e a faixa {target.name} vai até {fmtNumber(target.maxPatients)}. Para mudar, desative{" "}
-          {excess === 1 ? "1 paciente" : `${fmtNumber(excess)} pacientes`} que você não atende mais. Paciente desativado não conta para o
-          limite e os dados dele continuam guardados.
-        </p>
-      </Dialog>
-    );
+  function confirm() {
+    if (free) cancel.mutate(undefined, { onSuccess: onClose });
+    else scheduleDowngrade.mutate({ planId: target.id }, { onSuccess: onClose });
   }
 
-  const free = target.monthlyPrice === 0;
   return (
     <Dialog
       open
@@ -265,24 +294,31 @@ function ChangeDialog({
       title={free ? "Cancelar a assinatura paga?" : `Mudar para a faixa ${target.name}?`}
       footer={
         <>
-          <Button onClick={onClose}>Agora não</Button>
-          <Button
-            variant="primary"
-            onClick={() => {
-              schedulePlanChange(target.id);
-              onClose();
-            }}
-          >
+          <Button onClick={onClose} disabled={mutation.isPending}>
+            Agora não
+          </Button>
+          <Button variant="primary" onClick={confirm} disabled={mutation.isPending}>
             {free ? "Cancelar assinatura" : "Agendar mudança"}
           </Button>
         </>
       }
     >
-      <p className="type-body text-text-secondary">
-        Você continua na faixa {current.name} até {changeDate ?? "a próxima cobrança"}. Depois passa para a faixa {target.name}, com até{" "}
-        {fmtNumber(target.maxPatients)} pacientes{free ? ", sem cobrança" : ` por ${fmtPrice(target.monthlyPrice)} por mês`}. Nada é apagado e
-        você pode desfazer até lá.
-      </p>
+      <div className="flex flex-col gap-4">
+        <p className="type-body text-text-secondary">
+          {free
+            ? overdue
+              ? "Como o último pagamento não foi concluído, você passa para a faixa Inicial agora. Nada é apagado."
+              : `A cobrança para agora. Você continua na faixa ${current.name} até ${changeDate ?? "o fim do período pago"}, porque esse período já está pago. Depois passa para a faixa Inicial, com até ${fmtNumber(target.maxPatients)} pacientes, sem cobrança. Nada é apagado. Para voltar a uma faixa paga, é só assinar de novo.`
+            : `Você continua na faixa ${current.name} até ${changeDate ?? "a próxima cobrança"}. Depois passa para a faixa ${target.name}, com até ${fmtNumber(target.maxPatients)} pacientes por ${fmtPrice(target.monthlyPrice)} por mês. Nada é apagado e você pode desfazer até lá.`}
+        </p>
+        {excess > 0 && (
+          <Alert tone="warning" title={`Você tem ${fmtNumber(count)} pacientes ativos`}>
+            A faixa {target.name} vai até {fmtNumber(target.maxPatients)}. Ninguém é apagado nem desativado, mas, acima do limite, você não
+            consegue cadastrar nem reativar pacientes.
+          </Alert>
+        )}
+        {mutation.error && <Alert tone="danger">{subscriptionErrorMessage(mutation.error, "Não foi possível concluir. Tente de novo.")}</Alert>}
+      </div>
     </Dialog>
   );
 }

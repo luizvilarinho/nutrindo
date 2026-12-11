@@ -230,6 +230,9 @@ importers:
       lucide-react:
         specifier: ^1.84.0
         version: 1.84.0(@types/react@19.3.3)(react@19.3.0)
+      mercadopago:
+        specifier: ^3.7.0
+        version: 3.7.0
       next:
         specifier: 16.4.6
         version: 16.4.6(@babel/core@7.29.16(supports-color@7.2.0))(@types/node@24.19.4)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
@@ -2856,6 +2859,10 @@ packages:
   math-intrinsics@1.1.0:
     resolution: {integrity: sha512-/IXtbwEk5HTPyEwyKX6hGkYXxM9nbj64B+ilVJnC/R6B0pH5G4V3b0pVbL7DBj4tkhBAppbQUlf6F6Xl9LHu1g==}
     engines: {node: '>= 0.4'}
+
+  mercadopago@3.7.0:
+    resolution: {integrity: sha512-yFXBDGqZKGV3spYyXppi38WV5AlD1tDFB5gHO1bfj+BvUstDiBwGr0S6U8rc5ewtvkhgwMkOh1A0Bg/oYvpEsQ==}
+    engines: {node: '>=18'}
 
   merge2@1.4.1:
     resolution: {integrity: sha512-8q7VEgMJW4J8tcfVPy8g09NcQwZdbwFEqhe/WZkoIzjn/3TGDwtOCYtXGxA3O8tPzpczCCDgv+P2P5y00ZJOOg==}
@@ -5642,6 +5649,8 @@ snapshots:
       '@jridgewell/sourcemap-codec': 1.6.0
 
   math-intrinsics@1.1.0: {}
+
+  mercadopago@3.7.0: {}
 
   merge2@1.4.1: {}
 

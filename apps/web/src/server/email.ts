@@ -9,7 +9,7 @@ export function getEmailSender(): EmailSender | null {
   if (sender !== undefined) return sender;
   const url = process.env.SMTP_URL;
   if (!url) return (sender = null);
-  const from = process.env.EMAIL_FROM ?? "Nutrindo <nao-responda@nutrindo.app>";
+  const from = process.env.EMAIL_FROM ?? "Nutrindo <nao-responda@nutrindo.app.br>";
   const transport: Transporter = nodemailer.createTransport(url);
   sender = {
     async send(msg) {

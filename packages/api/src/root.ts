@@ -8,6 +8,7 @@ import { patientAreaRouter } from "./routers/patient-area";
 import { patientsRouter } from "./routers/patients";
 import { plansRouter } from "./routers/plans";
 import { settingsRouter } from "./routers/settings";
+import { subscriptionRouter } from "./routers/subscription";
 import { templatesRouter } from "./routers/templates";
 import { viewerRouter } from "./routers/viewer";
 import { createCallerFactory, createTRPCRouter } from "./trpc";
@@ -25,6 +26,7 @@ export const appRouter = createTRPCRouter({
   patientArea: patientAreaRouter,
   settings: settingsRouter,
   exports: exportsRouter,
+  subscription: subscriptionRouter,
 });
 
 export type AppRouter = typeof appRouter;

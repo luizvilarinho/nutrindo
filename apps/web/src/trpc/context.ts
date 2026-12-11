@@ -3,6 +3,7 @@ import type { TRPCContext } from "@nutrindo/api";
 import { getDb } from "@nutrindo/db";
 import { createClient } from "@/lib/supabase/server";
 import { getEmailSender } from "@/server/email";
+import { getBillingGateway } from "@/server/mercado-pago";
 
 /** Host local (sem `APP_URL`, os links de convite usam a origem da própria requisição). */
 const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
@@ -62,5 +63,6 @@ export async function createContext(headers: Headers): Promise<TRPCContext> {
       : null,
     appUrl: appUrlFrom(headers),
     email: getEmailSender(),
+    billing: getBillingGateway(),
   };
 }

@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import type { AppArea, ConsentKind } from "@nutrindo/core";
 import { TERMS_VERSION } from "@nutrindo/core";
-import { createDb, schema, type Database } from "@nutrindo/db";
+import { createDb, schema, type Database, type NewSubscriptionRow, type SubscriptionRow } from "@nutrindo/db";
 import { eq, sql } from "drizzle-orm";
+import type { BillingGateway } from "../billing/gateway";
 import { createCaller } from "../root";
 import type { AuthUser } from "../trpc";
 
@@ -155,7 +156,33 @@ export async function createPlan(
   return plan!;
 }
 
+/**
+ * Assinatura do nutricionista, por padrão ativa na Essencial com a próxima cobrança em 12 dias.
+ * O `mpPreapprovalId` só existe no Mercado Pago falso se o teste o puser lá.
+ */
+export async function createSubscription(
+  tx: Database,
+  nutritionistId: string,
+  opts: Partial<Omit<NewSubscriptionRow, "nutritionistId">> = {},
+): Promise<SubscriptionRow> {
+  const id = opts.id ?? randomUUID();
+  const [row] = await tx
+    .insert(schema.subscriptions)
+    .values({
+      planId: "essencial",
+      status: "active",
+      mpPreapprovalId: `pre-${id}`,
+      initPoint: `https://mp.test/checkout?preapproval_id=pre-${id}`,
+      nextPaymentDate: new Date(Date.now() + 12 * 86_400_000),
+      ...opts,
+      id,
+      nutritionistId,
+    })
+    .returning();
+  return row!;
+}
+
 /** Caller com o contexto daquele usuário (null = anônimo). */
-export function callerFor(tx: Database, user: AuthUser | null) {
-  return createCaller({ db: tx, user, appUrl: "http://127.0.0.1:3200", email: null });
+export function callerFor(tx: Database, user: AuthUser | null, opts: { billing?: BillingGateway | null } = {}) {
+  return createCaller({ db: tx, user, appUrl: "http://127.0.0.1:3200", email: null, billing: opts.billing ?? null });
 }
