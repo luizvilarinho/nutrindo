@@ -103,8 +103,8 @@ describe.skipIf(!hasDb)("subscription", () => {
         const gateway: BillingGateway = {
           ...fake.gateway,
           createPreapproval: (input) => (emails.push(input.payerEmail), fake.gateway.createPreapproval(input)),
-          createCardPayment: (input) => (emails.push(input.payerEmail), fake.gateway.createCardPayment(input)),
-          createPixPayment: (input) => (emails.push(input.payerEmail), fake.gateway.createPixPayment(input)),
+          createCardOrder: (input) => (emails.push(input.payerEmail), fake.gateway.createCardOrder(input)),
+          createPixOrder: (input) => (emails.push(input.payerEmail), fake.gateway.createPixOrder(input)),
         };
         return { emails, gateway };
       }
@@ -274,11 +274,12 @@ describe.skipIf(!hasDb)("subscription", () => {
 
       // De novo, no mesmo ciclo e valor: o mesmo Pix, sem gerar outro no Mercado Pago.
       expect(await caller.subscription.upgrade({ planId: "profissional", payment: { method: "pix" } })).toEqual(result);
-      expect(fake.calls.filter((c) => c.startsWith("pix:") || c.startsWith("cancelpay:"))).toHaveLength(1);
+      expect(fake.calls.filter((c) => c.startsWith("pix:") || c.startsWith("cancelorder:"))).toHaveLength(1);
       expect(await caller.subscription.upgradePix({ planId: "profissional" })).toEqual(result.kind === "pix" ? result.pix : null);
       expect(await caller.subscription.upgradePix({ planId: "essencial" })).toBeNull();
 
-      // Pix pago: a leitura acha o pagamento, libera a faixa e muda o valor mensal.
+      // Pix pago: a leitura consulta a order gravada na troca, libera a faixa e muda o valor mensal.
+      expect(change!.mpOrderId).toBe([...fake.orders.keys()][0]);
       fake.pay(change!.id);
       expect(await caller.subscription.get()).toMatchObject({ planId: "profissional", upgrade: null });
       expect(fake.calls).toContain(`update:${row.mpPreapprovalId}:150`);
@@ -306,35 +307,35 @@ describe.skipIf(!hasDb)("subscription", () => {
       await expect(caller.subscription.upgrade({ planId: "profissional", payment: { method: "card", card: card("tok-1") } })).rejects.toMatchObject({
         code: "BAD_REQUEST",
       });
-      expect(fake.payments.size).toBe(1);
+      expect(fake.orders.size).toBe(1);
     }));
 
-  it("upgrade com cartão recusado devolve a mensagem própria; o reenvio do mesmo token dá o mesmo pagamento; outro cartão usa a mesma troca", () =>
+  it("upgrade com cartão recusado devolve a mensagem própria; o reenvio do mesmo token dá a mesma order; outro cartão usa a mesma troca", () =>
     withRollback(async (tx) => {
       const { nutri, caller, fake } = await activeNutri(tx);
-      fake.setCardOutcome({ status: "rejected", statusDetail: "cc_rejected_insufficient_amount" });
+      fake.setCardOutcome({ status: "failed", statusDetail: "insufficient_amount" });
       const rejected = { kind: "rejected", message: "O cartão não tem limite suficiente para este valor. Tente com outro cartão." };
       expect(await caller.subscription.upgrade({ planId: "profissional", payment: { method: "card", card: card("tok-1") } })).toEqual(rejected);
       const [first] = await tx.select().from(schema.planChanges).where(eq(schema.planChanges.nutritionistId, nutri.id));
-      expect(first).toMatchObject({ status: "pending", method: "card" });
+      expect(first).toMatchObject({ status: "pending", method: "card", mpOrderId: [...fake.orders.keys()][0] });
       expect(await caller.subscription.get()).toMatchObject({ planId: "essencial" });
 
-      // Duplo clique: a mesma chave de idempotência, o mesmo pagamento.
+      // Duplo clique: a mesma chave de idempotência, a mesma order.
       expect(await caller.subscription.upgrade({ planId: "profissional", payment: { method: "card", card: card("tok-1") } })).toEqual(rejected);
-      expect(fake.payments.size).toBe(1);
+      expect(fake.orders.size).toBe(1);
 
-      fake.setCardOutcome({ status: "approved", statusDetail: "accredited" });
+      fake.setCardOutcome({ status: "processed", statusDetail: "accredited" });
       expect(await caller.subscription.upgrade({ planId: "profissional", payment: { method: "card", card: card("tok-2") } })).toEqual({ kind: "approved" });
       const changes = await tx.select().from(schema.planChanges).where(eq(schema.planChanges.nutritionistId, nutri.id));
       expect(changes).toHaveLength(1);
       expect(changes[0]).toMatchObject({ id: first!.id, status: "applied" });
-      expect(fake.payments.size).toBe(2);
+      expect(fake.orders.size).toBe(2);
     }));
 
   it("upgrade com cartão em análise: a faixa só muda quando o Mercado Pago aprovar", () =>
     withRollback(async (tx) => {
       const { nutri, caller, fake } = await activeNutri(tx);
-      fake.setCardOutcome({ status: "in_process", statusDetail: "pending_contingency" });
+      fake.setCardOutcome({ status: "processing", statusDetail: "in_process" });
       expect(await caller.subscription.upgrade({ planId: "profissional", payment: { method: "card", card: card("tok-1") } })).toEqual({ kind: "processing" });
       expect(await caller.subscription.get()).toMatchObject({ planId: "essencial", upgrade: { planId: "profissional" } });
       // Enquanto em análise, outra tentativa na mesma troca é recusada.
@@ -343,9 +344,9 @@ describe.skipIf(!hasDb)("subscription", () => {
         message: "O pagamento da diferença ainda está sendo confirmado. Aguarde alguns minutos e confira em Meu plano.",
       });
       const [change] = await tx.select().from(schema.planChanges).where(eq(schema.planChanges.nutritionistId, nutri.id));
-      const [payment] = [...fake.payments.values()];
-      Object.assign(payment!, { status: "approved", dateApproved: new Date() });
-      expect(change!.id).toBe(payment!.externalReference);
+      const [order] = [...fake.orders.values()];
+      Object.assign(order!, { status: "processed", dateApproved: new Date() });
+      expect(change!.id).toBe(order!.externalReference);
       expect(await caller.subscription.get()).toMatchObject({ planId: "profissional", upgrade: null });
     }));
 
@@ -353,12 +354,12 @@ describe.skipIf(!hasDb)("subscription", () => {
     withRollback(async (tx) => {
       const { nutri, caller, fake } = await activeNutri(tx);
       await caller.subscription.upgrade({ planId: "profissional", payment: { method: "pix" } });
-      const [pix] = [...fake.payments.values()];
+      const [pix] = [...fake.orders.values()];
       expect(await caller.subscription.upgrade({ planId: "profissional", payment: { method: "card", card: card("tok-1") } })).toEqual({ kind: "approved" });
-      const cancelAt = fake.calls.indexOf(`cancelpay:${pix!.id}`);
+      const cancelAt = fake.calls.indexOf(`cancelorder:${pix!.id}`);
       expect(cancelAt).toBeGreaterThan(-1);
-      expect(cancelAt).toBeLessThan(fake.calls.findIndex((c) => c.startsWith("cardpay:")));
-      expect(pix!.status).toBe("cancelled");
+      expect(cancelAt).toBeLessThan(fake.calls.findIndex((c) => c.startsWith("cardorder:")));
+      expect(pix!.status).toBe("canceled");
       const changes = await tx.select().from(schema.planChanges).where(eq(schema.planChanges.nutritionistId, nutri.id));
       expect(changes).toHaveLength(1);
       expect(changes[0]).toMatchObject({ status: "applied", method: "card", pixQrCode: null, pixQrCodeBase64: null });
@@ -368,7 +369,7 @@ describe.skipIf(!hasDb)("subscription", () => {
     withRollback(async (tx) => {
       const { nutri, caller, fake } = await activeNutri(tx);
       const first = await caller.subscription.upgrade({ planId: "profissional", payment: { method: "pix" } });
-      fake.setCardOutcome({ status: "rejected", statusDetail: "cc_rejected_other_reason" });
+      fake.setCardOutcome({ status: "failed", statusDetail: "rejected_by_issuer" });
       expect(await caller.subscription.upgrade({ planId: "profissional", payment: { method: "card", card: card("tok-1") } })).toMatchObject({
         kind: "rejected",
       });
@@ -376,9 +377,25 @@ describe.skipIf(!hasDb)("subscription", () => {
       const second = await caller.subscription.upgrade({ planId: "profissional", payment: { method: "pix" } });
       expect(second).toMatchObject({ kind: "pix" });
       expect(second).not.toEqual(first);
-      const pix = [...fake.payments.values()].filter((p) => p.method === "pix");
-      expect(pix.map((p) => p.status)).toEqual(["cancelled", "pending"]);
+      const pix = [...fake.orders.values()].filter((o) => o.method === "pix");
+      expect(pix.map((o) => o.status)).toEqual(["canceled", "action_required"]);
       expect(await tx.select().from(schema.planChanges).where(eq(schema.planChanges.nutritionistId, nutri.id))).toHaveLength(1);
+    }));
+
+  it("upgrade: cartão recusado sem a order na resposta (402) devolve a recusa e a troca guarda a order anterior", () =>
+    withRollback(async (tx) => {
+      const { nutri, caller, fake } = await activeNutri(tx);
+      await caller.subscription.upgrade({ planId: "profissional", payment: { method: "pix" } });
+      const [pix] = [...fake.orders.values()];
+      fake.setCardOutcome({ status: "failed", statusDetail: "insufficient_amount", withoutOrder: true });
+      expect(await caller.subscription.upgrade({ planId: "profissional", payment: { method: "card", card: card("tok-1") } })).toEqual({
+        kind: "rejected",
+        message: "O cartão não tem limite suficiente para este valor. Tente com outro cartão.",
+      });
+      const [change] = await tx.select().from(schema.planChanges).where(eq(schema.planChanges.nutritionistId, nutri.id));
+      expect(change).toMatchObject({ status: "pending", method: "card", mpOrderId: pix!.id });
+      expect(pix!.status).toBe("canceled");
+      expect(await caller.subscription.upgrade({ planId: "profissional", payment: { method: "pix" } })).toMatchObject({ kind: "pix" });
     }));
 
   it("upgrade: abaixo do mínimo, a subida fica para a próxima cobrança, já no valor novo", () =>
@@ -388,7 +405,7 @@ describe.skipIf(!hasDb)("subscription", () => {
       fake.preapprovals.get(row.mpPreapprovalId)!.nextPaymentDate = next;
       expect(await caller.subscription.upgradeQuote({ planId: "profissional" })).toMatchObject({ chargeNow: false, remainingDays: 1 });
       expect(await caller.subscription.upgrade({ planId: "profissional" })).toEqual({ kind: "scheduled" });
-      expect(fake.payments.size).toBe(0);
+      expect(fake.orders.size).toBe(0);
       expect(fake.calls).toContain(`update:${row.mpPreapprovalId}:150`);
       expect(await caller.subscription.get()).toMatchObject({
         planId: "essencial",
@@ -421,7 +438,7 @@ describe.skipIf(!hasDb)("subscription", () => {
       });
       expect(await tx.select().from(schema.planChanges).where(eq(schema.planChanges.nutritionistId, nutri.id))).toEqual([]);
 
-      fake.setCardOutcome({ status: "in_process", statusDetail: "pending_review_manual" });
+      fake.setCardOutcome({ status: "processing", statusDetail: "pending_review_manual" });
       await caller.subscription.upgrade({ planId: "profissional", payment: { method: "card", card: card("tok-1") } });
       // O ciclo mudou no Mercado Pago: a troca anterior não serve, mas o pagamento dela ainda está em análise.
       fake.preapprovals.get(row.mpPreapprovalId)!.nextPaymentDate = new Date(Date.now() + 25 * DAY);

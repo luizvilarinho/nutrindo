@@ -2,14 +2,16 @@ import {
   BillingGatewayError,
   type BillingGateway,
   type CardInput,
+  type MpCardDecline,
   type MpInvoice,
-  type MpPayment,
-  type MpPixPayment,
+  type MpOrder,
+  type MpPixOrder,
   type MpPreapproval,
 } from "../billing/gateway";
 
 export type FakePreapproval = MpPreapproval & { payerEmail: string; backUrl: string; cardToken: string | null };
 export type FakeCardRequest = { payerEmail: string; card: CardInput; idempotencyKey: string };
+type CardOutcome = { status: string; statusDetail: string; withoutOrder?: boolean };
 
 /**
  * Mercado Pago falso, em memória e sem rede. `calls` registra cada chamada (ex.: "update:pre-1:150").
@@ -18,12 +20,12 @@ export type FakeCardRequest = { payerEmail: string; card: CardInput; idempotency
 export function createFakeBilling() {
   const preapprovals = new Map<string, FakePreapproval>();
   const invoices = new Map<string, MpInvoice>();
-  const payments = new Map<string, MpPayment>();
-  const byIdempotencyKey = new Map<string, MpPayment>();
+  const orders = new Map<string, MpOrder>();
+  const byIdempotencyKey = new Map<string, MpOrder | MpCardDecline>();
   const cardRequests = new Map<string, FakeCardRequest>();
   const usedTokens = new Set<string>();
   const calls: string[] = [];
-  let cardOutcome: { status: string; statusDetail: string } = { status: "approved", statusDetail: "accredited" };
+  let cardOutcome: CardOutcome = { status: "processed", statusDetail: "accredited" };
   let seq = 0;
 
   function find(id: string): FakePreapproval {
@@ -81,36 +83,41 @@ export function createFakeBilling() {
       if (!invoice) throw new BillingGatewayError(404, "Mercado Pago: fatura não encontrada");
       return invoice;
     },
-    async createCardPayment(input) {
+    async createCardOrder(input) {
       const repeated = byIdempotencyKey.get(input.idempotencyKey);
       if (repeated) return repeated;
       useToken(input.card.token);
-      calls.push(`cardpay:${input.externalReference}:${input.amount}`);
-      const approved = cardOutcome.status === "approved";
-      const payment: MpPayment = {
-        id: `pay-${input.externalReference.slice(0, 8)}-${++seq}`,
+      calls.push(`cardorder:${input.externalReference}:${input.amount}`);
+      if (cardOutcome.withoutOrder) {
+        // HTTP 402 sem a order na resposta.
+        const decline: MpCardDecline = { id: null, status: "failed", statusDetail: cardOutcome.statusDetail };
+        byIdempotencyKey.set(input.idempotencyKey, decline);
+        return decline;
+      }
+      const order: MpOrder = {
+        id: `ord-${input.externalReference.slice(0, 8)}-${++seq}`,
         status: cardOutcome.status,
         statusDetail: cardOutcome.statusDetail,
         method: input.card.paymentMethodId,
         externalReference: input.externalReference,
         amount: input.amount,
         currency: "BRL",
-        dateApproved: approved ? new Date() : null,
+        dateApproved: cardOutcome.status === "processed" ? new Date() : null,
       };
-      payments.set(payment.id, payment);
-      byIdempotencyKey.set(input.idempotencyKey, payment);
-      cardRequests.set(payment.id, { payerEmail: input.payerEmail, card: input.card, idempotencyKey: input.idempotencyKey });
-      return payment;
+      orders.set(order.id, order);
+      byIdempotencyKey.set(input.idempotencyKey, order);
+      cardRequests.set(order.id, { payerEmail: input.payerEmail, card: input.card, idempotencyKey: input.idempotencyKey });
+      return order;
     },
-    async createPixPayment(input) {
+    async createPixOrder(input) {
       const repeated = byIdempotencyKey.get(input.idempotencyKey);
-      if (repeated) return repeated as MpPixPayment;
+      if (repeated) return repeated as MpPixOrder;
       calls.push(`pix:${input.externalReference}:${input.amount}`);
-      const id = `pay-${input.externalReference.slice(0, 8)}-${++seq}`;
-      const payment: MpPixPayment = {
+      const id = `ord-${input.externalReference.slice(0, 8)}-${++seq}`;
+      const order: MpPixOrder = {
         id,
-        status: "pending",
-        statusDetail: "pending_waiting_transfer",
+        status: "action_required",
+        statusDetail: "waiting_transfer",
         method: "pix",
         externalReference: input.externalReference,
         amount: input.amount,
@@ -119,26 +126,22 @@ export function createFakeBilling() {
         qrCode: `pix-copia-e-cola-${id}`,
         qrCodeBase64: "cXItZmFrZQ==",
       };
-      payments.set(id, payment);
-      byIdempotencyKey.set(input.idempotencyKey, payment);
-      return payment;
+      orders.set(id, order);
+      byIdempotencyKey.set(input.idempotencyKey, order);
+      return order;
     },
-    async cancelPayment(id) {
-      calls.push(`cancelpay:${id}`);
-      const payment = payments.get(id);
-      if (!payment) throw new BillingGatewayError(404, "Mercado Pago: pagamento não encontrado");
-      if (payment.status === "approved") throw new BillingGatewayError(400, "Mercado Pago: pagamento já aprovado");
-      payment.status = "cancelled";
+    async cancelOrder(id) {
+      calls.push(`cancelorder:${id}`);
+      const order = orders.get(id);
+      if (!order) throw new BillingGatewayError(404, "Mercado Pago: order não encontrada");
+      if (order.status === "processed") throw new BillingGatewayError(409, "Mercado Pago: order já paga");
+      order.status = "canceled";
     },
-    async getPayment(id) {
-      calls.push(`payment:${id}`);
-      const payment = payments.get(id);
-      if (!payment) throw new BillingGatewayError(404, "Mercado Pago: pagamento não encontrado");
-      return payment;
-    },
-    async searchPayments(externalReference) {
-      calls.push(`search:${externalReference}`);
-      return [...payments.values()].filter((p) => p.externalReference === externalReference);
+    async getOrder(id) {
+      calls.push(`order:${id}`);
+      const order = orders.get(id);
+      if (!order) throw new BillingGatewayError(404, "Mercado Pago: order não encontrada");
+      return order;
     },
   };
 
@@ -162,19 +165,19 @@ export function createFakeBilling() {
   }
 
   /**
-   * Paga a troca com aquele `external_reference` (por padrão aprovado). Com um pagamento pendente dela
-   * (Pix), aprova esse mesmo; senão cria um no valor do último pagamento dela, em reais.
+   * Paga a troca com aquele `external_reference` (por padrão aprovada). Com uma order Pix aguardando, aprova
+   * essa mesma; senão cria uma no valor da última order dela, em reais.
    */
-  function pay(externalReference: string, patch: Partial<MpPayment> = {}): MpPayment {
-    const mine = [...payments.values()].filter((p) => p.externalReference === externalReference);
-    const pending = mine.find((p) => p.status === "pending");
-    if (pending) {
-      Object.assign(pending, { status: "approved", statusDetail: "accredited", dateApproved: new Date() }, patch);
-      return pending;
+  function pay(externalReference: string, patch: Partial<MpOrder> = {}): MpOrder {
+    const mine = [...orders.values()].filter((o) => o.externalReference === externalReference);
+    const waiting = mine.find((o) => o.status === "action_required");
+    if (waiting) {
+      Object.assign(waiting, { status: "processed", statusDetail: "accredited", dateApproved: new Date() }, patch);
+      return waiting;
     }
-    const payment: MpPayment = {
-      id: `pay-${externalReference.slice(0, 8)}-${++seq}`,
-      status: "approved",
+    const order: MpOrder = {
+      id: `ord-${externalReference.slice(0, 8)}-${++seq}`,
+      status: "processed",
       statusDetail: "accredited",
       method: "visa",
       externalReference,
@@ -183,14 +186,14 @@ export function createFakeBilling() {
       dateApproved: new Date(),
       ...patch,
     };
-    payments.set(payment.id, payment);
-    return payment;
+    orders.set(order.id, order);
+    return order;
   }
 
-  /** Resultado do próximo pagamento com cartão (padrão: aprovado). */
-  function setCardOutcome(outcome: { status: string; statusDetail: string }) {
+  /** Resultado da próxima order com cartão (padrão: aprovada). `withoutOrder`: recusa 402 sem a order na resposta. */
+  function setCardOutcome(outcome: CardOutcome) {
     cardOutcome = outcome;
   }
 
-  return { gateway, preapprovals, invoices, payments, cardRequests, calls, put, pay, setCardOutcome };
+  return { gateway, preapprovals, invoices, orders, cardRequests, calls, put, pay, setCardOutcome };
 }

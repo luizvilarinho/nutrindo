@@ -4,8 +4,8 @@ import { eq } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { createFakeBilling } from "../test/fake-billing";
 import { closeTestDb, createNutritionist, createSubscription, hasDb, withRollback } from "../test/harness";
-import type { MpPayment } from "./gateway";
-import { reconcilePayment } from "./plan-changes";
+import type { MpOrder } from "./gateway";
+import { reconcileChange, reconcileOrder } from "./plan-changes";
 
 const DAY = 86_400_000;
 
@@ -30,7 +30,7 @@ async function setup(tx: Database, patch: Partial<NewPlanChangeRow> = {}) {
       ...patch,
     })
     .returning();
-  const pay = (p: Partial<MpPayment> = {}) => fake.pay(change!.id, { amount: 33.4, ...p });
+  const pay = (p: Partial<MpOrder> = {}) => fake.pay(change!.id, { amount: 33.4, ...p });
   const state = async () => ({
     sub: (await tx.select().from(schema.subscriptions).where(eq(schema.subscriptions.id, sub.id)))[0]!,
     change: (await tx.select().from(schema.planChanges).where(eq(schema.planChanges.id, change!.id)))[0]!,
@@ -38,66 +38,66 @@ async function setup(tx: Database, patch: Partial<NewPlanChangeRow> = {}) {
   return { fake, sub, change: change!, pay, state };
 }
 
-describe.skipIf(!hasDb)("liberação da subida pelo pagamento da diferença", () => {
+describe.skipIf(!hasDb)("liberação da subida pela order da diferença", () => {
   afterAll(closeTestDb);
 
   it("aprovado e conferido: faixa maior na hora e valor mensal novo no Mercado Pago", () =>
     withRollback(async (tx) => {
       const { fake, sub, pay, state } = await setup(tx);
-      const payment = pay();
-      expect(await reconcilePayment(tx, fake.gateway, payment.id, new Date())).toBe("updated");
+      const order = pay();
+      expect(await reconcileOrder(tx, fake.gateway, order.id, new Date())).toBe("updated");
       const { sub: row, change } = await state();
       expect(row).toMatchObject({ planId: "profissional", scheduledPlanId: null });
-      expect(change).toMatchObject({ status: "applied", mpPaymentId: payment.id });
+      expect(change).toMatchObject({ status: "applied", mpOrderId: order.id });
       expect(change.appliedAt).toBeInstanceOf(Date);
       expect(fake.calls).toContain(`update:${sub.mpPreapprovalId}:150`);
     }));
 
-  it("o mesmo pagamento de novo não muda nada; um segundo pagamento da troca não libera de novo", () =>
+  it("a mesma order de novo não muda nada; uma segunda order da troca não libera de novo", () =>
     withRollback(async (tx) => {
       const { fake, pay, state } = await setup(tx);
       const first = pay();
-      await reconcilePayment(tx, fake.gateway, first.id, new Date());
+      await reconcileOrder(tx, fake.gateway, first.id, new Date());
       const updates = fake.calls.filter((c) => c.startsWith("update:")).length;
-      expect(await reconcilePayment(tx, fake.gateway, first.id, new Date())).toBe("unchanged");
+      expect(await reconcileOrder(tx, fake.gateway, first.id, new Date())).toBe("unchanged");
       const second = pay();
-      expect(await reconcilePayment(tx, fake.gateway, second.id, new Date())).toBe("refused");
+      expect(await reconcileOrder(tx, fake.gateway, second.id, new Date())).toBe("refused");
       expect(fake.calls.filter((c) => c.startsWith("update:")).length).toBe(updates);
-      expect((await state()).change).toMatchObject({ status: "applied", mpPaymentId: first.id });
+      expect((await state()).change).toMatchObject({ status: "applied", mpOrderId: first.id });
     }));
 
   it("recusado ou em análise não libera e a troca continua aberta", () =>
     withRollback(async (tx) => {
       const { fake, pay, state } = await setup(tx);
-      expect(await reconcilePayment(tx, fake.gateway, pay({ status: "rejected", dateApproved: null }).id, new Date())).toBe("unchanged");
-      expect(await reconcilePayment(tx, fake.gateway, pay({ status: "in_process", dateApproved: null }).id, new Date())).toBe("unchanged");
+      expect(await reconcileOrder(tx, fake.gateway, pay({ status: "failed", dateApproved: null }).id, new Date())).toBe("unchanged");
+      expect(await reconcileOrder(tx, fake.gateway, pay({ status: "processing", dateApproved: null }).id, new Date())).toBe("unchanged");
       const { sub, change } = await state();
       expect(sub.planId).toBe("essencial");
-      expect(change).toMatchObject({ status: "pending", mpPaymentId: null });
+      expect(change).toMatchObject({ status: "pending", mpOrderId: null });
     }));
 
-  it("valor ou moeda divergente não libera: a troca é encerrada e o pagamento fica registrado para estorno", () =>
+  it("valor ou moeda divergente não libera: a troca é encerrada e a order fica registrada para estorno", () =>
     withRollback(async (tx) => {
       const wrong = await setup(tx);
-      const payment = wrong.pay({ amount: 1 });
-      expect(await reconcilePayment(tx, wrong.fake.gateway, payment.id, new Date())).toBe("refused");
+      const order = wrong.pay({ amount: 1 });
+      expect(await reconcileOrder(tx, wrong.fake.gateway, order.id, new Date())).toBe("refused");
       expect((await wrong.state()).sub.planId).toBe("essencial");
-      expect((await wrong.state()).change).toMatchObject({ status: "canceled", mpPaymentId: payment.id });
+      expect((await wrong.state()).change).toMatchObject({ status: "canceled", mpOrderId: order.id });
       expect(wrong.fake.calls.some((c) => c.startsWith("update:"))).toBe(false);
 
       const currency = await setup(tx);
-      expect(await reconcilePayment(tx, currency.fake.gateway, currency.pay({ currency: "USD" }).id, new Date())).toBe("refused");
+      expect(await reconcileOrder(tx, currency.fake.gateway, currency.pay({ currency: "USD" }).id, new Date())).toBe("refused");
       expect((await currency.state()).sub.planId).toBe("essencial");
     }));
 
   it("troca expirada ou substituída não libera", () =>
     withRollback(async (tx) => {
       const expired = await setup(tx, { expiresAt: new Date(Date.now() - 60_000) });
-      expect(await reconcilePayment(tx, expired.fake.gateway, expired.pay().id, new Date())).toBe("refused");
+      expect(await reconcileOrder(tx, expired.fake.gateway, expired.pay().id, new Date())).toBe("refused");
       expect((await expired.state()).sub.planId).toBe("essencial");
 
       const replaced = await setup(tx, { status: "canceled" });
-      expect(await reconcilePayment(tx, replaced.fake.gateway, replaced.pay().id, new Date())).toBe("refused");
+      expect(await reconcileOrder(tx, replaced.fake.gateway, replaced.pay().id, new Date())).toBe("refused");
       expect((await replaced.state()).sub.planId).toBe("essencial");
     }));
 
@@ -105,12 +105,29 @@ describe.skipIf(!hasDb)("liberação da subida pelo pagamento da diferença", ()
     withRollback(async (tx) => {
       const renewed = await setup(tx);
       renewed.fake.preapprovals.get(renewed.sub.mpPreapprovalId)!.nextPaymentDate = new Date(renewed.sub.nextPaymentDate!.getTime() + 30 * DAY);
-      expect(await reconcilePayment(tx, renewed.fake.gateway, renewed.pay().id, new Date())).toBe("refused");
+      expect(await reconcileOrder(tx, renewed.fake.gateway, renewed.pay().id, new Date())).toBe("refused");
       expect((await renewed.state()).sub.planId).toBe("essencial");
 
       const canceled = await setup(tx);
       await tx.update(schema.subscriptions).set({ status: "canceled", paidUntil: new Date(Date.now() + DAY) }).where(eq(schema.subscriptions.id, canceled.sub.id));
-      expect(await reconcilePayment(tx, canceled.fake.gateway, canceled.pay().id, new Date())).toBe("refused");
+      expect(await reconcileOrder(tx, canceled.fake.gateway, canceled.pay().id, new Date())).toBe("refused");
       expect((await canceled.state()).sub.planId).toBe("essencial");
+    }));
+
+  it("leitura da tela: consulta a order gravada na troca e aplica só se aprovada", () =>
+    withRollback(async (tx) => {
+      const { fake, change, state } = await setup(tx);
+      await reconcileChange(tx, fake.gateway, change, new Date());
+      expect(fake.calls.some((c) => c.startsWith("order:"))).toBe(false);
+
+      const order = fake.pay(change.id, { amount: 33.4, status: "processing", dateApproved: null });
+      await tx.update(schema.planChanges).set({ mpOrderId: order.id }).where(eq(schema.planChanges.id, change.id));
+      await reconcileChange(tx, fake.gateway, (await state()).change, new Date());
+      expect((await state()).change.status).toBe("pending");
+
+      Object.assign(order, { status: "processed", dateApproved: new Date() });
+      await reconcileChange(tx, fake.gateway, (await state()).change, new Date());
+      expect((await state()).sub.planId).toBe("profissional");
+      expect((await state()).change).toMatchObject({ status: "applied", mpOrderId: order.id });
     }));
 });

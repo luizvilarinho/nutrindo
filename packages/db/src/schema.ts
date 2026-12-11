@@ -486,9 +486,10 @@ export const subscriptions = pgTable(
 ).enableRLS();
 
 /**
- * Subida de faixa com a diferença proporcional paga na tela com cartão ou Pix (`/v1/payments`). O valor é calculado e gravado
- * pela API ao criar a troca; a faixa só muda quando o pagamento aprovado confere com esta linha.
- * `mpPaymentId` numa troca não aplicada: pagamento que chegou depois de expirar ou de ser substituída (estorno manual).
+ * Subida de faixa com a diferença proporcional paga na tela com cartão ou Pix (`/v1/orders`). O valor é calculado e gravado
+ * pela API ao criar a troca; a faixa só muda quando a order aprovada confere com esta linha.
+ * `mpOrderId`: a order da última tentativa (consultada na leitura da tela); na troca aplicada, a que liberou a faixa; na
+ * troca recusada, a que chegou depois de expirar ou de ser substituída (estorno manual).
  */
 export const planChanges = pgTable(
   "plan_changes",
@@ -513,7 +514,7 @@ export const planChanges = pgTable(
     pixQrCode: text("pix_qr_code"),
     pixQrCodeBase64: text("pix_qr_code_base64"),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
-    mpPaymentId: text("mp_payment_id").unique(),
+    mpOrderId: text("mp_order_id").unique(),
     appliedAt: timestamp("applied_at", { withTimezone: true }),
     createdAt: createdAt(),
     updatedAt: updatedAt(),

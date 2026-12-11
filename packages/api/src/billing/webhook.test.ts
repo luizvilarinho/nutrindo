@@ -160,7 +160,7 @@ describe.skipIf(!hasDb)("webhook do Mercado Pago", () => {
       expect(await rowOf(tx, row.id)).toMatchObject({ status: "canceled", paidUntil: row.nextPaymentDate });
     }));
 
-  it("tópico payment: pagamento aprovado da diferença libera a subida; repetir não muda nada", () =>
+  it("tópico order: order aprovada da diferença libera a subida; repetir não muda nada; o tópico payment é ignorado", () =>
     withRollback(async (tx) => {
       const nutri = await createNutritionist(tx);
       const row = await createSubscription(tx, nutri.id);
@@ -178,12 +178,16 @@ describe.skipIf(!hasDb)("webhook do Mercado Pago", () => {
         status: "pending",
         expiresAt: new Date(Date.now() + 3_600_000),
       });
-      const payment = fake.pay(changeId, { amount: 20 });
-      expect(await deliver(tx, fake, payment.id, "payment", { xSignature: signature("outro") })).toEqual({ status: 401, result: "invalid-signature" });
+      // O id das orders é alfanumérico em maiúsculas (ORD01...): a assinatura usa ele em minúsculas.
+      const order = fake.pay(changeId, { amount: 20, id: "ORD01TESTE" });
+      expect(await deliver(tx, fake, order.id, "order", { xSignature: signature("outro") })).toEqual({ status: 401, result: "invalid-signature" });
       expect((await rowOf(tx, row.id)).planId).toBe("essencial");
-      expect(await deliver(tx, fake, payment.id, "payment")).toEqual({ status: 200, result: "updated" });
+      expect(await deliver(tx, fake, "123456", "payment")).toEqual({ status: 200, result: "ignored" });
+      expect((await rowOf(tx, row.id)).planId).toBe("essencial");
+      expect(await deliver(tx, fake, order.id, "order")).toEqual({ status: 200, result: "updated" });
       expect((await rowOf(tx, row.id)).planId).toBe("profissional");
-      expect(await deliver(tx, fake, payment.id, "payment")).toEqual({ status: 200, result: "unchanged" });
+      expect(await deliver(tx, fake, order.id, "order")).toEqual({ status: 200, result: "unchanged" });
+      expect(await deliver(tx, fake, "123456", "payment")).toEqual({ status: 200, result: "ignored" });
     }));
 
   it("id desconhecido e tipo desconhecido respondem 200 sem mudar nada", () =>
@@ -193,9 +197,9 @@ describe.skipIf(!hasDb)("webhook do Mercado Pago", () => {
       fake.put("pre-de-outra-integracao");
       expect(await deliver(tx, fake, "pre-de-outra-integracao", "subscription_preapproval")).toEqual({ status: 200, result: "unknown" });
       expect(await deliver(tx, fake, "123", "merchant_order")).toEqual({ status: 200, result: "ignored" });
-      // Pagamento que não é de uma troca do Nutrindo (ex.: cobrança da própria assinatura).
-      fake.payments.set("pay-x", { id: "pay-x", status: "approved", statusDetail: "accredited", method: "visa", externalReference: null, amount: 65, currency: "BRL", dateApproved: new Date() });
-      expect(await deliver(tx, fake, "pay-x", "payment")).toEqual({ status: 200, result: "unknown" });
-      expect(await deliver(tx, fake, "pay-nao-existe", "payment")).toEqual({ status: 200, result: "unknown" });
+      // Order que não é de uma troca do Nutrindo.
+      fake.orders.set("ord-x", { id: "ord-x", status: "processed", statusDetail: "accredited", method: "visa", externalReference: null, amount: 65, currency: "BRL", dateApproved: new Date() });
+      expect(await deliver(tx, fake, "ord-x", "order")).toEqual({ status: 200, result: "unknown" });
+      expect(await deliver(tx, fake, "ord-nao-existe", "order")).toEqual({ status: 200, result: "unknown" });
     }));
 });

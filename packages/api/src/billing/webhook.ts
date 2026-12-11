@@ -1,12 +1,13 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { Database } from "@nutrindo/db";
 import { BillingGatewayError, type BillingGateway } from "./gateway";
-import { reconcilePayment } from "./plan-changes";
+import { reconcileOrder } from "./plan-changes";
 import { reconcileInvoice, reconcilePreapproval } from "./subscriptions";
 
 /**
  * Confere o `x-signature` do Mercado Pago (`ts=<n>,v1=<hex>`): HMAC-SHA256, com a assinatura secreta,
- * do manifest `id:<data.id>;request-id:<x-request-id>;ts:<ts>;` (par ausente fica de fora).
+ * do manifest `id:<data.id>;request-id:<x-request-id>;ts:<ts>;` (par ausente fica de fora). O `data.id` entra em
+ * minúsculas (o das orders é alfanumérico, ex.: `ORD01...`).
  * Sem janela de tempo: repetir uma notificação válida só dispara outra reconciliação, inofensiva.
  */
 export function verifyMercadoPagoSignature(input: {
@@ -36,9 +37,10 @@ export function verifyMercadoPagoSignature(input: {
 export type WebhookResponse = { status: 200 | 401 | 503 | 500; result: string };
 
 /**
- * Notificação do Mercado Pago (assinaturas, faturas e o pagamento avulso da diferença da subida de
- * faixa, tópico `payment`). É só um sinal: o estado vem sempre de uma consulta atual à API dele,
- * então evento repetido ou fora de ordem dá o mesmo resultado. Falha fechada sem configuração.
+ * Notificação do Mercado Pago (assinaturas, faturas e a order da diferença da subida de faixa, tópico
+ * `order`). É só um sinal: o estado vem sempre de uma consulta atual à API dele, então evento repetido ou
+ * fora de ordem dá o mesmo resultado. Falha fechada sem configuração. O tópico `payment` é ignorado: a
+ * order cobre o pagamento dela, e a mensalidade chega pela fatura.
  */
 export async function handleMercadoPagoWebhook(input: {
   db: Database;
@@ -56,7 +58,7 @@ export async function handleMercadoPagoWebhook(input: {
   try {
     if (type === "subscription_preapproval") return { status: 200, result: await reconcilePreapproval(db, gateway, dataId, now) };
     if (type === "subscription_authorized_payment") return { status: 200, result: await reconcileInvoice(db, gateway, dataId, now) };
-    if (type === "payment") return { status: 200, result: await reconcilePayment(db, gateway, dataId, now) };
+    if (type === "order") return { status: 200, result: await reconcileOrder(db, gateway, dataId, now) };
     return { status: 200, result: "ignored" };
   } catch (e) {
     // Inexistente para esta conta do Mercado Pago: reenviar não muda nada.

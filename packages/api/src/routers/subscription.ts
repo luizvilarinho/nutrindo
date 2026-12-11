@@ -5,11 +5,12 @@ import { schema, type PlanChangeRow, type SubscriptionRow } from "@nutrindo/db";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { CARD_NOT_ACCEPTED, declineMessage } from "../billing/decline";
-import { BillingGatewayError, type BillingGateway, type MpPayment } from "../billing/gateway";
+import { BillingGatewayError, type BillingGateway, type MpCardDecline, type MpOrder } from "../billing/gateway";
 import {
-  applyChangePayment,
+  applyChangeOrder,
   cancelPendingChanges,
   loadPendingChange,
+  ORDER_APPROVED,
   PIX_MIN_MINUTES,
   quoteUpgrade,
   reconcileChange,
@@ -134,7 +135,7 @@ export const subscriptionRouter = createTRPCRouter({
     // Subida aguardando a diferença: procura o pagamento enquanto a troca não expira.
     const change = await loadPendingChange(ctx.db, ctx.nutritionistId);
     if (change && change.expiresAt > now && ctx.billing) {
-      await reconcileChange(ctx.db, ctx.billing, change.id, now).catch((e: unknown) => logFailure("a troca", change.id, e));
+      await reconcileChange(ctx.db, ctx.billing, change, now).catch((e: unknown) => logFailure("a troca", change.id, e));
     }
     return viewOf(ctx.db, ctx.nutritionistId, now);
   }),
@@ -245,8 +246,8 @@ export const subscriptionRouter = createTRPCRouter({
       const now = new Date();
       // Pagamento aprovado de uma troca anterior (webhook perdido) é aplicado ou recusado antes de criar outra.
       const previous = await loadPendingChange(ctx.db, ctx.nutritionistId);
-      if (previous) await gatewayCall(() => reconcileChange(ctx.db, billing, previous.id, now));
-      const outcome = await ctx.db.transaction(async (tx): Promise<UpgradeResult | { kind: "card"; payment: MpPayment }> => {
+      if (previous) await gatewayCall(() => reconcileChange(ctx.db, billing, previous, now));
+      const outcome = await ctx.db.transaction(async (tx): Promise<UpgradeResult | { kind: "card"; order: MpOrder | MpCardDecline }> => {
         await lockNutritionist(tx, ctx.nutritionistId);
         const { row, fromPlanId, target } = await upgradeTarget(tx, ctx.nutritionistId, input.planId, now);
         const { quote, nextPaymentDate } = await gatewayCall(() => quoteUpgrade(billing, row, fromPlanId, target.id, now));
@@ -283,11 +284,11 @@ export const subscriptionRouter = createTRPCRouter({
 
         let change: PlanChangeRow;
         if (same) {
-          if ((await gatewayCall(() => releasePendingPix(billing, same.id))) === "busy") badRequest(PAYMENT_CONFIRMING);
+          if ((await gatewayCall(() => releasePendingPix(billing, same))) === "busy") badRequest(PAYMENT_CONFIRMING);
           if (same.pixQrCode) await tx.update(planChanges).set({ pixQrCode: null, pixQrCodeBase64: null }).where(eq(planChanges.id, same.id));
           change = same;
         } else {
-          if (pending && (await gatewayCall(() => releasePendingPix(billing, pending.id))) === "busy") badRequest(PAYMENT_CONFIRMING);
+          if (pending && (await gatewayCall(() => releasePendingPix(billing, pending))) === "busy") badRequest(PAYMENT_CONFIRMING);
           await cancelPendingChanges(tx, ctx.nutritionistId);
           const [inserted] = await tx
             .insert(planChanges)
@@ -311,7 +312,7 @@ export const subscriptionRouter = createTRPCRouter({
         if (payment.method === "pix") {
           // Chave por tentativa: um Pix cancelado (troca para cartão) não volta pela idempotência.
           const pix = await gatewayCall(() =>
-            billing.createPixPayment({
+            billing.createPixOrder({
               description,
               externalReference: change.id,
               amount: quote.amount,
@@ -322,16 +323,16 @@ export const subscriptionRouter = createTRPCRouter({
           );
           await tx
             .update(planChanges)
-            .set({ method: "pix", pixQrCode: pix.qrCode, pixQrCodeBase64: pix.qrCodeBase64 })
+            .set({ method: "pix", mpOrderId: pix.id, pixQrCode: pix.qrCode, pixQrCodeBase64: pix.qrCodeBase64 })
             .where(eq(planChanges.id, change.id));
           return { kind: "pix", pix: { qrCode: pix.qrCode, qrCodeBase64: pix.qrCodeBase64, expiresAt: change.expiresAt.toISOString() } };
         }
 
-        // O mesmo token reenviado (duplo clique) dá o mesmo pagamento no Mercado Pago.
+        // O mesmo token reenviado (duplo clique) dá a mesma order no Mercado Pago.
         const tokenHash = createHash("sha256").update(payment.card.token).digest("hex").slice(0, 32);
         const charged = await gatewayCall(() =>
           billing
-            .createCardPayment({
+            .createCardOrder({
               description,
               externalReference: change.id,
               amount: quote.amount,
@@ -341,22 +342,26 @@ export const subscriptionRouter = createTRPCRouter({
             })
             .catch(cardNotAccepted),
         );
-        await tx.update(planChanges).set({ method: "card" }).where(eq(planChanges.id, change.id));
-        return { kind: "card", payment: charged };
+        // Recusa sem a order na resposta: fica a order anterior (já sem resultado pendente).
+        await tx
+          .update(planChanges)
+          .set({ method: "card", ...(charged.id ? { mpOrderId: charged.id } : {}) })
+          .where(eq(planChanges.id, change.id));
+        return { kind: "card", order: charged };
       });
 
       if (outcome.kind !== "card") return outcome;
-      const charged = outcome.payment;
-      if (charged.status === "approved") {
+      const charged = outcome.order;
+      if (charged.id !== null && charged.status === ORDER_APPROVED) {
         // A faixa maior vale na hora. Se a conferência falhar, o webhook ou a próxima leitura aplicam depois.
-        const applied = await applyChangePayment(ctx.db, billing, charged, now).catch((e: unknown) => {
-          logFailure("o pagamento", charged.id, e);
+        const applied = await applyChangeOrder(ctx.db, billing, charged, now).catch((e: unknown) => {
+          logFailure("a order", charged.id, e);
           return null;
         });
         if (applied === "refused") badRequest("Recebemos o pagamento, mas não conseguimos mudar a faixa. Fale com a equipe para o estorno.");
         return applied === "updated" || applied === "unchanged" ? { kind: "approved" } : { kind: "processing" };
       }
-      if (charged.status === "rejected" || charged.status === "cancelled") return { kind: "rejected", message: declineMessage(charged.statusDetail) };
+      if (charged.status === "failed" || charged.status === "canceled") return { kind: "rejected", message: declineMessage(charged.statusDetail) };
       return { kind: "processing" };
     }),
 

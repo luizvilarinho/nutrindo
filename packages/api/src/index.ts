@@ -5,9 +5,10 @@ export {
   BillingGatewayError,
   type BillingGateway,
   type CardInput,
+  type MpCardDecline,
   type MpInvoice,
-  type MpPayment,
-  type MpPixPayment,
+  type MpOrder,
+  type MpPixOrder,
   type MpPreapproval,
   type MpPreapprovalStatus,
 } from "./billing/gateway";
