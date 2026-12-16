@@ -1,12 +1,14 @@
 // Faixas da assinatura do nutricionista: os valores e limites ficam em `packages/core/src/billing.ts`.
 // Aqui ficam só os textos e ajudas da interface.
 
+import { SELLER } from "../legal";
+
 export { OVERDUE_GRACE_DAYS, PLANS, findPlan, getPlan, type BillingPlan as Plan, type PlanId } from "@nutrindo/core";
 
 /** Acima da maior faixa, a contratação é por contato com a equipe. */
 export const CONTACT_TIER = {
   name: "Sob medida",
-  email: "luizvilarinho@gmail.com",
+  email: SELLER.email,
   subject: "Nutrindo: mais de 500 pacientes",
 };
 

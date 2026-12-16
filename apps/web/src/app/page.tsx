@@ -20,6 +20,7 @@ import { SkipLink } from "@/components/shell/skip-link";
 import { Badge } from "@/components/ui/badge";
 import { buttonClasses } from "@/components/ui/button";
 import { getPlan } from "@/lib/billing/plans";
+import { SELLER } from "@/lib/legal";
 
 const TITLE = "Nutrindo: seu consultório na palma da mão";
 const DESCRIPTION =
@@ -79,6 +80,7 @@ const PATIENT_ITEMS: { icon: LucideIcon; text: string; soon?: boolean }[] = [
 const LEGAL_LINKS = [
   { href: "/privacidade", label: "Política de privacidade" },
   { href: "/termos", label: "Termos de uso" },
+  { href: "/termos-do-assinante", label: "Termos do assinante" },
 ];
 
 /** Landing pública. Quem já entrou nem chega aqui: o proxy leva para a sua área. */
@@ -217,6 +219,13 @@ export default function Home() {
               ))}
             </ul>
           </nav>
+          <p className="type-body-sm text-text-secondary">
+            Dúvidas ou sugestões? Escreva para{" "}
+            <a href={`mailto:${SELLER.email}`} className="font-medium text-primary underline-offset-4 hover:underline">
+              {SELLER.email}
+            </a>
+            .
+          </p>
         </div>
       </footer>
     </div>

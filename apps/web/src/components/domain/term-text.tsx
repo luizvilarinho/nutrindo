@@ -1,13 +1,13 @@
 import type { ConsentKind, Nutritionist } from "@nutrindo/core";
-import { TERMS_VERSION_LABEL, termSections } from "@/lib/terms";
+import { TERMS_VERSION_LABEL, termSections, type TermSection } from "@/lib/terms";
 
 const P = "type-body text-text [overflow-wrap:anywhere]";
 
-/** Texto completo de um termo (LGPD ou TCLE), da fonte única `lib/terms`. Sem `nutritionist`: versão pública. */
-export function TermText({ kind, nutritionist }: { kind: ConsentKind; nutritionist: Nutritionist | null }) {
+/** Texto de um termo em seções, com a versão no fim. */
+export function TermBody({ sections, version }: { sections: TermSection[]; version: string }) {
   return (
     <div className="flex flex-col gap-6">
-      {termSections(kind, nutritionist).map((section, i) => (
+      {sections.map((section, i) => (
         <section key={section.title ?? i} className="flex flex-col gap-2">
           {section.title && <h3 className="type-body font-semibold text-text">{section.title}</h3>}
           {section.blocks.map((block, j) =>
@@ -31,7 +31,12 @@ export function TermText({ kind, nutritionist }: { kind: ConsentKind; nutritioni
           )}
         </section>
       ))}
-      <p className="type-body-sm text-text-tertiary">{TERMS_VERSION_LABEL}</p>
+      <p className="type-body-sm text-text-tertiary">{version}</p>
     </div>
   );
+}
+
+/** Texto completo de um termo (LGPD ou TCLE), da fonte única `lib/terms`. Sem `nutritionist`: versão pública. */
+export function TermText({ kind, nutritionist }: { kind: ConsentKind; nutritionist: Nutritionist | null }) {
+  return <TermBody sections={termSections(kind, nutritionist)} version={TERMS_VERSION_LABEL} />;
 }

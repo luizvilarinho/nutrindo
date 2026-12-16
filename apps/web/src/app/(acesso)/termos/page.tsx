@@ -31,6 +31,12 @@ export default function Page() {
         </h2>
         <TermText kind="tcle" nutritionist={null} />
       </section>
+      <p className="border-t border-border pt-6 type-body text-text-secondary">
+        É nutricionista e assina uma faixa paga?{" "}
+        <Link href="/termos-do-assinante" className="font-medium text-primary underline-offset-4 hover:underline">
+          Ler os Termos do assinante
+        </Link>
+      </p>
     </AuthShell>
   );
 }
