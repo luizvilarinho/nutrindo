@@ -20,6 +20,7 @@
     "@trpc/client": "~11.32.2",
     "@trpc/server": "~11.32.2",
     "@trpc/tanstack-react-query": "~11.32.2",
+    "@vercel/analytics": "^2.0.1",
     "fflate": "^0.8.3",
     "lucide-react": "^1.84.0",
     "mercadopago": "^3.7.0",
