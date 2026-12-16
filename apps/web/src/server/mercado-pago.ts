@@ -114,7 +114,8 @@ export function getBillingGateway(): BillingGateway | null {
       }),
     cancelPreapproval: (id) =>
       call("cancelar assinatura", async () => {
-        await preapproval.update({ id, body: { status: "canceled" } });
+        // Na escrita o Mercado Pago só aceita a grafia `cancelled` (com `canceled` responde 400).
+        await preapproval.update({ id, body: { status: "cancelled" } });
       }),
     getInvoice: (id) =>
       call("consultar fatura", async () => {
