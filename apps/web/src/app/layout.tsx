@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Inter, Newsreader } from "next/font/google";
+import { WebAnalytics } from "@/components/analytics";
 import { TRPCReactProvider } from "@/trpc/client";
 import "./globals.css";
 
@@ -36,6 +37,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
     <html lang="pt-BR" className={`${inter.variable} ${newsreader.variable}`}>
       <body className="min-h-dvh bg-bg font-sans text-text antialiased">
         <TRPCReactProvider>{children}</TRPCReactProvider>
+        <WebAnalytics />
       </body>
     </html>
   );
