@@ -394,6 +394,18 @@ function CheckoutForm({
               </div>
             </dl>
             <p className="type-body-sm text-text-secondary">Você cancela quando quiser em Configurações, Meu plano.</p>
+            <p className="type-body-sm text-text-secondary">
+              Ao pagar, você concorda com os{" "}
+              <a
+                href="/termos-do-assinante"
+                target="_blank"
+                rel="noreferrer"
+                className="font-medium text-primary underline underline-offset-4"
+              >
+                Termos do assinante
+              </a>
+              , que incluem a devolução em até 7 dias.
+            </p>
           </Card>
         )}
       </div>
