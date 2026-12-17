@@ -25,6 +25,7 @@ export function ProgressView() {
   const home = usePatientArea();
   const calendarId = useId();
   const dayId = useId();
+  const dayCardId = useId();
   const today = toISODate();
   const [selected, setSelected] = useState(today);
   const [calendarMonth, setCalendarMonth] = useState(initialCalendarMonth);
@@ -114,13 +115,21 @@ export function ProgressView() {
         <AdherenceCalendar
           statusOf={(date) => days.get(date) ?? (date > today ? "future" : "empty")}
           month={calendarMonth}
-          onMonthChange={setCalendarMonth}
-          onSelectDay={setSelected}
+          onMonthChange={(m) => {
+            setCalendarMonth(m);
+            // A consulta traz só o mês exibido e a semana atual: um dia de outro mês apareceria sem registros.
+            setSelected(today);
+          }}
+          onSelectDay={(date) => {
+            setSelected(date);
+            // O cartão do dia fica abaixo do calendário: no celular, leva a pessoa até ele.
+            document.getElementById(dayCardId)?.scrollIntoView({ block: "nearest" });
+          }}
           selectedDate={selected}
         />
       </Card>
 
-      <Card aria-labelledby={dayId}>
+      <Card id={dayCardId} aria-labelledby={dayId}>
         <h2 id={dayId} className="type-h4">
           {selected === today ? "Hoje" : fmtDateLong(selected)}
         </h2>

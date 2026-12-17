@@ -15,9 +15,9 @@ export function currentGoal(patient: Pick<Patient, "goals">): PatientGoal | null
   return patient.goals.at(-1) ?? null;
 }
 
-/** Avaliação mais recente (por data). */
+/** Avaliação mais recente (por data; no mesmo dia, a última registrada, pois a API manda em ordem de criação). */
 export function latestAssessment(patient: Pick<Patient, "assessments">): Assessment | null {
-  return [...patient.assessments].sort((a, b) => b.date.localeCompare(a.date))[0] ?? null;
+  return [...patient.assessments].reverse().sort((a, b) => b.date.localeCompare(a.date))[0] ?? null;
 }
 
 /** Primeira publicação entre o plano vigente e os arquivados (marca o início da adesão). */

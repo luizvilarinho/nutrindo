@@ -27,7 +27,7 @@ export function InviteQueueDialog({ patientIds, open, onClose }: Props) {
   const viewer = useViewer();
   const nutritionistName = viewer.data?.nutritionist?.name ?? "";
   const [index, setIndex] = useState(0);
-  const [copied, copy] = useCopy();
+  const [copied, copy, copyFailed] = useCopy();
   const total = patientIds.length;
   const current = Math.min(index, Math.max(total - 1, 0));
   const patient = total ? (queue.data?.find((r) => r.patientId === patientIds[current]) ?? null) : null;
@@ -39,7 +39,7 @@ export function InviteQueueDialog({ patientIds, open, onClose }: Props) {
       open={open}
       onClose={onClose}
       title="Convidar pacientes"
-      description="O link vale até o paciente aceitar. Mande pelo WhatsApp ou copie e envie como preferir."
+      description="Cada link vale 30 dias depois de gerado (7 dias se o paciente não tem e-mail no cadastro). Mande pelo WhatsApp ou copie e envie como preferir."
       placement="bottom"
       footer={
         <>
@@ -90,6 +90,11 @@ export function InviteQueueDialog({ patientIds, open, onClose }: Props) {
               {copied ? "Link copiado" : "Copiar link"}
             </Button>
           </div>
+          {copyFailed && (
+            <p role="alert" className="type-body-sm text-danger">
+              Não foi possível copiar. Selecione o link acima e copie.
+            </p>
+          )}
         </>
       ) : (
         <p className="type-body-sm text-text-secondary">Este convite não está mais pendente.</p>

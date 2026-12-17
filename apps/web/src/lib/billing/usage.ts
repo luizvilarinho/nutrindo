@@ -6,9 +6,12 @@ export type PatientUsage = {
   count: number;
   /** true enquanto a contagem ainda não chegou da API (não bloqueie nada nesse intervalo). */
   isPending: boolean;
+  /** A contagem falhou (continua `isPending`, para nada ser decidido sobre o 0). */
+  isError: boolean;
+  refetch: () => void;
 };
 
 export function usePatientUsage(): PatientUsage {
-  const { active, loaded } = usePatientCount();
-  return { count: active, isPending: !loaded };
+  const { active, loaded, isError, refetch } = usePatientCount();
+  return { count: active, isPending: !loaded, isError, refetch };
 }

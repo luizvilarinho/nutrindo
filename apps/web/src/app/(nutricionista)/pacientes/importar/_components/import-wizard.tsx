@@ -76,7 +76,7 @@ function useTakenEmails() {
   return { emails, isError: list.isError, retry: () => list.refetch() };
 }
 
-function FileStep({ onRead }: { onRead: (fileName: string, rows: ImportRow[]) => void }) {
+function FileStep({ onRead }: { onRead: (fileName: string, rows: ImportRow[], ignoredColumns: string[]) => void }) {
   const [error, setError] = useState<string | null>(null);
   const taken = useTakenEmails();
 
@@ -97,7 +97,7 @@ function FileStep({ onRead }: { onRead: (fileName: string, rows: ImportRow[]) =>
       return;
     }
     setError(null);
-    onRead(fileName, result.rows);
+    onRead(fileName, result.rows, result.ignoredColumns);
   }
 
   async function handleFile(e: ChangeEvent<HTMLInputElement>) {
@@ -108,7 +108,15 @@ function FileStep({ onRead }: { onRead: (fileName: string, rows: ImportRow[]) =>
       setError("Escolha um arquivo .csv. Planilhas do Excel ou do Google precisam ser salvas como CSV antes.");
       return;
     }
-    read(file.name, await file.text());
+    // O Excel em português salva "CSV (separado por vírgulas)" em ANSI: se não for UTF-8 válido, lê como Windows-1252.
+    const bytes = await file.arrayBuffer();
+    let text: string;
+    try {
+      text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    } catch {
+      text = new TextDecoder("windows-1252").decode(bytes);
+    }
+    read(file.name, text);
   }
 
   return (
@@ -131,7 +139,7 @@ function FileStep({ onRead }: { onRead: (fileName: string, rows: ImportRow[]) =>
 
       <Card>
         <CardHeader title="Arquivo" description="Separado por ponto e vírgula ou vírgula, com os nomes das colunas na primeira linha" />
-        <label className="flex cursor-pointer flex-col items-center gap-2 rounded-md border border-dashed border-border-strong bg-surface-muted px-4 py-10 text-center transition-colors duration-150 ease-out focus-within:border-primary hover:border-primary hover:bg-primary-subtle">
+        <label className="flex cursor-pointer flex-col items-center gap-2 rounded-md border border-border-strong bg-surface-muted px-4 py-10 text-center transition-colors duration-150 ease-out focus-within:border-primary hover:border-primary hover:bg-primary-subtle">
           <Upload aria-hidden="true" className="size-6 text-primary" strokeWidth={1.5} />
           <span className="font-medium text-text">Escolher arquivo CSV</span>
           <span className="type-body-sm text-text-tertiary">Os pacientes só entram depois que você conferir</span>
@@ -146,6 +154,7 @@ function FileStep({ onRead }: { onRead: (fileName: string, rows: ImportRow[]) =>
 function ReviewStep({
   fileName,
   rows,
+  ignoredColumns,
   onImport,
   onReset,
   pending,
@@ -153,6 +162,7 @@ function ReviewStep({
 }: {
   fileName: string;
   rows: ImportRow[];
+  ignoredColumns: string[];
   onImport: (remote: RemoteAnswer) => void;
   onReset: () => void;
   pending: boolean;
@@ -245,6 +255,11 @@ function ReviewStep({
       </div>
 
       <div className="flex flex-col gap-4 px-4 py-4 sm:px-6">
+        {ignoredColumns.length > 0 && (
+          <Alert tone="warning" title="Algumas colunas não foram lidas">
+            {ignoredColumns.join(", ")}: esses dados ficam de fora. Para trazê-los, renomeie as colunas como no modelo e envie o arquivo de novo.
+          </Alert>
+        )}
         {valid === 0 ? (
           <Alert tone="warning" title="Nenhuma linha pode ser importada">
             Corrija o arquivo com a ajuda do relatório de erros e envie de novo.
@@ -273,7 +288,7 @@ function ReviewStep({
             )}
             <p className="type-body-sm text-text-secondary">
               {invalid > 0 ? "As linhas com erro ficam de fora. " : ""}
-              Nenhum convite é enviado agora: depois de importar, você convida todos de uma vez.
+              Nenhum convite é enviado agora: depois de importar, você gera os links na lista de pacientes e envia um a um pelo WhatsApp.
             </p>
           </>
         )}
@@ -304,6 +319,7 @@ export function ImportWizard() {
   const [step, setStep] = useState<Step>("arquivo");
   const [fileName, setFileName] = useState("");
   const [rows, setRows] = useState<ImportRow[]>([]);
+  const [ignoredColumns, setIgnoredColumns] = useState<string[]>([]);
   const [imported, setImported] = useState(0);
   const importBatch = useImportPatients();
 
@@ -339,9 +355,10 @@ export function ImportWizard() {
 
       {step === "arquivo" && (
         <FileStep
-          onRead={(name, parsed) => {
+          onRead={(name, parsed, ignored) => {
             setFileName(name);
             setRows(parsed);
+            setIgnoredColumns(ignored);
             setStep("conferir");
           }}
         />
@@ -351,6 +368,7 @@ export function ImportWizard() {
         <ReviewStep
           fileName={fileName}
           rows={rows}
+          ignoredColumns={ignoredColumns}
           onImport={handleImport}
           onReset={reset}
           pending={importBatch.isPending}
@@ -366,13 +384,13 @@ export function ImportWizard() {
               {plural(imported, "paciente importado", "pacientes importados")}
             </h2>
             <p className="type-body text-text-secondary">
-              Nenhum convite foi enviado ainda. Selecione os pacientes sem convite na lista e mande os links de uma vez.
+              Nenhum convite foi enviado ainda. Na lista, selecione os pacientes sem convite e use Convidar selecionados: o app gera os links e você envia um a um.
             </p>
           </div>
           <div className="flex flex-wrap justify-center gap-2">
             <Link href="/pacientes?acesso=sem-convite" className={buttonClasses("primary")}>
               <Send aria-hidden="true" className="size-4" />
-              Convidar agora
+              Ir para os convites
             </Link>
             <Link href="/pacientes" className={buttonClasses("secondary")}>
               Ver pacientes

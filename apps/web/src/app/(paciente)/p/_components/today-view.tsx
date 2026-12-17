@@ -24,6 +24,27 @@ function minutesOf(hm: string): number {
   return h * 60 + m;
 }
 
+/**
+ * Hora atual, renovada a cada minuto e quando a aba volta a ficar visível: "próxima" e "hoje" não envelhecem
+ * com o app aberto.
+ */
+function useNow(): Date {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const tick = () => setNow(new Date());
+    const onVisible = () => {
+      if (document.visibilityState === "visible") tick();
+    };
+    const timer = setInterval(tick, 60_000);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, []);
+  return now;
+}
+
 /** Próxima refeição ainda distante: "Registre depois de comer"; "Já comi" abre os três botões. */
 function EarlyCheckIn(props: ComponentProps<typeof CheckInControl>) {
   const [open, setOpen] = useState(Boolean(props.checkIn));
@@ -63,8 +84,10 @@ function EarlyCheckIn(props: ComponentProps<typeof CheckInControl>) {
 /** `/p/hoje`: resumo do dia em uma linha, refeições em ordem de horário, check-in de um toque, recado e estimativa. */
 export function TodayView() {
   const home = usePatientArea();
-  const now = new Date();
+  const now = useNow();
   const today = toISODate(now);
+  const refetchHome = home.refetch;
+  const loadedDay = useRef(today);
   const progress = usePatientProgress(today.slice(0, 7), home.data?.state === "ok");
   const dayTitleId = useId();
   const weekId = useId();
@@ -73,6 +96,13 @@ export function TodayView() {
   const current = home.data?.plan ?? null;
   const ready = home.isSuccess;
   useMarkPlanRead(current);
+
+  // Na virada do dia, os registros de hoje vêm de novo do servidor.
+  useEffect(() => {
+    if (loadedDay.current === today) return;
+    loadedDay.current = today;
+    void refetchHome();
+  }, [today, refetchHome]);
 
   // Quando o plano aparece, rola até a próxima refeição (só uma vez, para não pular a tela depois de um registro).
   useEffect(() => {

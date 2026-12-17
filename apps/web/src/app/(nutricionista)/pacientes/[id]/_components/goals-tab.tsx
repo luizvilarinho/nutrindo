@@ -22,6 +22,13 @@ import { TabSkeleton } from "./tab-skeleton";
 
 type Editing = null | "edit" | "recalc";
 
+const GOAL_CARD_ID = "meta-atual-cartao";
+
+/** Ao fechar o editor, o foco volta para a meta (o editor desmonta e o foco se perderia). */
+function focusGoal() {
+  requestAnimationFrame(() => document.getElementById(GOAL_CARD_ID)?.focus());
+}
+
 const HISTORY_PAGE = 5;
 
 /** `startEditing`: abre o editor ao chegar (recalcular, se já houver meta). */
@@ -59,12 +66,14 @@ export function GoalsTab({ patientId, startEditing = false }: { patientId: strin
         onCancel={() => {
           setEditing(null);
           clearEditParam();
+          focusGoal();
         }}
         onSaved={() => {
           setEditing(null);
           clearEditParam();
           setSaved(true);
           toast("Meta salva.");
+          focusGoal();
         }}
       />
     );
@@ -85,7 +94,7 @@ export function GoalsTab({ patientId, startEditing = false }: { patientId: strin
     );
   } else {
     const newerAssessment =
-      goal.source === "formula" && goal.formula && latest && latest.id !== goal.formula.assessmentId && latest.date > goal.formula.assessmentDate
+      goal.source === "formula" && goal.formula && latest && latest.id !== goal.formula.assessmentId && latest.date >= goal.formula.assessmentDate
         ? latest
         : null;
     const planGoal = current?.goal ?? null;
@@ -93,7 +102,7 @@ export function GoalsTab({ patientId, startEditing = false }: { patientId: strin
     const planGoalSource = planGoal ? patient.goals.find((g) => g.id === planGoal.inheritedFromGoalId) : undefined;
 
     main = (
-      <Card aria-labelledby="meta-atual">
+      <Card id={GOAL_CARD_ID} tabIndex={-1} aria-labelledby="meta-atual">
         <CardHeader
           id="meta-atual"
           title="Meta atual"

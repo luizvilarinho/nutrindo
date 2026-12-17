@@ -22,7 +22,12 @@ const patientSchema = z.object({
   name: z.string().trim().min(3, "Informe seu nome completo"),
   acceptTerms: z.literal(true, { error: "Para continuar, aceite os Termos de uso e a Política de privacidade" }),
 });
-const nutritionistSchema = patientSchema.extend({ phone: requiredPhoneSchema }).extend(crnSchema.shape);
+const nutritionistSchema = patientSchema
+  .extend({
+    phone: requiredPhoneSchema,
+    acceptTerms: z.literal(true, { error: "Para continuar, aceite os Termos do assinante e a Política de privacidade" }),
+  })
+  .extend(crnSchema.shape);
 
 /** Primeira entrada sem perfil (Google ou conta criada fora do cadastro): papel, nome, aceite e, se nutricionista, CRN. */
 export function WelcomeForm() {
@@ -53,6 +58,12 @@ export function WelcomeForm() {
   }, []);
 
   const set = <K extends keyof typeof values>(key: K, value: (typeof values)[K]) => setValues((v) => ({ ...v, [key]: value }));
+
+  // Cada papel aceita textos diferentes: trocar de papel desmarca o aceite.
+  const changeArea = (value: AppArea) => {
+    setArea(value);
+    set("acceptTerms", false);
+  };
 
   const onSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -94,7 +105,7 @@ export function WelcomeForm() {
           legend="Você é"
           name="boas-vindas-area"
           value={area}
-          onChange={setArea}
+          onChange={changeArea}
           options={[
             { value: "patient", label: "Paciente", description: "Vou ver meu plano e registrar as refeições." },
             { value: "nutritionist", label: "Nutricionista", description: "Vou montar planos e acompanhar pacientes." },
@@ -133,15 +144,31 @@ export function WelcomeForm() {
           </>
         )}
         <ConsentCheckbox id="boas-vindas-acceptTerms" checked={values.acceptTerms} onChange={(v) => set("acceptTerms", v)} error={errors.acceptTerms}>
-          Li e aceito os{" "}
-          <a href="/termos" target="_blank" rel="noreferrer" className="font-medium text-primary underline underline-offset-4">
-            Termos de uso
-          </a>{" "}
-          e a{" "}
-          <a href="/privacidade" target="_blank" rel="noreferrer" className="font-medium text-primary underline underline-offset-4">
-            Política de privacidade
-          </a>
-          , que explicam como meus dados de saúde são tratados (LGPD).
+          {area === "nutritionist" ? (
+            <>
+              Li e aceito os{" "}
+              <a href="/termos-do-assinante" target="_blank" rel="noreferrer" className="font-medium text-primary underline underline-offset-4">
+                Termos do assinante
+              </a>{" "}
+              e a{" "}
+              <a href="/privacidade" target="_blank" rel="noreferrer" className="font-medium text-primary underline underline-offset-4">
+                Política de privacidade
+              </a>
+              .
+            </>
+          ) : (
+            <>
+              Li e aceito os{" "}
+              <a href="/termos" target="_blank" rel="noreferrer" className="font-medium text-primary underline underline-offset-4">
+                Termos de uso
+              </a>{" "}
+              e a{" "}
+              <a href="/privacidade" target="_blank" rel="noreferrer" className="font-medium text-primary underline underline-offset-4">
+                Política de privacidade
+              </a>
+              , que explicam como meus dados de saúde são tratados (LGPD).
+            </>
+          )}
         </ConsentCheckbox>
         <Button type="submit" variant="primary" disabled={onboarding.isPending}>
           {onboarding.isPending ? "Salvando…" : "Continuar"}

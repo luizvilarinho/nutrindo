@@ -34,11 +34,14 @@ export function useFood(id: string | null) {
   return useQuery(trpc.foods.get.queryOptions({ id: id ?? "" }, { enabled: Boolean(id) }));
 }
 
+/** Máximo de resultados da busca do construtor. */
+export const FOOD_SEARCH_LIMIT = 8;
+
 /** Busca do construtor (a partir de 2 letras). */
 export function useFoodSearch(query: string) {
   const trpc = useTRPC();
   const q = query.trim().slice(0, 100);
-  return useQuery(trpc.foods.search.queryOptions({ query: q, limit: 8 }, { enabled: q.length >= 2, placeholderData: keepPreviousData }));
+  return useQuery(trpc.foods.search.queryOptions({ query: q, limit: FOOD_SEARCH_LIMIT }, { enabled: q.length >= 2, placeholderData: keepPreviousData }));
 }
 
 /** Alimentos usados por último nos planos. */

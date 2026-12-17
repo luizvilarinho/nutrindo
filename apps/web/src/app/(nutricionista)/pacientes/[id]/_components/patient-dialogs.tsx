@@ -78,7 +78,7 @@ export function InviteDialog({ open, onClose, patient, emailFailed: initialEmail
   const nutritionistName = viewer.data?.nutritionist?.name ?? "";
   const create = useCreateInvite();
   const [emailFailed, setEmailFailed] = useState(initialEmailFailed);
-  const [copied, copy] = useCopy();
+  const [copied, copy, copyFailed] = useCopy();
   const invite = patient.invite;
   const pending = invite?.status === "pendente";
   const firstName = firstNameOf(patient.name);
@@ -117,6 +117,11 @@ export function InviteDialog({ open, onClose, patient, emailFailed: initialEmail
             Enviar pelo WhatsApp
           </a>
         </div>
+        {copyFailed && (
+          <p role="alert" className="type-body-sm text-danger">
+            Não foi possível copiar. Selecione o link acima e copie.
+          </p>
+        )}
         {!patient.phone && <p className="type-body-sm text-text-tertiary">Sem telefone no cadastro: escolha o contato no WhatsApp.</p>}
         {!patient.email && (
           <p className="type-body-sm text-text-tertiary">Sem e-mail no cadastro: {firstName} informa o e-mail ao aceitar, para poder entrar depois.</p>

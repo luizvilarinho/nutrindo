@@ -10,8 +10,9 @@
     {
       "name": "web-dev",
       "runtimeExecutable": "pnpm",
-      "runtimeArgs": ["--filter", "@nutrindo/web", "exec", "next", "dev", "-p", "3201"],
-      "port": 3201
+      "runtimeArgs": ["--filter", "@nutrindo/web", "exec", "next", "dev", "-p", "3201", "-H", "127.0.0.1"],
+      "port": 3201,
+      "url": "http://127.0.0.1:3201"
     }
   ]
 }

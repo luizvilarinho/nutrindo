@@ -286,6 +286,7 @@ function PublishFlow({ onClose, plan, patient }: Props) {
             {previous && previous.publishedAt && <li>O plano publicado em {fmtDateShort(previous.publishedAt)} vai para o histórico.</li>}
             <li>Os alimentos, quantidades e valores nutricionais ficam guardados como estão agora.</li>
             {note && <li>{note}</li>}
+            {patient && !note && <li>{firstName(patient.name)} passa a ver este plano no Nutrindo assim que você publicar.</li>}
           </ul>
           {blocking.length > 0 && <p className="type-body-sm text-text-tertiary">O botão Publicar fica disponível depois de resolver os itens acima.</p>}
         </>

@@ -70,7 +70,7 @@ function Stats({ data }: { data: DashboardData }) {
         caption={
           avg === null
             ? "sem check-ins nos últimos 7 dias"
-            : `seguidas · registro de ${fmtPercent(coverage)} das refeições previstas`
+            : `seguidas entre as registradas · ${fmtPercent(coverage)} das previstas foram registradas`
         }
         title="Seguidas: segui e em parte (conta como meia) entre as refeições registradas. Registro: refeições registradas entre as previstas desde a publicação do plano."
       />
@@ -84,7 +84,7 @@ function Stats({ data }: { data: DashboardData }) {
         href="/pacientes?foco=sem-checkin"
         label={`Sem check-in há ${days}+ dias`}
         value={fmtNumber(withoutCheckIn)}
-        caption={withoutCheckIn === 0 ? "todos em dia" : "precisam de atenção"}
+        caption={withoutCheckIn === 0 ? "todos em dia" : "para contatar"}
         warn={withoutCheckIn > 0}
       />
     </section>
@@ -99,7 +99,7 @@ function Attention({ data, nutritionistName }: { data: DashboardData; nutritioni
       <CardHeader
         inset
         id="atencao"
-        title="Quem precisa de atenção"
+        title={entries.length ? `Quem precisa de atenção · ${fmtNumber(entries.length)}` : "Quem precisa de atenção"}
         description="Baseado nos check-ins, na leitura do plano e nos convites"
         action={
           <Link href="/pacientes?foco=atencao" className="type-body-sm font-medium text-primary hover:underline">

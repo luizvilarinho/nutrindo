@@ -10,6 +10,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Field, Input, Select } from "@/components/ui/input";
 import { MacroFields } from "@/components/domain/macro-fields";
 import { Segmented } from "@/components/ui/segmented";
+import { useToast } from "@/components/ui/toast";
 import { cn } from "@/lib/cn";
 import { fmtDateFull, fmtDateShort, fmtNumber } from "@/lib/format";
 import {
@@ -85,6 +86,25 @@ function valid(n: number | null): n is number {
   return n != null && !Number.isNaN(n);
 }
 
+/** Mesmos valores e a mesma origem da meta salva: salvar só criaria uma versão igual. */
+function sameGoal(a: GoalValues, b: GoalValues): boolean {
+  const key = (g: GoalValues) => [
+    g.kcal,
+    g.proteinG,
+    g.carbsG,
+    g.fatG,
+    g.fiberG,
+    g.macroPct?.proteinG,
+    g.macroPct?.carbsG,
+    g.macroPct?.fatG,
+    g.referenceWeightKg,
+    g.source,
+    // Fórmula inteira (idade, sexo, TMB, GET...). Chaves ordenadas: o banco (jsonb) devolve em outra ordem.
+    g.formula ? Object.entries(g.formula).sort(([x], [y]) => (x < y ? -1 : 1)) : null,
+  ];
+  return JSON.stringify(key(a)) === JSON.stringify(key(b));
+}
+
 /** Dados da fórmula a partir do cadastro e da avaliação mais recente. */
 function patientFormulaInputs(patient: Patient) {
   return formulaInputs({ assessment: latestAssessment(patient), sex: patient.sex, birthDate: patient.birthDate, now: new Date() });
@@ -126,6 +146,7 @@ export function GoalEditor({ patient, initial, recalc, onSaved, onCancel }: Prop
   const [discardOpen, setDiscardOpen] = useState(false);
   const [editPatientOpen, setEditPatientOpen] = useState(false);
   const save = useSaveGoal();
+  const toast = useToast();
 
   const base = `/pacientes/${patient.id}`;
   const inputs = patientFormulaInputs(patient);
@@ -220,6 +241,11 @@ export function GoalEditor({ patient, initial, recalc, onSaved, onCancel }: Prop
         teeKcal: energy.teeKcal,
         suggestedKcal: energy.suggestedKcal,
       };
+    }
+    if (initial && sameGoal(values, initial)) {
+      toast("Nenhuma alteração na meta.");
+      onCancel();
+      return;
     }
     save.mutate({ patientId: patient.id, values }, { onSuccess: onSaved });
   }
@@ -360,7 +386,6 @@ export function GoalEditor({ patient, initial, recalc, onSaved, onCancel }: Prop
                 >
                   <Input
                     name="adjustment"
-                    inputMode="numeric"
                     className="sm:max-w-[200px]"
                     value={form.adjustment}
                     onChange={(e) => update({ adjustment: e.target.value })}

@@ -130,9 +130,9 @@ export function PatientForm({ initial, showInviteOptions = false, onSubmit, onCa
               value: "email",
               label: "Enviar por e-mail agora",
               disabled: !hasEmail,
-              description: hasEmail ? undefined : "Informe o e-mail para enviar.",
+              description: hasEmail ? "O convite chega no e-mail do paciente e vale 30 dias." : "Informe o e-mail para enviar.",
             },
-            { value: "link", label: "Gerar link para enviar depois", description: "Você copia o link ou manda pelo WhatsApp." },
+            { value: "link", label: "Gerar link para enviar depois", description: "Você copia o link ou manda pelo WhatsApp. Vale 30 dias (7 dias se o paciente não tiver e-mail)." },
             { value: "nenhum", label: "Não convidar agora" },
           ]}
         />
@@ -143,7 +143,7 @@ export function PatientForm({ initial, showInviteOptions = false, onSubmit, onCa
           Cancelar
         </Button>
         <Button variant="primary" type="submit" disabled={pending}>
-          {pending ? "Salvando…" : submitLabel}
+          {pending ? "Salvando…" : showInviteOptions && values.inviteMode === "email" ? "Salvar e enviar convite" : submitLabel}
         </Button>
       </div>
     </form>

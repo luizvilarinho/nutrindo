@@ -8,13 +8,13 @@ import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Select } from "@/components/ui/input";
 import { Segmented } from "@/components/ui/segmented";
-import { maskEmail } from "@/lib/format";
+import { SELLER } from "@/lib/legal";
 import { rememberNext, rememberSignupArea } from "@/lib/auth/next-path";
 import { createClient } from "@/lib/supabase/client";
-import { emailSchema, passwordSchema, signUpSchema, TERMS_VERSION } from "@nutrindo/core";
+import { emailSchema, passwordSchema, passwordsFilled, signUpSchema, TERMS_VERSION } from "@nutrindo/core";
 import { CheckEmail } from "./check-email";
 import { ConsentCheckbox } from "./consent-checkbox";
-import { focusFirstError, TEXT_LINK, validate, withNext } from "./form-utils";
+import { focusFirstError, sendErrorMessage, TEXT_LINK, validate, withNext } from "./form-utils";
 import { GoogleButton } from "./google-button";
 import { InAppNotice } from "./in-app-notice";
 
@@ -30,7 +30,7 @@ const patientSignUpSchema = z
     confirmPassword: z.string(),
     acceptTerms: z.literal(true, { error: "Para criar a conta, aceite os Termos de uso e a Política de privacidade" }),
   })
-  .refine((v) => v.password === v.confirmPassword, { path: ["confirmPassword"], error: "As senhas não são iguais" });
+  .refine((v) => v.password === v.confirmPassword, { path: ["confirmPassword"], error: "As senhas não são iguais", when: passwordsFilled });
 
 const EMPTY = {
   name: "",
@@ -49,13 +49,6 @@ const AREA_OPTIONS: { value: Area; label: string }[] = [
   { value: "nutritionist", label: "Nutricionista" },
   { value: "patient", label: "Paciente" },
 ];
-
-/** Erros de envio de e-mail do Auth com mensagem própria; os demais ficam com a genérica (`fallback`). */
-function sendErrorMessage(code: string | undefined, fallback: string): string {
-  if (code === "over_email_send_rate_limit") return "Muitos envios agora. Tente de novo em alguns minutos.";
-  if (code === "email_address_not_authorized") return "O envio de e-mails está indisponível no momento. Tente de novo mais tarde.";
-  return fallback;
-}
 
 /**
  * Aviso fixo do "confira seu e-mail", igual para qualquer e-mail (o Supabase não envia nada a quem já
@@ -124,10 +117,11 @@ export function SignUpForm() {
     setAuthError(null);
   };
 
-  // Nome, e-mail, senha e aceite seguem para a outra aba; telefone e CRN, que só o nutricionista tem, são descartados.
+  // Nome, e-mail e senha seguem para a outra aba; telefone e CRN, que só o nutricionista tem, são descartados,
+  // e o aceite também, porque cada aba aceita textos diferentes.
   const changeArea = (value: Area) => {
     setArea(value);
-    setValues((v) => ({ ...v, phone: "", crnRegion: "", crnNumber: "" }));
+    setValues((v) => ({ ...v, phone: "", crnRegion: "", crnNumber: "", acceptTerms: false }));
     setSubmitted(false);
     setAuthError(null);
   };
@@ -163,7 +157,7 @@ export function SignUpForm() {
       setAuthError(
         error.code === "weak_password"
           ? "A senha precisa ter pelo menos 8 caracteres."
-          : sendErrorMessage(error.code, "Não foi possível criar a conta. Tente de novo."),
+          : sendErrorMessage(error.code, `Não foi possível criar a conta. Tente de novo e, se continuar, escreva para ${SELLER.email}.`),
       );
       return;
     }
@@ -179,14 +173,17 @@ export function SignUpForm() {
         description={
           <>
             Para confirmar a conta, enviamos um link e um código para{" "}
-            <span className="font-medium break-all text-text">{maskEmail(sentTo)}</span>.
+            <span className="font-medium break-all text-text">{sentTo}</span>.
           </>
         }
         onResend={async () => {
           const { error } = await createClient().auth.resend({ type: "signup", email: sentTo });
           if (error) return sendErrorMessage(error.code, "Não foi possível enviar um novo código. Tente de novo.");
         }}
-        onBack={() => setSentTo(null)}
+        onBack={() => {
+          setSentTo(null);
+          requestAnimationFrame(() => document.getElementById("cadastro-email")?.focus());
+        }}
         notice={<ExistingAccountNotice email={sentTo} next={next} />}
       />
     );
@@ -203,11 +200,16 @@ export function SignUpForm() {
         </p>
       </div>
       <form noValidate onSubmit={onSubmit} className="flex flex-col gap-4">
-        {authError && <Alert tone="danger">{authError}</Alert>}
         <Field label="Nome completo" htmlFor="cadastro-name" error={errors.name} required>
           <Input autoComplete="name" value={values.name} onChange={(e) => set("name", e.target.value)} />
         </Field>
-        <Field label="E-mail" htmlFor="cadastro-email" error={errors.email} required>
+        <Field
+          label="E-mail"
+          htmlFor="cadastro-email"
+          error={errors.email}
+          hint={next?.startsWith("/convite/") ? "Use o mesmo e-mail em que você recebeu o convite." : undefined}
+          required
+        >
           <Input type="email" autoComplete="email" value={values.email} onChange={(e) => set("email", e.target.value)} />
         </Field>
         {isNutritionist && (
@@ -251,16 +253,34 @@ export function SignUpForm() {
           />
         </Field>
         <ConsentCheckbox id="cadastro-acceptTerms" checked={values.acceptTerms} onChange={(v) => set("acceptTerms", v)} error={errors.acceptTerms}>
-          Li e aceito os{" "}
-          <a href="/termos" target="_blank" rel="noreferrer" className="font-medium text-primary underline underline-offset-4">
-            Termos de uso
-          </a>{" "}
-          e a{" "}
-          <a href="/privacidade" target="_blank" rel="noreferrer" className="font-medium text-primary underline underline-offset-4">
-            Política de privacidade
-          </a>
-          , que explicam como meus dados de saúde são tratados (LGPD).
+          {isNutritionist ? (
+            <>
+              Li e aceito os{" "}
+              <a href="/termos-do-assinante" target="_blank" rel="noreferrer" className="font-medium text-primary underline underline-offset-4">
+                Termos do assinante
+              </a>{" "}
+              e a{" "}
+              <a href="/privacidade" target="_blank" rel="noreferrer" className="font-medium text-primary underline underline-offset-4">
+                Política de privacidade
+              </a>
+              .
+            </>
+          ) : (
+            <>
+              Li e aceito os{" "}
+              <a href="/termos" target="_blank" rel="noreferrer" className="font-medium text-primary underline underline-offset-4">
+                Termos de uso
+              </a>{" "}
+              e a{" "}
+              <a href="/privacidade" target="_blank" rel="noreferrer" className="font-medium text-primary underline underline-offset-4">
+                Política de privacidade
+              </a>
+              , que explicam como meus dados de saúde são tratados (LGPD).
+            </>
+          )}
         </ConsentCheckbox>
+        {/* Perto do botão: no celular, o topo do formulário fica fora da tela. */}
+        {authError && <Alert tone="danger">{authError}</Alert>}
         <Button type="submit" variant="primary" disabled={submitting}>
           {submitting ? "Criando conta…" : "Criar conta"}
         </Button>

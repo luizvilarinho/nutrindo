@@ -6,6 +6,7 @@ import { createTRPCClient, httpBatchLink, loggerLink } from "@trpc/client";
 import { createTRPCContext } from "@trpc/tanstack-react-query";
 import { useState } from "react";
 import superjson from "superjson";
+import { isUnauthorized } from "@/lib/api/errors";
 import { makeQueryClient } from "./query-client";
 
 export const { TRPCProvider, useTRPC } = createTRPCContext<AppRouter>();
@@ -22,7 +23,10 @@ export function TRPCReactProvider({ children }: { children: React.ReactNode }) {
   const [trpcClient] = useState(() =>
     createTRPCClient<AppRouter>({
       links: [
-        loggerLink({ enabled: () => process.env.NODE_ENV === "development" }),
+        // O 401 é esperado em telas abertas sem sessão (ex.: `viewer.me` no convite) e não vira erro no console.
+        loggerLink({
+          enabled: (opts) => process.env.NODE_ENV === "development" && !(opts.direction === "down" && isUnauthorized(opts.result)),
+        }),
         // URL longa vira mais de um pedido (cabeçalho do Node tem limite de 16 KB, com os cookies).
         httpBatchLink({ url: "/api/trpc", transformer: superjson, maxURLLength: 6000 }),
       ],

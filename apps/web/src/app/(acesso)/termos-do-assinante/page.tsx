@@ -16,8 +16,8 @@ export default function Page() {
           As condições da assinatura do Nutrindo para nutricionistas: preços, pagamento, mudança de faixa, cancelamento e devolução.
         </p>
       </div>
-      <TermBody sections={subscriberTermSections()} version={SUBSCRIBER_TERMS_VERSION_LABEL} />
-      <Link href="/privacidade" className="self-start type-body-sm font-medium text-primary underline-offset-4 hover:underline">
+      <TermBody sections={subscriberTermSections()} version={SUBSCRIBER_TERMS_VERSION_LABEL} headingLevel={2} />
+      <Link href="/privacidade" className="self-start type-body-sm font-medium text-primary underline underline-offset-4">
         Ver a Política de privacidade
       </Link>
     </AuthShell>

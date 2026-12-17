@@ -20,7 +20,8 @@ export type ImportRow = {
   errors: string[];
 };
 
-export type ParseResult = { ok: true; rows: ImportRow[] } | { ok: false; error: string };
+/** `ignoredColumns`: colunas do cabeçalho que não são do modelo (como escritas no arquivo). */
+export type ParseResult = { ok: true; rows: ImportRow[]; ignoredColumns: string[] } | { ok: false; error: string };
 
 function detectDelimiter(firstLine: string): ";" | "," {
   let semi = 0;
@@ -213,7 +214,9 @@ export function readPatientsCsv(text: string, takenEmails: Set<string>, today: s
   });
 
   if (rows.length === 0) return { ok: false, error: "O arquivo só tem o cabeçalho. Inclua uma linha por paciente." };
-  return { ok: true, rows };
+  const known: readonly string[] = CSV_COLUMNS;
+  const ignoredColumns = [...index].filter(([key]) => key !== "" && !known.includes(key)).map(([, i]) => header[i]!.trim());
+  return { ok: true, rows, ignoredColumns };
 }
 
 /** Campo de CSV. Começando com = + - @ (ou tab), ganha um ' para o Excel não ler como fórmula. */

@@ -2,7 +2,7 @@
 
 import { MailCheck } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/input";
@@ -37,6 +37,13 @@ export function CheckEmail({ email, description, onResend, onBack, next, notice 
   const [now, setNow] = useState(() => Date.now());
   const [resent, setResent] = useState(false);
   const remaining = Math.max(0, Math.ceil((resendAt - now) / 1000));
+  const titleRef = useRef<HTMLHeadingElement>(null);
+
+  // A tela troca o formulário no mesmo lugar: volta ao topo e leva o foco ao título (leitor de tela).
+  useEffect(() => {
+    window.scrollTo(0, 0);
+    titleRef.current?.focus({ preventScroll: true });
+  }, []);
 
   useEffect(() => {
     if (remaining <= 0) return;
@@ -81,11 +88,14 @@ export function CheckEmail({ email, description, onResend, onBack, next, notice 
         <MailCheck aria-hidden="true" className="size-6" strokeWidth={1.5} />
       </span>
       <div className="flex flex-col gap-2">
-        <h1 className="type-h2">Confira seu e-mail</h1>
+        <h1 ref={titleRef} tabIndex={-1} className="type-h2 outline-none">
+          Confira seu e-mail
+        </h1>
         <p className="type-body text-text-secondary">{description}</p>
         <p className="type-body-sm text-text-secondary">
           Abra o link ou digite o código abaixo. Eles valem por 15 minutos e são o mesmo acesso: usar um invalida o outro.
         </p>
+        <p className="type-body-sm text-text-secondary">Não chegou? Confira também a caixa de spam ou de promoções.</p>
         <p role="status" className="type-body-sm text-success">
           {resent ? "Enviamos um novo e-mail. Use o código mais recente." : ""}
         </p>

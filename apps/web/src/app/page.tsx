@@ -5,7 +5,6 @@ import {
   ClipboardList,
   MessageCircle,
   Monitor,
-  Pill,
   Repeat,
   Salad,
   ShoppingCart,
@@ -19,7 +18,7 @@ import { Logo, LogoMark } from "@/components/domain/logo";
 import { SkipLink } from "@/components/shell/skip-link";
 import { Badge } from "@/components/ui/badge";
 import { buttonClasses } from "@/components/ui/button";
-import { getPlan } from "@/lib/billing/plans";
+import { PLANS, fmtPrice, getPlan } from "@/lib/billing/plans";
 import { SELLER } from "@/lib/legal";
 
 const TITLE = "Nutrindo: seu consultório na palma da mão";
@@ -53,15 +52,9 @@ const NUTRITIONIST_FEATURES: Feature[] = [
     text: "Os dados nutricionais da Tabela Brasileira de Composição de Alimentos já estão na plataforma. Precisa de algo que não está na lista? Cadastre os seus próprios alimentos.",
   },
   {
-    icon: Pill,
-    title: "Prescrição de suplementos",
-    text: "Inclua a receita de suplementos junto com o plano alimentar.",
-    soon: true,
-  },
-  {
     icon: MessageCircle,
-    title: "Integração com WhatsApp",
-    text: "Mantenha o contato com os seus pacientes pelo canal que eles já usam todos os dias.",
+    title: "Envio pelo WhatsApp",
+    text: "Mande o convite e o plano ao paciente pelo WhatsApp, com a mensagem já pronta, em um toque.",
   },
   {
     icon: ChartLine,
@@ -86,6 +79,7 @@ const LEGAL_LINKS = [
 /** Landing pública. Quem já entrou nem chega aqui: o proxy leva para a sua área. */
 export default function Home() {
   const freePatients = getPlan("inicial").maxPatients;
+  const firstPaid = PLANS.find((p) => p.monthlyPrice > 0);
   return (
     <div className="flex min-h-dvh flex-col">
       <SkipLink />
@@ -105,9 +99,12 @@ export default function Home() {
           <div className="flex flex-col items-start gap-6">
             <h1 className="type-display">{TITLE}</h1>
             <p className="max-w-[560px] type-body-lg text-text-secondary">{DESCRIPTION}</p>
-            <Link href="/cadastro" className={buttonClasses("primary", "md", "px-6")}>
-              Comece grátis
-            </Link>
+            <div className="flex flex-col items-start gap-2">
+              <Link href="/cadastro" className={buttonClasses("primary", "md", "px-6")}>
+                Comece grátis
+              </Link>
+              <p className="type-body-sm text-text-secondary">Grátis até {freePatients} pacientes, sem cartão.</p>
+            </div>
           </div>
           <div aria-hidden="true" className="hidden aspect-square place-items-center rounded-md bg-primary-subtle lg:grid">
             <LogoMark className="size-48" />
@@ -196,6 +193,11 @@ export default function Home() {
                 Atenda até {freePatients} pacientes sem pagar nada. Quando o consultório crescer, escolha o pacote ideal para o seu
                 número de pacientes.
               </p>
+              {firstPaid && (
+                <p className="type-body text-text-secondary">
+                  Depois, a partir de {fmtPrice(firstPaid.monthlyPrice)} por mês para até {firstPaid.maxPatients} pacientes.
+                </p>
+              )}
             </div>
             <Link href="/cadastro" className={buttonClasses("primary", "md", "px-6")}>
               Criar minha conta
@@ -221,7 +223,7 @@ export default function Home() {
           </nav>
           <p className="type-body-sm text-text-secondary">
             Dúvidas ou sugestões? Escreva para{" "}
-            <a href={`mailto:${SELLER.email}`} className="font-medium text-primary underline-offset-4 hover:underline">
+            <a href={`mailto:${SELLER.email}`} className="font-medium text-primary underline underline-offset-4">
               {SELLER.email}
             </a>
             .

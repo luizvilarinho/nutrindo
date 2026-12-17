@@ -32,7 +32,7 @@ function awaitingPayment(view: Subscription | undefined): boolean {
 }
 
 /**
- * Assinatura da conta logada (a gratuita enquanto carrega; veja `isPending`).
+ * Assinatura da conta logada (a gratuita enquanto carrega ou se a leitura falha; veja `isPending` e `isError`).
  * `pollWhilePending`: consulta a cada `pollIntervalMs` (3 s) enquanto há pagamento em processamento
  * (contratação ou diferença da subida), por até `pollLimitMs` (60 s; cada leitura confere no Mercado Pago).
  * Depois disso, `timedOut`.
@@ -58,6 +58,9 @@ export function useSubscription({
   return {
     ...(q.data ?? FREE_VIEW),
     isPending: q.isPending,
+    /** A leitura falhou e não há dado: a faixa gratuita devolvida não é a real. */
+    isError: q.isError && q.data === undefined,
+    refetch: q.refetch,
     isFetching: q.isFetching,
     timedOut: pollWhilePending && expired && awaitingPayment(q.data),
   };

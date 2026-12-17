@@ -292,7 +292,7 @@ function InviteSteps({ token, preview, accountEmail, tcleOnly, onComplete }: Ste
           </h1>
           <p className="type-body text-text-secondary">Este convite foi enviado para outra pessoa. Feche esta página e avise quem enviou o link.</p>
           <Button variant="secondary" onClick={() => setNotMe(false)}>
-            Fechar
+            Voltar
           </Button>
         </>
       );

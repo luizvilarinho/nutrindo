@@ -8,7 +8,9 @@ import { Badge } from "@/components/ui/badge";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { Dialog } from "@/components/ui/dialog";
+import { ErrorState } from "@/components/ui/error-state";
 import { Meter } from "@/components/ui/meter";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/components/ui/toast";
 import { usePlanLimit } from "@/lib/billing/limit";
 import {
@@ -22,6 +24,7 @@ import {
   type Plan,
 } from "@/lib/billing/plans";
 import { subscriptionErrorMessage, useSubscription, useSubscriptionActions } from "@/lib/billing/subscription";
+import { usePatientUsage } from "@/lib/billing/usage";
 import { cn } from "@/lib/cn";
 import { fmtDayMonth, fmtNumber, fmtTime } from "@/lib/format";
 
@@ -41,6 +44,7 @@ export function PlanCard() {
   const { cancelScheduledChange } = useSubscriptionActions();
   const toast = useToast();
   const { plan: current, count, level } = usePlanLimit();
+  const counting = usePatientUsage();
   const [target, setTarget] = useState<Plan | null>(null);
 
   const paid = current.monthlyPrice > 0;
@@ -70,6 +74,30 @@ export function PlanCard() {
     section?.scrollIntoView({ block: "start" });
     section?.focus({ preventScroll: true });
   }, []);
+
+  // Sem a assinatura e a contagem, a faixa e o uso seriam os padrões (Inicial, 0 pacientes), não os reais.
+  if (subscription.isError || subscription.isPending || counting.isPending) {
+    return (
+      <Card id={PLAN_SECTION_ID} tabIndex={-1} aria-labelledby="meu-plano-titulo" className="scroll-mt-24">
+        <CardHeader id="meu-plano-titulo" title="Meu plano" description="Sua assinatura do Nutrindo. Seus pacientes usam de graça." />
+        {subscription.isError || counting.isError ? (
+          <ErrorState
+            compact
+            onRetry={() => {
+              if (subscription.isError) void subscription.refetch();
+              if (counting.isError) counting.refetch();
+            }}
+          />
+        ) : (
+          <div aria-busy="true" className="grid gap-4 sm:grid-cols-2 sm:gap-6">
+            <span className="sr-only">Carregando</span>
+            <Skeleton className="h-24" />
+            <Skeleton className="h-24" />
+          </div>
+        )}
+      </Card>
+    );
+  }
 
   return (
     <Card id={PLAN_SECTION_ID} tabIndex={-1} aria-labelledby="meu-plano-titulo" className="scroll-mt-24">

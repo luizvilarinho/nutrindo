@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { NotFoundState } from "@/components/domain/not-found-state";
+import { PlanStatusBadge } from "@/components/domain/plan-status-badge";
 import { PageContainer } from "@/components/page-container";
 import { PageHeader } from "@/components/page-header";
 import { Alert } from "@/components/ui/alert";
@@ -173,6 +174,28 @@ export function FoodDetail({ foodId }: { foodId: string }) {
 
         <MeasuresCard food={food} onOpen={setDialog} />
       </div>
+
+      {usedIn.length > 0 && (
+        <Card padding="flush" aria-labelledby="alimento-usado-em">
+          <CardHeader inset id="alimento-usado-em" title="Usado em" description="Planos com este alimento, do mais recente para o mais antigo" />
+          <ul className="border-t border-border">
+            {usedIn.map((p) => (
+              <li key={p.id} className="border-b border-border last:border-b-0">
+                <Link
+                  href={`/planos/${p.id}`}
+                  className="flex min-h-12 flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2 transition-colors duration-150 ease-out hover:bg-surface-muted sm:px-6"
+                >
+                  <span className="flex min-w-0 flex-col">
+                    <span className="truncate font-medium text-text">{p.patientName}</span>
+                    <span className="truncate type-body-sm text-text-secondary">{p.title}</span>
+                  </span>
+                  <PlanStatusBadge status={p.status} />
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </Card>
+      )}
 
       {dialog?.kind === "excluir" && (
         <Dialog

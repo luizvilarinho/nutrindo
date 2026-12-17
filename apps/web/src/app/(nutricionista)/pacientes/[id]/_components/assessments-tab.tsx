@@ -12,7 +12,7 @@ import { useToast } from "@/components/ui/toast";
 import { useAddAssessment } from "@/lib/api/clinical";
 import { errorMessage } from "@/lib/api/errors";
 import { usePatient } from "@/lib/api/patients";
-import { fmtDateFull, fmtNumber, toISODate } from "@/lib/format";
+import { fmtDateFull, fmtNumber, plural, toISODate } from "@/lib/format";
 import { bmi, assessmentSchema, fieldErrors, parseDecimal } from "@nutrindo/core";
 import { fmtSigned } from "../_lib/energy";
 import { latestAssessment } from "../_lib/patient";
@@ -47,7 +47,7 @@ export function AssessmentsTab({ patientId }: { patientId: string }) {
   const h = parseDecimal(values.heightM);
   const previewBmi = w && h && !Number.isNaN(w) && !Number.isNaN(h) && h >= 0.4 && h <= 2.5 && w >= 2 ? bmi(w, h) : null;
 
-  const list = [...patient.assessments].sort((a, b) => b.date.localeCompare(a.date));
+  const list = [...patient.assessments].reverse().sort((a, b) => b.date.localeCompare(a.date));
   // A meta por fórmula também usa idade e sexo: pede aqui o que falta no cadastro, antes da ponte para a meta.
   const missingForFormula = [!patient.birthDate && "a data de nascimento", !patient.sex && "o sexo"].filter(Boolean);
 
@@ -133,7 +133,7 @@ export function AssessmentsTab({ patientId }: { patientId: string }) {
       </Card>
 
       <Card padding="flush" aria-labelledby="historico-avaliacoes">
-        <CardHeader inset id="historico-avaliacoes" title="Histórico" description={list.length ? `${list.length} avaliações` : undefined} />
+        <CardHeader inset id="historico-avaliacoes" title="Histórico" description={list.length ? plural(list.length, "avaliação", "avaliações") : undefined} />
         {list.length === 0 ? (
           <div className="border-t border-border px-4 sm:px-6">
             <EmptyState compact title="Nenhuma avaliação registrada" description="Registre peso e altura para acompanhar a evolução e calcular as metas." />
