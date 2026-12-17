@@ -4,6 +4,7 @@ import { getPlan, isPaidPlan, overdueExpired, PLAN_CHANGE_TTL_MINUTES, PLAN_IDS,
 import { schema, type PlanChangeRow, type SubscriptionRow } from "@nutrindo/db";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
+import { registerCardAttempt } from "../billing/card-attempts";
 import { CARD_NOT_ACCEPTED, declineMessage } from "../billing/decline";
 import { BillingGatewayError, type BillingGateway, type MpCardDecline, type MpOrder } from "../billing/gateway";
 import {
@@ -159,6 +160,7 @@ export const subscriptionRouter = createTRPCRouter({
       if (!isPaidPlan(input.planId)) badRequest("Escolha uma faixa paga.");
       const plan = getPlan(input.planId);
       const now = new Date();
+      await registerCardAttempt(ctx.db, ctx.nutritionistId, "checkout", now);
       // Assinatura criada no Mercado Pago: se a gravação falhar depois, é cancelada lá.
       const created: { id: string | null } = { id: null };
       try {
@@ -228,6 +230,7 @@ export const subscriptionRouter = createTRPCRouter({
     const billing = requireBilling(ctx);
     const { open } = await loadSubscriptions(ctx.db, ctx.nutritionistId, new Date());
     if (open?.status !== "active" || !open.overdueSince) badRequest("Não há pagamento para regularizar.");
+    await registerCardAttempt(ctx.db, ctx.nutritionistId, "regularize", new Date());
     await gatewayCall(() => billing.updateCard(open.mpPreapprovalId, input.cardToken).catch(cardNotAccepted));
     return { ok: true as const };
   }),
@@ -243,6 +246,7 @@ export const subscriptionRouter = createTRPCRouter({
     .mutation(async ({ ctx, input }): Promise<UpgradeResult> => {
       const billing = requireBilling(ctx);
       const now = new Date();
+      if (input.payment?.method === "card") await registerCardAttempt(ctx.db, ctx.nutritionistId, "upgrade", now);
       // Pagamento aprovado de uma troca anterior (webhook perdido) é aplicado ou recusado antes de criar outra.
       const previous = await loadPendingChange(ctx.db, ctx.nutritionistId);
       if (previous) await gatewayCall(() => reconcileChange(ctx.db, billing, previous, now));
