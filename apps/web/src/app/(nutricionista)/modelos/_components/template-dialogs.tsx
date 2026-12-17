@@ -1,9 +1,10 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { NewPlanDialog } from "@/components/domain/new-plan-dialog";
-import { Button } from "@/components/ui/button";
+import { Button, buttonClasses } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Field, Input } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
@@ -197,7 +198,6 @@ function AddMealDialog({ template, foods, onClose }: { template: Template; foods
   const toast = useToast();
   const [planId, setPlanId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
-  const [newPlan, setNewPlan] = useState(false);
   const draftsQuery = useDrafts();
   const apply = useApplyMealTemplate();
 
@@ -227,10 +227,8 @@ function AddMealDialog({ template, foods, onClose }: { template: Template; foods
 
   return (
     <>
-      {/* O diálogo fica montado (fechado) ao abrir o novo plano: desmontar aberto avisaria o pai e fecharia tudo. */}
-      <NewPlanDialog open={newPlan} onClose={onClose} />
       <Dialog
-        open={!newPlan}
+        open
         onClose={onClose}
         title={`Adicionar "${template.name}" a um rascunho`}
         description={`${summary.partial ? `${fmtKcal(summary.kcal)} (parcial)` : fmtKcal(summary.kcal)} · ${summary.itemCount} ${summary.itemCount === 1 ? "alimento" : "alimentos"}`}
@@ -247,9 +245,9 @@ function AddMealDialog({ template, foods, onClose }: { template: Template; foods
           ) : (
             <>
               <Button onClick={onClose}>Fechar</Button>
-              <Button variant="primary" onClick={() => setNewPlan(true)}>
-                Novo plano
-              </Button>
+              <Link href="/pacientes" className={buttonClasses("primary")}>
+                Ir para Pacientes
+              </Link>
             </>
           )
         }
@@ -268,7 +266,10 @@ function AddMealDialog({ template, foods, onClose }: { template: Template; foods
             </Button>
           </p>
         ) : drafts.length === 0 ? (
-          <p className="type-body text-text-secondary">Nenhum rascunho aberto. Refeições-modelo entram em planos em rascunho.</p>
+          <p className="type-body text-text-secondary">
+            Nenhum rascunho aberto. Refeições-modelo entram em planos em rascunho: crie um plano para o paciente e, no construtor, use
+            Adicionar refeição, A partir de um modelo de refeição.
+          </p>
         ) : (
           <>
             <p className="type-body-sm text-text-secondary">

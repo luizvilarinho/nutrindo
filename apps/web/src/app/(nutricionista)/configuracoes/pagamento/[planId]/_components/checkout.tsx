@@ -4,13 +4,14 @@ import type { CardInput } from "@nutrindo/api";
 import { CircleCheck } from "lucide-react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { NotFoundState } from "@/components/domain/not-found-state";
 import { PageContainer } from "@/components/page-container";
 import { PageHeader } from "@/components/page-header";
 import { Alert } from "@/components/ui/alert";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
+import { ErrorState } from "@/components/ui/error-state";
 import { Segmented } from "@/components/ui/segmented";
 import { PageSkeleton, Skeleton } from "@/components/ui/skeleton";
 import { useViewer } from "@/lib/api/viewer";
@@ -107,6 +108,15 @@ export function Checkout({ planId }: { planId: string }) {
   }
 
   if (subscription.isPending) return <PageSkeleton />;
+  // Sem a assinatura, a tela trataria a conta como gratuita e ofereceria assinar de novo.
+  if (subscription.isError) {
+    return (
+      <PageContainer>
+        <PageHeader breadcrumb={BREADCRUMB} title="Pagamento" />
+        <ErrorState onRetry={() => void subscription.refetch()} />
+      </PageContainer>
+    );
+  }
 
   const current = getPlan(subscription.planId);
   const mode = modeOf(plan, current, subscription);
@@ -178,6 +188,14 @@ function CheckoutForm({
   const [brickKey, setBrickKey] = useState(0);
   const [cardError, setCardError] = useState<string | null>(null);
   const [chosenMethod, setChosenMethod] = useState<"card" | "pix" | null>(null);
+  const cardErrorRef = useRef<HTMLDivElement>(null);
+
+  // Recusa: o formulário volta limpo e o aviso fica acima dele, fora da tela no celular. Leva o olhar e o foco até o aviso.
+  useEffect(() => {
+    if (!cardError) return;
+    cardErrorRef.current?.scrollIntoView({ block: "start" });
+    cardErrorRef.current?.focus({ preventScroll: true });
+  }, [cardError, brickKey]);
 
   const price = fmtPrice(plan.monthlyPrice);
   const nextCharge = quote ? fmtDayMonth(quote.nextChargeAt) : subscription.nextChargeAt ? fmtDayMonth(subscription.nextChargeAt) : null;
@@ -219,6 +237,15 @@ function CheckoutForm({
     upgrade.mutate({ planId: plan.id }, { onSuccess: (r) => r.kind === "scheduled" && onScheduled(startsAt) });
   }
 
+  const cardAlert = cardError && (
+    <div ref={cardErrorRef} tabIndex={-1} className="scroll-mt-24">
+      <Alert tone="danger">
+        <p>{cardError}</p>
+        <p>Por segurança, o formulário foi limpo. Preencha de novo ou use outro cartão.</p>
+      </Alert>
+    </div>
+  );
+
   const cardForm = (amount: number, submitLabel: string) =>
     !CARD_AVAILABLE ? (
       <Alert tone="info">{UNAVAILABLE}</Alert>
@@ -234,7 +261,7 @@ function CheckoutForm({
       : mode === "regularizar"
         ? {
             title: "Regularizar pagamento",
-            subtitle: `Informe um cartão para continuar na faixa ${plan.name}. Ele substitui o cartão atual da assinatura.`,
+            subtitle: `Informe um cartão${subscription.overdueUntil ? ` até ${fmtDayMonth(subscription.overdueUntil)}` : ""} para continuar na faixa ${plan.name}, de ${price} por mês. Ele substitui o cartão atual da assinatura.`,
           }
         : { title: `Assinar a faixa ${plan.name}`, subtitle: "Informe o cartão de crédito aqui mesmo, sem sair do Nutrindo." };
 
@@ -258,19 +285,28 @@ function CheckoutForm({
                   <p className="type-body-sm font-medium text-text">Forma de pagamento</p>
                   <p className="type-body-sm text-text-secondary">Cartão de crédito, com cobrança automática todo mês.</p>
                 </div>
-                {cardError && <Alert tone="danger">{cardError}</Alert>}
+                {cardAlert}
                 {cardForm(plan.monthlyPrice, `Assinar por ${price} por mês`)}
               </>
             )}
             {mode === "regularizar" && (
               <>
-                {cardError && <Alert tone="danger">{cardError}</Alert>}
+                {cardAlert}
                 {cardForm(plan.monthlyPrice, "Atualizar cartão")}
               </>
             )}
             {mode === "subida" && quoteQuery.isPending && <p className="type-body text-text-secondary">Calculando o valor…</p>}
             {mode === "subida" && quoteQuery.error && (
-              <Alert tone="danger">{subscriptionErrorMessage(quoteQuery.error, "Não foi possível calcular o valor. Tente de novo.")}</Alert>
+              <Alert
+                tone="danger"
+                action={
+                  <Button size="sm" disabled={quoteQuery.isFetching} onClick={() => void quoteQuery.refetch()}>
+                    {quoteQuery.isFetching ? "Calculando…" : "Tentar de novo"}
+                  </Button>
+                }
+              >
+                {subscriptionErrorMessage(quoteQuery.error, "Não foi possível calcular o valor. Tente de novo.")}
+              </Alert>
             )}
             {mode === "subida" && quote?.chargeNow && (
               <>
@@ -301,7 +337,7 @@ function CheckoutForm({
                 />
                 {method === "card" && (
                   <>
-                    {cardError && <Alert tone="danger">{cardError}</Alert>}
+                    {cardAlert}
                     {cardForm(quote.amount, `Pagar ${fmtPrice(quote.amount)}`)}
                   </>
                 )}
@@ -360,7 +396,8 @@ function CheckoutForm({
         </Card>
 
         {mode !== "regularizar" && (
-          <Card as="div">
+          // Em coluna única, o resumo e o aceite dos Termos vêm antes do formulário e do botão de pagar.
+          <Card as="div" className="order-first lg:order-none">
             <CardHeader title="Resumo" />
             <dl className="flex flex-col gap-2 type-body-sm">
               <div className="flex justify-between gap-4">

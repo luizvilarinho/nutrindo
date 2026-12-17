@@ -14,13 +14,14 @@ export type PlanLimit = {
 
 /**
  * Uso de pacientes diante do limite da faixa efetiva (vinda do servidor). Só na interface: a regra
- * definitiva é conferida no servidor. Enquanto a assinatura ou a contagem carregam, não avisa nem bloqueia.
+ * definitiva é conferida no servidor. Enquanto a assinatura ou a contagem carregam (ou se a assinatura não
+ * carregar), não avisa nem bloqueia.
  */
 export function usePlanLimit(): PlanLimit {
   const { count, isPending: usagePending } = usePatientUsage();
   const subscription = useSubscription();
   const plan = getPlan(subscription.planId);
-  if (subscription.isPending || usagePending) return { plan, count, remaining: Infinity, level: "ok" };
+  if (subscription.isPending || subscription.isError || usagePending) return { plan, count, remaining: Infinity, level: "ok" };
   const max = plan.maxPatients;
   const level: LimitLevel = count >= max ? "atingido" : count >= Math.ceil(max * NEAR_LIMIT_RATIO) ? "perto" : "ok";
   return { plan, count, remaining: Math.max(0, max - count), level };

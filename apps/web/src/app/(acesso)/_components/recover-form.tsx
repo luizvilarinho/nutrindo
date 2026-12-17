@@ -2,7 +2,7 @@
 
 import { MailCheck } from "lucide-react";
 import Link from "next/link";
-import { useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { z } from "zod";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/input";
@@ -19,6 +19,14 @@ export function RecoverForm() {
   const [sent, setSent] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const errors = submitted ? validate(schema, { email }) : {};
+  const titleRef = useRef<HTMLHeadingElement>(null);
+
+  // Ao trocar para "Confira seu e-mail": volta ao topo e leva o foco ao título (leitor de tela).
+  useEffect(() => {
+    if (!sent) return;
+    window.scrollTo(0, 0);
+    titleRef.current?.focus({ preventScroll: true });
+  }, [sent]);
 
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -42,10 +50,14 @@ export function RecoverForm() {
           <MailCheck aria-hidden="true" className="size-6" strokeWidth={1.5} />
         </span>
         <div className="flex flex-col gap-2" role="status">
-          <h1 className="type-h2">Confira seu e-mail</h1>
+          <h1 ref={titleRef} tabIndex={-1} className="type-h2 outline-none">
+            Confira seu e-mail
+          </h1>
           <p className="type-body text-text-secondary">
-            Se houver uma conta com este e-mail, enviamos um link para criar uma senha nova. Ele vale por 15 minutos.
+            Se houver uma conta com <span className="font-medium break-all text-text">{email.trim()}</span>, enviamos um link para
+            criar uma senha nova. Ele vale por 15 minutos.
           </p>
+          <p className="type-body-sm text-text-secondary">Não chegou? Confira também a caixa de spam ou de promoções.</p>
         </div>
         <Link href="/entrar" className={buttonClasses("ghost")}>
           Voltar para entrar

@@ -5,6 +5,7 @@ import { useState, type FormEvent } from "react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Field, Textarea } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
@@ -23,7 +24,7 @@ const FIELDS: { key: keyof AnamnesisData; label: string; hint?: string }[] = [
   { key: "physicalActivity", label: "Atividade física" },
   { key: "preferences", label: "Preferências" },
   { key: "aversions", label: "Aversões" },
-  { key: "restrictions", label: "Restrições e alergias" },
+  { key: "restrictions", label: "Restrições e alergias", hint: "Se não houver, deixe em branco ou escreva Nenhuma. O construtor de planos destaca este campo." },
   { key: "professionalNotes", label: "Observações profissionais" },
 ];
 
@@ -44,6 +45,7 @@ export function AnamnesisTab({ patientId }: { patientId: string }) {
   const query = usePatient(patientId);
   const save = useSaveAnamnesis();
   const [draft, setDraft] = useState<AnamnesisData | null>(null);
+  const [discardOpen, setDiscardOpen] = useState(false);
   const toast = useToast();
   if (!query.data) return query.isPending ? <TabSkeleton /> : null;
   const { patient } = query.data;
@@ -54,6 +56,14 @@ export function AnamnesisTab({ patientId }: { patientId: string }) {
     void _u;
     save.reset();
     setDraft(data);
+  }
+
+  /** Com alterações, confirma antes de descartar (a anamnese costuma ser texto longo). */
+  function cancel() {
+    const { updatedAt: _u, ...data } = anamnesis ?? { ...EMPTY, updatedAt: "" };
+    void _u;
+    if (draft && JSON.stringify(draft) !== JSON.stringify(data)) setDiscardOpen(true);
+    else setDraft(null);
   }
 
   function handleSubmit(e: FormEvent) {
@@ -100,7 +110,7 @@ export function AnamnesisTab({ patientId }: { patientId: string }) {
             ))}
             {save.isError && <Alert tone="danger">{errorMessage(save.error, "Não foi possível salvar. Tente de novo.")}</Alert>}
             <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
-              <Button variant="secondary" onClick={() => setDraft(null)}>
+              <Button variant="secondary" onClick={cancel}>
                 Cancelar
               </Button>
               <Button variant="primary" type="submit" disabled={save.isPending}>
@@ -109,6 +119,15 @@ export function AnamnesisTab({ patientId }: { patientId: string }) {
             </div>
           </form>
         </Card>
+        <ConfirmDialog
+          open={discardOpen}
+          onClose={() => setDiscardOpen(false)}
+          title="Descartar as alterações da anamnese?"
+          description="O que você digitou não será salvo."
+          confirmLabel="Descartar"
+          tone="danger"
+          onConfirm={() => setDraft(null)}
+        />
       </div>
     );
   }

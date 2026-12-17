@@ -27,7 +27,7 @@ export function PixPayment({
   const [pollLimitMs] = useState(() => Math.max(0, Date.parse(pix.expiresAt) - Date.now()) + 5000);
   useSubscription({ pollWhilePending: true, pollLimitMs, pollIntervalMs: 5000 });
   const [expired, setExpired] = useState(false);
-  const [copied, copy] = useCopy();
+  const [copied, copy, copyFailed] = useCopy();
 
   useEffect(() => onShown(), [onShown]);
   useEffect(() => {
@@ -69,6 +69,11 @@ export function PixPayment({
           </span>
         </div>
       </Field>
+      {copyFailed && (
+        <p role="alert" className="type-body-sm text-danger">
+          Não foi possível copiar. Selecione o código acima e copie.
+        </p>
+      )}
       <p className="type-body-sm text-text-secondary">
         Abra o app do seu banco, escolha Pix e leia o QR Code ou cole o código. Vale até {fmtTime(pix.expiresAt)}. Esta tela confere o
         pagamento sozinha.

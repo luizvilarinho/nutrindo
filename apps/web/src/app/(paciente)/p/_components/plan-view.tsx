@@ -31,12 +31,14 @@ export function PlanView() {
   // Versão publicada: os itens trazem a cópia do alimento, então não precisa do catálogo.
   const plan = resolveMeals(new Map(), current.meals, { byTime: true });
   const showNumbers = !home.data.hideNumbers;
+  // "Novo plano" é o título padrão do rascunho, não um nome feito para o paciente.
+  const title = current.title === "Novo plano" ? "Seu plano alimentar" : current.title;
 
   return (
     <>
       <div className="flex flex-col gap-2">
         <span className="type-body-sm text-text-tertiary">Plano completo</span>
-        <h1 className="type-h1 break-words">{current.title}</h1>
+        <h1 className="type-h1 break-words">{title}</h1>
         {current.publishedAt && (
           <p className="type-body-lg text-text-secondary">
             Publicado em <span className="tabular-nums">{fmtDateFull(current.publishedAt)}</span> por {nutritionistName}

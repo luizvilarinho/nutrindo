@@ -59,6 +59,14 @@ describe("readPatientsCsv", () => {
     expect(r.rows.every((x) => x.data === null)).toBe(true);
   });
 
+  it("lista as colunas que não são do modelo", () => {
+    const r = readPatientsCsv("Nome;Celular;E-mail;Data de nascimento\nMaria;11912345678;maria@x.com;15/03/1990", new Set(), TODAY);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.ignoredColumns).toEqual(["Celular", "Data de nascimento"]);
+    expect(r.rows[0]!.data?.phone).toBeNull();
+  });
+
   it("erros de arquivo", () => {
     expect(readPatientsCsv("", new Set(), TODAY)).toEqual({ ok: false, error: "O arquivo está vazio." });
     expect(readPatientsCsv("email;telefone\nx@x.com;", new Set(), TODAY).ok).toBe(false);

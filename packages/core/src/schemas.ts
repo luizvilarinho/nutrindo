@@ -43,7 +43,8 @@ export function fieldErrors(error: z.ZodError): Record<string, string> {
 const MSG = {
   email: "Informe um e-mail válido, como nome@exemplo.com",
   phone: "Informe DDD e número, como (11) 98765-4321",
-  crn: "Use o formato do conselho: região e número, como CRN-3 12345",
+  crnRegion: "Escolha a região do CRN",
+  crnNumber: "Informe só os números do CRN (de 3 a 6)",
   password: "A senha precisa ter pelo menos 8 caracteres",
 };
 
@@ -110,11 +111,20 @@ export const requiredPhoneSchema = z
   .transform((v) => v as string);
 
 export const crnSchema = z.object({
-  crnRegion: z.coerce.number({ error: "Escolha a região do CRN" }).int().min(1, MSG.crn).max(11, MSG.crn),
-  crnNumber: z.string().trim().regex(/^\d{3,6}$/, MSG.crn),
+  crnRegion: z.coerce.number({ error: MSG.crnRegion }).int().min(1, MSG.crnRegion).max(11, MSG.crnRegion),
+  crnNumber: z.string().trim().regex(/^\d{3,6}$/, MSG.crnNumber),
 });
 
 export const passwordSchema = z.string().min(8, MSG.password);
+
+/**
+ * `when` da conferência "senha = confirmação": roda mesmo com outros campos inválidos (o zod pula o
+ * `refine` do objeto nesse caso), para o erro aparecer junto com os demais.
+ */
+export function passwordsFilled(payload: { value: unknown }): boolean {
+  const v = payload.value as { password?: unknown; confirmPassword?: unknown } | null;
+  return typeof v?.password === "string" && typeof v.confirmPassword === "string";
+}
 
 /**
  * Código dos e-mails do Auth (cadastro e link de acesso). O tamanho segue o `otp_length` do projeto
@@ -132,12 +142,13 @@ export const signUpSchema = z
     phone: requiredPhoneSchema,
     password: passwordSchema,
     confirmPassword: z.string(),
-    acceptTerms: z.literal(true, { error: "Para criar a conta, aceite os Termos de uso e a Política de privacidade" }),
+    acceptTerms: z.literal(true, { error: "Para criar a conta, aceite os Termos do assinante e a Política de privacidade" }),
   })
   .extend(crnSchema.shape)
   .refine((v) => v.password === v.confirmPassword, {
     path: ["confirmPassword"],
     error: "As senhas não são iguais",
+    when: passwordsFilled,
   });
 
 export const nutritionistSchema = z

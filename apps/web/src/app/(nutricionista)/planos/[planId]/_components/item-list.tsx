@@ -66,6 +66,8 @@ export function ItemList({ meal, optionId, items, resolved, notes, emptyText, li
       const sub = createSubstitution(food, kcal);
       edit((p) => addSubstitution(p, { mealId: meal.id, optionId, itemId: target.id }, sub));
       setFocusId(sub.id);
+      // Uma substituição por vez: o próximo alimento volta a entrar como item ("Adicionar substituição" religa).
+      setSubMode(false);
     } else {
       const item = createItem(food);
       edit((p) => addItem(p, meal.id, optionId, item));

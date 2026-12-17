@@ -4,7 +4,7 @@ import { Search } from "lucide-react";
 import Link from "next/link";
 import { useId, useState, type Ref } from "react";
 import { cn } from "@/lib/cn";
-import { useFoodSearch } from "@/lib/api/foods";
+import { FOOD_SEARCH_LIMIT, useFoodSearch } from "@/lib/api/foods";
 import { fmtNumber, fmtQuantity } from "@/lib/format";
 import { useDebounced } from "@/lib/use-debounced";
 import type { Food } from "@nutrindo/core";
@@ -134,6 +134,9 @@ export function FoodCombobox({ recent, label, placeholder, onPick, inputRef }: P
               );
             })}
           </ul>
+          {!tooShort && !searching && results.length >= FOOD_SEARCH_LIMIT && (
+            <p className="px-2 pt-2 type-caption text-text-tertiary">Mostrando os {FOOD_SEARCH_LIMIT} mais parecidos. Digite mais para refinar, como “arroz integral”.</p>
+          )}
           {trimmed && results.length === 0 && (tooShort || searching || search.isError) && (
             <p className="px-2 py-2 type-body-sm text-text-secondary" aria-live="polite">
               {tooShort ? "Digite ao menos 2 letras" : searching ? "Buscando…" : "Não foi possível buscar. Tente de novo."}
@@ -143,11 +146,13 @@ export function FoodCombobox({ recent, label, placeholder, onPick, inputRef }: P
             <div className="flex flex-col gap-2 px-2 py-2 type-body-sm">
               <p className="text-text-secondary">Nenhum alimento encontrado</p>
               <Link
-                href="/alimentos/novo"
+                href={`/alimentos/novo?nome=${encodeURIComponent(trimmed)}`}
+                target="_blank"
+                rel="noopener"
                 onMouseDown={(e) => e.preventDefault()}
                 className="font-medium text-primary hover:underline"
               >
-                Cadastrar alimento próprio
+                Cadastrar alimento próprio (abre em nova aba)
               </Link>
             </div>
           )}

@@ -162,7 +162,15 @@ export function AdherenceTab({ patientId }: { patientId: string }) {
         </Card>
 
         <Card aria-labelledby="adesao-refeicao">
-          <CardHeader id="adesao-refeicao" title="Por refeição" description={current ? `Plano vigente: ${current.title}` : undefined} />
+          <CardHeader
+            id="adesao-refeicao"
+            title="Por refeição"
+            description={
+              current
+                ? `Plano vigente: ${current.title}${current.publishedAt ? ` · conta desde a publicação desta versão, em ${fmtDateShort(current.publishedAt)}` : ""}`
+                : undefined
+            }
+          />
           {current ? (
             <ul className="flex flex-col gap-4">
               {byMeal.map(({ meal, total, pct }) => (

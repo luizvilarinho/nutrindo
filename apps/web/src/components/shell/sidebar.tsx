@@ -53,20 +53,26 @@ function ActiveSettingsLink() {
   return <NavLink item={SETTINGS_NAV} active={isNavActive(usePathname(), SETTINGS_NAV)} />;
 }
 
-/** Barra lateral: 64px no tablet (só ícones), 256px no desktop. Escondida no celular. */
+/**
+ * Barra lateral: 64px no tablet (só ícones), 256px no desktop. Escondida no celular.
+ * Só os links rolam: o menu da conta, mais largo que a barra em ícones, abre por cima do conteúdo e não pode
+ * ficar dentro de uma área com rolagem, que o cortaria.
+ */
 export function Sidebar() {
   return (
     <nav
       aria-label="Menu principal"
-      className="sticky top-0 hidden h-dvh w-16 shrink-0 flex-col gap-2 overflow-y-auto border-r border-border bg-surface px-2 py-6 sm:flex lg:w-64 lg:px-4 print:hidden"
+      className="sticky top-0 z-20 hidden h-dvh w-16 shrink-0 flex-col gap-2 border-r border-border bg-surface pb-6 sm:flex lg:w-64 print:hidden"
     >
-      <Link href="/inicio" aria-label="Nutrindo, início" className="mb-4 flex h-10 items-center justify-center lg:justify-start lg:px-2">
-        <Logo nameClassName="hidden lg:inline" />
-      </Link>
-      <Suspense fallback={<NavLinks pathname={null} />}>
-        <ActiveNavLinks />
-      </Suspense>
-      <div className="mt-auto flex flex-col gap-2 border-t border-border pt-4">
+      <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2 pt-6 lg:px-4">
+        <Link href="/inicio" aria-label="Nutrindo, início" className="mb-4 flex h-10 items-center justify-center lg:justify-start lg:px-2">
+          <Logo nameClassName="hidden lg:inline" />
+        </Link>
+        <Suspense fallback={<NavLinks pathname={null} />}>
+          <ActiveNavLinks />
+        </Suspense>
+      </div>
+      <div className="mx-2 flex flex-col gap-2 border-t border-border pt-4 lg:mx-4">
         <NavLink item={PATIENT_AREA_NAV} active={false} />
         <Suspense fallback={<NavLink item={SETTINGS_NAV} active={false} />}>
           <ActiveSettingsLink />

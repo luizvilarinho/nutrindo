@@ -16,7 +16,7 @@ import { ErrorState } from "@/components/ui/error-state";
 import { PageSkeleton } from "@/components/ui/skeleton";
 import { errorMessage, isNotFound } from "@/lib/api/errors";
 import { useCreateOwnFood, useFood, useFoodOverview, useUpdateOwnFood } from "@/lib/api/foods";
-import { fmtNutrient } from "@/lib/format";
+import { fmtNutrient, plural } from "@/lib/format";
 import { type Food, NUTRIENT_KEYS, type NutrientKey, fieldErrors, foodSchema, measureSchema, parseDecimal } from "@nutrindo/core";
 
 type Values = Record<"name" | "group" | "referenceGrams" | NutrientKey, string>;
@@ -84,6 +84,7 @@ export function FoodFormPage({ foodId, initialName = "" }: Props) {
   }
 
   const food = foodId ? (query.data?.food ?? null) : null;
+  const draftCount = foodId ? (query.data?.usage.plans.filter((p) => p.status === "rascunho").length ?? 0) : 0;
   const title = food ? "Editar alimento" : "Novo alimento próprio";
   const breadcrumb = food
     ? [{ label: "Alimentos", href: "/alimentos" }, { label: food.name, href: `/alimentos/${food.id}` }, { label: "Editar" }]
@@ -106,7 +107,15 @@ export function FoodFormPage({ foodId, initialName = "" }: Props) {
             Para usar valores diferentes, cadastre um alimento próprio. Medidas caseiras podem ser adicionadas na página do alimento.
           </Alert>
         ) : (
-          <FoodForm key={food?.id ?? "novo"} food={food} initialName={initialName} groups={overview.data.groups} />
+          <>
+            {draftCount > 0 && (
+              <Alert tone="info">
+                Este alimento está em {plural(draftCount, "rascunho", "rascunhos")}: mudar os valores ou as medidas atualiza os totais deles. Planos
+                publicados não mudam.
+              </Alert>
+            )}
+            <FoodForm key={food?.id ?? "novo"} food={food} initialName={initialName} groups={overview.data.groups} />
+          </>
         )}
       </div>
     </PageContainer>

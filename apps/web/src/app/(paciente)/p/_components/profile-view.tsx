@@ -1,6 +1,6 @@
 "use client";
 
-import { FileText, LogOut, MessageCircle, Stethoscope } from "lucide-react";
+import { FileText, LogOut, Mail, MessageCircle, Stethoscope } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { TermText } from "@/components/domain/term-text";
@@ -11,6 +11,7 @@ import { Dialog } from "@/components/ui/dialog";
 import { ErrorState } from "@/components/ui/error-state";
 import { useToast } from "@/components/ui/toast";
 import { firstName, fmtDateFull, fmtTime } from "@/lib/format";
+import { SELLER } from "@/lib/legal";
 import type { ConsentKind } from "@nutrindo/core";
 import { crnLabel, TERM_TITLES } from "@/lib/terms";
 import { usePatientProfile } from "@/lib/api/patient-area";
@@ -24,7 +25,7 @@ const CONSENT_LABELS: Record<ConsentKind, string> = {
   tcle: "TCLE de telenutrição",
 };
 
-/** `/p/perfil`: dados, nutricionista, acesso, termos aceitos, volta ao painel (só nutricionista) e sair. */
+/** `/p/perfil`: dados, nutricionista, acesso, termos aceitos, privacidade e ajuda, volta ao painel (só nutricionista) e sair. */
 export function ProfileView() {
   const query = usePatientProfile();
   const hasNutritionistArea = useViewer().data?.areas.includes("nutritionist") ?? false;
@@ -39,6 +40,12 @@ export function ProfileView() {
   const nutritionist = patient.nutritionist;
   const consents = [...patient.consents].sort((a, b) => (a.kind === b.kind ? 0 : a.kind === "lgpd" ? -1 : 1));
   const whatsappText = nutritionist ? `Olá, ${firstName(nutritionist.name)}! Aqui é ${firstName(patient.name)}.` : "";
+  const dataRequestText = nutritionist
+    ? `Olá, ${firstName(nutritionist.name)}! Aqui é ${patient.name}. Sobre os meus dados no Nutrindo, quero pedir (apague o que não for o caso): correção, cópia, exclusão, retirada da autorização.`
+    : "";
+  const dataRequestMail = nutritionist?.email
+    ? `mailto:${nutritionist.email}?subject=${encodeURIComponent("Meus dados no Nutrindo")}&body=${encodeURIComponent(dataRequestText)}`
+    : "";
 
   return (
     <>
@@ -114,6 +121,69 @@ export function ProfileView() {
             ))}
           </ul>
         )}
+      </Card>
+
+      <Card>
+        <CardHeader title="Privacidade e ajuda" />
+        <div className="flex flex-wrap gap-x-6 type-body-sm">
+          <a href="/privacidade" className="inline-flex min-h-12 items-center font-medium text-primary hover:underline sm:min-h-10">
+            Política de privacidade
+          </a>
+          <a href="/termos" className="inline-flex min-h-12 items-center font-medium text-primary hover:underline sm:min-h-10">
+            Termos de uso
+          </a>
+        </div>
+        {nutritionist && (nutritionist.phone || nutritionist.email) ? (
+          <>
+            <p className="type-body text-text-secondary">
+              Para corrigir seus dados, receber uma cópia, pedir a exclusão ou retirar sua autorização, fale com{" "}
+              {firstName(nutritionist.name)}. A mensagem já vai pronta.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {nutritionist.phone && (
+                <a
+                  href={whatsappUrl(nutritionist.phone, dataRequestText)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={buttonClasses("secondary", "md")}
+                >
+                  <MessageCircle aria-hidden="true" className="size-4" />
+                  Pedir pelo WhatsApp
+                </a>
+              )}
+              {dataRequestMail && (
+                <a href={dataRequestMail} className={buttonClasses("secondary", "md")}>
+                  <Mail aria-hidden="true" className="size-4" />
+                  Pedir por e-mail
+                </a>
+              )}
+            </div>
+            {!(nutritionist.phone && nutritionist.email) && (
+              <p className="type-body text-text-secondary">
+                Se preferir, escreva para{" "}
+                <a href={`mailto:${SELLER.email}`} className="font-medium break-words text-primary underline underline-offset-4">
+                  {SELLER.email}
+                </a>
+                .
+              </p>
+            )}
+          </>
+        ) : (
+          <p className="type-body text-text-secondary">
+            Para corrigir seus dados, receber uma cópia, pedir a exclusão ou retirar sua autorização, escreva para{" "}
+            <a href={`mailto:${SELLER.email}`} className="font-medium break-words text-primary underline underline-offset-4">
+              {SELLER.email}
+            </a>
+            .
+          </p>
+        )}
+        <p className="type-body text-text-secondary">
+          Problemas para entrar ou usar o Nutrindo? Escreva para{" "}
+          <a href={`mailto:${SELLER.email}`} className="font-medium break-words text-primary underline underline-offset-4">
+            {SELLER.email}
+          </a>
+          .
+        </p>
       </Card>
 
       {hasNutritionistArea && (

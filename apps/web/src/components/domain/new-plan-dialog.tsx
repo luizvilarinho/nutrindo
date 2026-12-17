@@ -98,7 +98,8 @@ function NewPlanFlow({ onClose, patientId: fixedPatient, templateId: fixedTempla
   const activePatients = usePatientList({ situation: "ativos", sort: "nome" }, step === "paciente");
   const patientQuery = usePatient(step === "paciente" ? null : patientId);
   const patientPlans = usePlanList(step === "origem" ? patientId : null);
-  const needsTemplates = origin === "modelo" && step !== "paciente";
+  // Com o modelo fixo, já carrega para mostrar o nome dele no título enquanto escolhe o paciente.
+  const needsTemplates = origin === "modelo" && (step !== "paciente" || Boolean(fixedTemplate));
   const templates = useTemplates("plano", needsTemplates);
   const allPatients = usePatientList({ situation: "todos", sort: "nome" }, origin === "plano" && step !== "paciente");
   const sourcePlans = usePlanList(origin === "plano" && step === "origem" ? sourcePatientId : null);
@@ -436,7 +437,7 @@ function NewPlanFlow({ onClose, patientId: fixedPatient, templateId: fixedTempla
     <Dialog
       open
       onClose={onClose}
-      title="Novo plano"
+      title={fixedTemplate && template ? `Novo plano com o modelo "${template.name}"` : "Novo plano"}
       size="lg"
       footer={
         <>

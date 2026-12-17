@@ -20,7 +20,7 @@ export default function Page() {
         </h2>
         <p className="type-body text-text-secondary">
           Quais dados são tratados, para quê, com quem são compartilhados e os seus direitos.{" "}
-          <Link href="/privacidade" className="font-medium text-primary underline-offset-4 hover:underline">
+          <Link href="/privacidade" className="font-medium text-primary underline underline-offset-4">
             Ler na Política de privacidade
           </Link>
         </p>
@@ -33,7 +33,7 @@ export default function Page() {
       </section>
       <p className="border-t border-border pt-6 type-body text-text-secondary">
         É nutricionista e assina uma faixa paga?{" "}
-        <Link href="/termos-do-assinante" className="font-medium text-primary underline-offset-4 hover:underline">
+        <Link href="/termos-do-assinante" className="font-medium text-primary underline underline-offset-4">
           Ler os Termos do assinante
         </Link>
       </p>

@@ -16,8 +16,8 @@ export default function Page() {
           consentimento para dados de saúde (LGPD), aceito pelo paciente no convite.
         </p>
       </div>
-      <TermText kind="lgpd" nutritionist={null} />
-      <Link href="/termos" className="self-start type-body-sm font-medium text-primary underline-offset-4 hover:underline">
+      <TermText kind="lgpd" nutritionist={null} headingLevel={2} />
+      <Link href="/termos" className="self-start type-body-sm font-medium text-primary underline underline-offset-4">
         Ver os Termos de uso
       </Link>
     </AuthShell>

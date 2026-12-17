@@ -7,12 +7,11 @@ import { z } from "zod";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/input";
-import { maskEmail } from "@/lib/format";
 import { rememberNext } from "@/lib/auth/next-path";
 import { createClient } from "@/lib/supabase/client";
 import { emailSchema } from "@nutrindo/core";
 import { CheckEmail } from "./check-email";
-import { focusFirstError, TEXT_LINK, validate, withNext } from "./form-utils";
+import { focusFirstError, sendErrorMessage, TEXT_LINK, validate, withNext } from "./form-utils";
 import { GoogleButton } from "./google-button";
 import { InAppNotice } from "./in-app-notice";
 
@@ -25,7 +24,7 @@ const linkSchema = z.object({ email: emailSchema });
 const ORDER = ["email", "password"];
 
 const URL_ERRORS: Record<string, string> = {
-  link: "Este link expirou ou já foi usado. Peça um novo.",
+  link: "Este link expirou ou já foi usado. Peça um novo: para entrar, use “Receber link de acesso”; para criar uma senha nova, “Esqueci minha senha”.",
   google: "Não foi possível entrar com o Google. Tente de novo.",
 };
 
@@ -42,14 +41,14 @@ export function LoginForm() {
   const [mode, setMode] = useState<"password" | "link" | null>(null);
   const [authError, setAuthError] = useState<AuthError | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [confirmationSent, setConfirmationSent] = useState(false);
-  const [sentTo, setSentTo] = useState<string | null>(null);
+  const [resending, setResending] = useState(false);
+  // "link": link de acesso pedido aqui; "signup": e-mail de confirmação do cadastro reenviado.
+  const [sentTo, setSentTo] = useState<{ email: string; kind: "link" | "signup" } | null>(null);
   const errors = mode === "password" ? validate(passwordLoginSchema, values) : mode === "link" ? validate(linkSchema, values) : {};
 
   const set = (key: keyof typeof values, value: string) => {
     setValues((v) => ({ ...v, [key]: value }));
     setAuthError(null);
-    setConfirmationSent(false);
   };
 
   const onSubmit = async (e: FormEvent) => {
@@ -62,7 +61,6 @@ export function LoginForm() {
     }
     setSubmitting(true);
     setAuthError(null);
-    setConfirmationSent(false);
     rememberNext(null); // o next vai pela URL; não deixa sobrar um antigo
     const { error } = await createClient().auth.signInWithPassword({ email: values.email.trim(), password: values.password });
     if (error) {
@@ -96,29 +94,52 @@ export function LoginForm() {
     const email = values.email.trim();
     await requestLink(email);
     setSubmitting(false);
-    setSentTo(email);
+    setSentTo({ email, kind: "link" });
   };
 
+  const resendSignup = async (email: string) => {
+    rememberNext(next);
+    const { error } = await createClient().auth.resend({ type: "signup", email });
+    if (error) return sendErrorMessage(error.code, "Não foi possível enviar o e-mail de confirmação. Tente de novo.");
+  };
+
+  // O reenvio leva à mesma tela do código: quem não consegue abrir o link neste aparelho digita o código.
   const resendConfirmation = async () => {
-    await createClient().auth.resend({ type: "signup", email: values.email.trim() });
-    setConfirmationSent(true);
+    const email = values.email.trim();
+    setResending(true);
+    const failure = await resendSignup(email);
+    setResending(false);
+    if (failure) {
+      setAuthError({ message: failure });
+      return;
+    }
+    setAuthError(null);
+    setSentTo({ email, kind: "signup" });
   };
 
   if (sentTo) {
     return (
       <CheckEmail
-        email={sentTo}
+        email={sentTo.email}
         next={next}
         description={
-          <>
-            Se este e-mail estiver cadastrado, enviamos um link de acesso e um código para{" "}
-            <span className="font-medium break-all text-text">{maskEmail(sentTo)}</span>.
-          </>
+          sentTo.kind === "signup" ? (
+            <>
+              Enviamos de novo o e-mail de confirmação, com um link e um código, para{" "}
+              <span className="font-medium break-all text-text">{sentTo.email}</span>.
+            </>
+          ) : (
+            <>
+              Se este e-mail estiver cadastrado, enviamos um link de acesso e um código para{" "}
+              <span className="font-medium break-all text-text">{sentTo.email}</span>.
+            </>
+          )
         }
-        onResend={() => requestLink(sentTo)}
+        onResend={() => (sentTo.kind === "signup" ? resendSignup(sentTo.email) : requestLink(sentTo.email))}
         onBack={() => {
           setSentTo(null);
           setMode(null);
+          requestAnimationFrame(() => document.getElementById("entrar-email")?.focus());
         }}
       />
     );
@@ -132,16 +153,16 @@ export function LoginForm() {
         {urlError && !authError && <Alert tone="danger">{urlError}</Alert>}
         {authError && (
           <Alert
-            tone={confirmationSent ? "success" : "danger"}
+            tone="danger"
             action={
-              authError.unconfirmed && !confirmationSent ? (
-                <Button size="sm" onClick={resendConfirmation}>
+              authError.unconfirmed ? (
+                <Button size="sm" onClick={resendConfirmation} disabled={resending}>
                   Reenviar confirmação
                 </Button>
               ) : undefined
             }
           >
-            {confirmationSent ? "Enviamos de novo o e-mail de confirmação. Abra o link ou use o código." : authError.message}
+            {authError.message}
           </Alert>
         )}
         <Field label="E-mail" htmlFor="entrar-email" error={errors.email}>

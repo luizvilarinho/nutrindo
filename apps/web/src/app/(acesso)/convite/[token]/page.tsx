@@ -5,7 +5,7 @@ import { AuthSkeleton } from "../../_components/auth-skeleton";
 import { InAppNotice } from "../../_components/in-app-notice";
 import { InviteFlow } from "../../_components/invite-flow";
 
-export const metadata: Metadata = { title: "Convite" };
+export const metadata: Metadata = { title: "Convite", robots: { index: false } };
 
 export default function Page({ params }: PageProps<"/convite/[token]">) {
   return (

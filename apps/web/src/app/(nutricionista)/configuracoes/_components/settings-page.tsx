@@ -18,6 +18,7 @@ import { useExportAll, useRecentExports } from "@/lib/api/exports";
 import { useSettings, useUpdateSettings } from "@/lib/api/settings";
 import { useSignOut } from "@/lib/api/viewer";
 import { fmtDateFull, fmtPhone, fmtTime } from "@/lib/format";
+import { SELLER } from "@/lib/legal";
 import { createClient } from "@/lib/supabase/client";
 import { fieldErrors, nutritionistSchema, passwordSchema, settingsSchema, type Nutritionist, type Settings } from "@nutrindo/core";
 import { PlanCard } from "./plan-card";
@@ -145,7 +146,14 @@ function ProfileCard({ nutritionist }: { nutritionist: Nutritionist }) {
           <Field label="E-mail" htmlFor="profile-email" hint="É o e-mail de acesso." className="flex-1">
             <Input type="email" autoComplete="email" value={values.email} readOnly />
           </Field>
-          <Field label="Telefone (contato)" htmlFor="profile-phone" required error={errors.phone} className="flex-1">
+          <Field
+            label="Telefone (contato)"
+            htmlFor="profile-phone"
+            required
+            error={errors.phone}
+            hint="Seus pacientes usam este número para falar com você pelo WhatsApp."
+            className="flex-1"
+          >
             <Input type="tel" autoComplete="tel" value={values.phone} onChange={(e) => set("phone", e.target.value)} />
           </Field>
         </div>
@@ -419,6 +427,13 @@ function AccountCard() {
           Termos de uso
         </a>
       </div>
+      <p className="type-body-sm text-text-secondary">
+        Dúvidas, cobrança ou ajuda com a sua conta: escreva para{" "}
+        <a href={`mailto:${SELLER.email}`} className="font-medium text-primary underline underline-offset-4">
+          {SELLER.email}
+        </a>
+        .
+      </p>
       <div>
         <Button
           onClick={() => void signOut()}

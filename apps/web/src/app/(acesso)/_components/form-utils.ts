@@ -1,10 +1,17 @@
 import { z } from "zod";
-import { fieldErrors, passwordSchema } from "@nutrindo/core";
+import { fieldErrors, passwordSchema, passwordsFilled } from "@nutrindo/core";
 
 /** Senha nova com confirmação. */
 export const newPasswordSchema = z
   .object({ password: passwordSchema, confirmPassword: z.string() })
-  .refine((v) => v.password === v.confirmPassword, { path: ["confirmPassword"], error: "As senhas não são iguais" });
+  .refine((v) => v.password === v.confirmPassword, { path: ["confirmPassword"], error: "As senhas não são iguais", when: passwordsFilled });
+
+/** Erros de envio de e-mail do Auth com mensagem própria; os demais ficam com a genérica (`fallback`). */
+export function sendErrorMessage(code: string | undefined, fallback: string): string {
+  if (code === "over_email_send_rate_limit") return "Muitos envios agora. Tente de novo em alguns minutos.";
+  if (code === "email_address_not_authorized") return "O envio de e-mails está indisponível no momento. Tente de novo mais tarde.";
+  return fallback;
+}
 
 /** Link de texto com área de toque de 48px no celular. */
 export const TEXT_LINK =

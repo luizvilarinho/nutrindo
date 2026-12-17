@@ -2,13 +2,13 @@
 
 import { ArrowLeft, Printer } from "lucide-react";
 import Link from "next/link";
-import { Fragment, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { NotFoundState } from "@/components/domain/not-found-state";
 import { PageContainer } from "@/components/page-container";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/input";
 import { cn } from "@/lib/cn";
-import { fmtDateFull, fmtGrams, fmtKcal, fmtNumber, fmtNutrient, fmtPhone } from "@/lib/format";
+import { fmtDateFull, fmtGrams, fmtKcal, fmtNumber, fmtNutrient, fmtPhone, toISODate } from "@/lib/format";
 import { Card } from "@/components/ui/card";
 import { ErrorState } from "@/components/ui/error-state";
 import { PageSkeleton } from "@/components/ui/skeleton";
@@ -98,6 +98,20 @@ export function PlanPdf({ planId }: { planId: string }) {
   // Versão publicada resolve pelos valores congelados; rascunho, pelos atuais do catálogo.
   const foods = useFoodsMap(query.data ? mealFoodIds(query.data.plan.meals) : []);
   const [numbersChoice, setNumbersChoice] = useState<boolean | null>(null);
+  const loaded = query.data;
+  // O navegador sugere o título da página como nome do arquivo ao salvar em PDF.
+  const fileTitle = loaded
+    ? `Plano alimentar - ${loaded.patient.name || "Paciente"} - ${toISODate(loaded.plan.publishedAt ?? loaded.plan.updatedAt)}`
+    : null;
+  useEffect(() => {
+    if (!fileTitle) return;
+    const previous = document.title;
+    document.title = fileTitle;
+    return () => {
+      // Ao sair, a próxima página pode já ter posto o título dela: só desfaz se ainda for o do arquivo.
+      if (document.title === fileTitle) document.title = previous;
+    };
+  }, [fileTitle]);
 
   if (isNotFound(query.error)) {
     return (
@@ -137,6 +151,9 @@ export function PlanPdf({ planId }: { planId: string }) {
             Imprimir ou salvar em PDF
           </Button>
         </div>
+        <p className="w-full type-body-sm text-text-secondary">
+          Na janela de impressão, escolha Salvar como PDF e desmarque Cabeçalhos e rodapés, para o endereço da página não sair no arquivo.
+        </p>
       </div>
 
       <article className="mx-auto flex w-full max-w-[210mm] flex-col gap-6 rounded-md border border-border bg-surface p-6 text-text shadow-sm sm:p-12 print:max-w-none print:rounded-none print:border-0 print:p-0 print:shadow-none">

@@ -69,7 +69,7 @@ function FirstSteps({ patient, overview }: { patient: Patient; overview: Patient
   const base = `/pacientes/${patient.id}`;
   const { drafts } = overview.plans;
   const goal = currentGoal(patient);
-  const lastAssessment = [...patient.assessments].sort((x, y) => y.date.localeCompare(x.date))[0];
+  const lastAssessment = [...patient.assessments].reverse().sort((x, y) => y.date.localeCompare(x.date))[0];
   const invite = patient.invite;
 
   const steps: Step[] = [
@@ -168,7 +168,7 @@ export function SummaryTab({ patientId }: { patientId: string }) {
   const a7 = overview.adherence7;
   const a30 = a30Query.data;
   const { current } = overview.plans;
-  const assessments = [...patient.assessments].sort((x, y) => y.date.localeCompare(x.date));
+  const assessments = [...patient.assessments].reverse().sort((x, y) => y.date.localeCompare(x.date));
   const last = assessments[0];
   const anamnesis = patient.anamnesis;
   const allCheckIns = checkInsQuery.data ?? [];
