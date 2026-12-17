@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Inter, Newsreader } from "next/font/google";
 import { WebAnalytics } from "@/components/analytics";
+import { siteUrl } from "@/lib/site";
 import { TRPCReactProvider } from "@/trpc/client";
 import "./globals.css";
 
@@ -17,17 +18,8 @@ const newsreader = Newsreader({
   display: "swap",
 });
 
-/** Origem das URLs absolutas (Open Graph). Um `APP_URL` mal escrito cai no domínio de produção. */
-function metadataBase(): URL {
-  try {
-    return new URL(process.env.APP_URL?.trim() || "https://nutrindo.app.br");
-  } catch {
-    return new URL("https://nutrindo.app.br");
-  }
-}
-
 export const metadata: Metadata = {
-  metadataBase: metadataBase(),
+  metadataBase: siteUrl(),
   title: { default: "Nutrindo", template: "%s · Nutrindo" },
   description: "Conecta nutricionistas e pacientes: dietas, calorias e macros de forma simples.",
 };

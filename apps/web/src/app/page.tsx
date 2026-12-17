@@ -20,6 +20,7 @@ import { Badge } from "@/components/ui/badge";
 import { buttonClasses } from "@/components/ui/button";
 import { PLANS, fmtPrice, getPlan } from "@/lib/billing/plans";
 import { SELLER } from "@/lib/legal";
+import { siteUrl } from "@/lib/site";
 
 const TITLE = "Nutrindo: seu consultório na palma da mão";
 const DESCRIPTION =
@@ -28,6 +29,7 @@ const DESCRIPTION =
 export const metadata: Metadata = {
   title: { absolute: TITLE },
   description: DESCRIPTION,
+  alternates: { canonical: "/" },
   openGraph: { title: TITLE, description: DESCRIPTION, url: "/", siteName: "Nutrindo", locale: "pt_BR", type: "website" },
 };
 
@@ -76,12 +78,44 @@ const LEGAL_LINKS = [
   { href: "/termos-do-assinante", label: "Termos do assinante" },
 ];
 
+/**
+ * Dados estruturados (schema.org) para a busca: o que é o Nutrindo, para quem e quanto custa. Só dados
+ * fixos do código; o "<" vira \u003c para o JSON nunca fechar a tag script.
+ */
+function structuredData(): string {
+  const url = siteUrl().toString();
+  const data = {
+    "@context": "https://schema.org",
+    "@graph": [
+      { "@type": "Organization", name: "Nutrindo", url, email: SELLER.email, logo: new URL("/icon.svg", url).toString() },
+      {
+        "@type": "WebApplication",
+        name: "Nutrindo",
+        url,
+        description: DESCRIPTION,
+        applicationCategory: "HealthApplication",
+        operatingSystem: "Web",
+        inLanguage: "pt-BR",
+        audience: { "@type": "Audience", audienceType: "Nutricionistas" },
+        offers: PLANS.map((plan) => ({
+          "@type": "Offer",
+          name: `Faixa ${plan.name}, até ${plan.maxPatients} pacientes`,
+          price: plan.monthlyPrice.toFixed(2),
+          priceCurrency: "BRL",
+        })),
+      },
+    ],
+  };
+  return JSON.stringify(data).replace(/</g, "\\u003c");
+}
+
 /** Landing pública. Quem já entrou nem chega aqui: o proxy leva para a sua área. */
 export default function Home() {
   const freePatients = getPlan("inicial").maxPatients;
   const firstPaid = PLANS.find((p) => p.monthlyPrice > 0);
   return (
     <div className="flex min-h-dvh flex-col">
+      <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: structuredData() }} />
       <SkipLink />
       <header className="border-b border-border bg-surface">
         <div className={`${CONTAINER} flex h-16 items-center justify-between gap-4`}>

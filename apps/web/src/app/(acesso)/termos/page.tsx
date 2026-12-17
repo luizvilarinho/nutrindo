@@ -4,7 +4,7 @@ import { TermText } from "@/components/domain/term-text";
 import { AuthShell } from "@/components/shell/auth-shell";
 import { TERM_TITLES } from "@/lib/terms";
 
-export const metadata: Metadata = { title: "Termos de uso" };
+export const metadata: Metadata = { title: "Termos de uso", alternates: { canonical: "/termos" } };
 
 /** Página pública: os termos aceitos no Nutrindo (LGPD e TCLE), da fonte única `lib/terms`. */
 export default function Page() {

@@ -4,7 +4,7 @@ import { TermBody } from "@/components/domain/term-text";
 import { AuthShell } from "@/components/shell/auth-shell";
 import { SUBSCRIBER_TERMS_VERSION_LABEL, subscriberTermSections } from "@/lib/subscriber-terms";
 
-export const metadata: Metadata = { title: "Termos do assinante" };
+export const metadata: Metadata = { title: "Termos do assinante", alternates: { canonical: "/termos-do-assinante" } };
 
 /** Página pública: o contrato da assinatura do nutricionista, da fonte única `lib/subscriber-terms`. */
 export default function Page() {
