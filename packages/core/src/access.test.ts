@@ -42,6 +42,14 @@ describe("resolveNextPath", () => {
     expect(resolveNextPath("/pacientesx", ["nutritionist"])).toBeNull();
   });
 
+  it("recusa caminho com . ou .. (também codificados) depois do prefixo", () => {
+    expect(resolveNextPath("/inicio/..//exemplo.com", ["nutritionist"])).toBeNull();
+    expect(resolveNextPath("/p/%2e%2e/%2E%2E//exemplo.com", ["patient"])).toBeNull();
+    expect(resolveNextPath("/p/./hoje", ["patient"])).toBeNull();
+    expect(resolveNextPath("/convite/..", [])).toBeNull();
+    expect(resolveNextPath("/inicio/.\t.//exemplo.com", ["nutritionist"])).toBeNull();
+  });
+
   it("aceita caminho interno da área", () => {
     expect(resolveNextPath("/pacientes/abc?aba=planos", ["nutritionist"])).toBe("/pacientes/abc?aba=planos");
     expect(resolveNextPath("/p/hoje", ["patient"])).toBe("/p/hoje");

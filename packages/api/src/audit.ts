@@ -11,7 +11,8 @@ export type AuditAction =
   | "patient.reactivated"
   | "consent.granted"
   | "export.downloaded"
-  | "import.completed";
+  | "import.completed"
+  | "billing.card_attempt";
 
 /** Só ids, contagens e enums. Nunca dado clínico, nome ou e-mail. */
 export type AuditMetadata = Record<string, string | number | boolean | null>;

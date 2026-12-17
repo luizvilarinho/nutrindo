@@ -53,8 +53,12 @@ export const AREA_PREFIXES: Record<AppArea, string[]> = {
  */
 export function resolveNextPath(next: string | null | undefined, areas: AppArea[]): string | null {
   if (!next || !next.startsWith("/") || next.startsWith("//") || next.includes("\\")) return null;
+  // O navegador remove tab e quebra de linha do endereço: ".\t." viraria ".." depois da conferência.
+  if (/[\u0000-\u001f\u007f]/.test(next)) return null;
   if (/^\/[^/?#]*:/.test(next)) return null;
   const path = next.split(/[?#]/)[0] ?? "";
+  // "." e ".." (também codificados, como %2e%2e) mudam o caminho depois da conferência do prefixo.
+  if (path.split("/").some((segment) => /^(\.|%2e){1,2}$/i.test(segment))) return null;
   if (/^\/convite\/[^/]+$/.test(path)) return next;
   const ok = areas.some((area) => AREA_PREFIXES[area].some((prefix) => path === prefix || path.startsWith(`${prefix}/`)));
   return ok ? next : null;
