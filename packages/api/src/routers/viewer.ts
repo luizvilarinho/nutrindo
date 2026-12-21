@@ -1,8 +1,9 @@
-import { crnSchema, phoneSchema, TERMS_VERSION } from "@nutrindo/core";
+import { acquisitionOriginInputSchema, crnSchema, originLabel, parseOrigin, phoneSchema, TERMS_VERSION } from "@nutrindo/core";
 import { schema } from "@nutrindo/db";
 import { and, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { audit } from "../audit";
+import { emitConversion } from "../conversion";
 import { loadViewer } from "../load-viewer";
 import { authedProcedure, createTRPCRouter } from "../trpc";
 
@@ -16,6 +17,8 @@ const onboardingInputSchema = z
     phone: phoneSchema.optional(),
     crnRegion: crnSchema.shape.crnRegion.optional(),
     crnNumber: crnSchema.shape.crnNumber.optional(),
+    /** UTMs guardadas no navegador (só nutricionista grava). Inválida: ignorada, sem barrar o cadastro. */
+    origin: acquisitionOriginInputSchema.nullish().catch(null),
   })
   .superRefine((v, ctx) => {
     if (v.area !== "nutritionist") return;
@@ -27,16 +30,22 @@ const onboardingInputSchema = z
 export const viewerRouter = createTRPCRouter({
   me: authedProcedure.query(({ ctx }) => ctx.viewer),
 
-  /** Primeira entrada: perfil, aceite LGPD do cadastro e, se nutricionista, a linha com o CRN. Idempotente. */
+  /**
+   * Primeira entrada: perfil, aceite LGPD do cadastro e, se nutricionista, a linha com o CRN e a origem do
+   * cadastro (UTMs). Idempotente: o evento `cadastro_confirmado` sai só quando o perfil de nutricionista é criado.
+   */
   completeOnboarding: authedProcedure.input(onboardingInputSchema).mutation(async ({ ctx, input }) => {
     const userId = ctx.user.id;
     const phone = input.phone ?? null;
+    // Paciente entra por convite e não ganha origem.
+    const origin = input.area === "nutritionist" ? parseOrigin(input.origin, new Date()) : null;
 
-    await ctx.db.transaction(async (tx) => {
-      await tx
+    const created = await ctx.db.transaction(async (tx) => {
+      const [profile] = await tx
         .insert(profiles)
         .values({ id: userId, fullName: input.fullName, phone, defaultArea: input.area, onboardedAt: new Date() })
-        .onConflictDoNothing();
+        .onConflictDoNothing()
+        .returning({ id: profiles.id });
 
       const [lgpd] = await tx
         .select({ id: consents.id })
@@ -62,11 +71,25 @@ export const viewerRouter = createTRPCRouter({
       if (input.area === "nutritionist") {
         await tx
           .insert(nutritionists)
-          .values({ userId, crnRegion: input.crnRegion, crnNumber: input.crnNumber, contactPhone: phone })
+          .values({
+            userId,
+            crnRegion: input.crnRegion,
+            crnNumber: input.crnNumber,
+            contactPhone: phone,
+            utmSource: origin?.source ?? null,
+            utmMedium: origin?.medium ?? null,
+            utmCampaign: origin?.campaign ?? null,
+            utmContent: origin?.content ?? null,
+            utmCapturedAt: origin?.capturedAt ?? null,
+          })
           .onConflictDoNothing();
       }
+      return Boolean(profile);
     });
 
+    if (created && input.area === "nutritionist") {
+      await emitConversion(ctx.conversions, { name: "cadastro_confirmado", props: { origem: originLabel(origin?.source) } });
+    }
     return loadViewer(ctx.db, ctx.user);
   }),
 });

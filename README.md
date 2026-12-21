@@ -162,6 +162,40 @@ Cobrança real só depois de aprovada: troque `MP_ACCESS_TOKEN`, `NEXT_PUBLIC_MP
 
 Limitações conhecidas: quem cancela e assina de novo dentro do período pago começa a pagar na hora, e as duas cobranças se sobrepõem até o fim do período antigo. Um pagamento de cartão que fica em análise, ou um Pix pago, que só é aprovado depois de a troca expirar não libera a faixa e precisa de estorno manual. Cartão que exige confirmação do banco (3DS) é recusado na diferença; a pessoa usa outro cartão ou Pix. Uma assinatura autorizada ou uma order aprovada no Mercado Pago com referência do Nutrindo, mas sem registro no banco (criação que estourou o tempo ou gravação desfeita), aparece no log como `... sem registro no Nutrindo` (ou `sem troca no Nutrindo`): cancele e estorne no painel.
 
+## Eventos de conversão e origem dos cadastros
+
+O funil de aquisição é medido de duas formas, sem custo de plano: eventos personalizados no Vercel Web Analytics (incluídos no Pro, até 2 propriedades por evento) e a origem de cada nutricionista gravada no banco, que é a fonte de verdade.
+
+**Eventos** (lista fechada em `packages/core/src/conversion.ts`; só `apps/web/src/lib/analytics/conversion.ts`, no navegador, e `apps/web/src/server/vercel-event.ts`, no servidor, por meio de `apps/web/src/server/conversion.ts`, chamam o `track`):
+
+| Evento | Quando | Onde | Propriedades |
+|---|---|---|---|
+| `cta_clicado` | clique em "Comece grátis" ou "Criar minha conta" na landing | navegador | `posicao` (`topo`, `final`), `origem` |
+| `cadastro_enviado` | cadastro de nutricionista por e-mail enviado sem erro (e-mail já cadastrado não conta) | navegador | `origem` |
+| `cadastro_confirmado` | primeira entrada da nutricionista, quando o onboarding cria a conta (e-mail ou Google) | servidor | `origem` |
+| `ativacao` | 1º paciente da nutricionista (manual ou importação) ou 1º plano publicado | servidor | `tipo` (`paciente`, `plano`), `origem` |
+| `checkout_aberto` | abertura da tela de pagamento de uma faixa | navegador | `faixa` |
+| `assinatura_paga` | 1ª cobrança aprovada da assinatura (pendente → ativa); quem cancela e assina de novo conta outra vez | servidor | `faixa`, `origem` |
+| `faixa_alterada` | subida paga aplicada ou troca agendada que passou a valer (inclui descida) | servidor | `faixa` (a nova) |
+
+`origem` é o `utm_source` normalizado ou `direto`. Paciente entra por convite e não gera evento de cadastro (fica fora do funil de aquisição). Nenhum evento leva e-mail, nome, id ou dado de saúde, nem nas propriedades nem na página: os eventos do servidor vão com a raiz do site como página, sem a URL da requisição (que traria a query string do tRPC ou o id do Mercado Pago no webhook). Os eventos do servidor saem só quando a mudança é gravada no banco (webhook repetido ou fora de ordem não dispara de novo; renovação mensal não é conversão) e só no deploy de produção (`VERCEL_ENV=production`): local e prévias não mandam nada. No navegador, o `next dev` só registra no console e o build local não tem o script da Vercel. Falha no envio (adblock, rede, Vercel) nunca quebra o cadastro, o pagamento nem o webhook.
+
+**Onde ver:** no projeto da Vercel, Analytics, com o ambiente em Production; a seção Events lista os eventos, e clicar num deles mostra a divisão por propriedade (por exemplo `ativacao` por `origem`). As visitas de página continuam sem a query string (o `beforeSend` em `apps/web/src/components/analytics.tsx` remove), então as UTMs aparecem só na propriedade `origem` dos eventos e no banco.
+
+**Origem no banco:** as páginas públicas (landing, cadastro, entrada e páginas legais) leem `utm_source`, `utm_medium`, `utm_campaign` e `utm_content` da URL, normalizam (minúsculas, sem acento, só `[a-z0-9_-]`, até 64 caracteres; sem `utm_source` válido nada é guardado) e guardam no `localStorage` (`nutrindo:origem`) por 30 dias; vale a última origem não vazia. No cadastro por e-mail a origem vai junto no `user_metadata`, porque o link de confirmação pode abrir em outro navegador (o do Instagram, por exemplo). O onboarding (`/continuar` ou `/boas-vindas`, no Google) grava a origem em `nutritionists.utm_source`, `utm_medium`, `utm_campaign`, `utm_content` e `utm_captured_at` (migration `0012`). Nutricionistas anteriores ficam com a origem vazia e contam como `direto`.
+
+**Antes do deploy:** aplique a migration `0012_nutritionists_origin` no banco de produção (`pnpm db:migrate` com o `DIRECT_URL` de produção e `?sslmode=require`). Ela só acrescenta colunas que aceitam nulo: o código anterior continua funcionando com ela.
+
+**Anúncios no Meta:** no Gerenciador de Anúncios, em cada anúncio, campo "Parâmetros de URL" (seção Rastreamento), use:
+
+```
+utm_source=instagram&utm_medium=paid_social&utm_campaign={{campaign.name}}&utm_content={{ad.name}}
+```
+
+O destino é `https://nutrindo.app.br/`. Os nomes da campanha e do anúncio viram texto normalizado (`Campanha Dezembro` → `campanha_dezembro`). Se o anúncio também rodar no Facebook, troque `utm_source=instagram` por `utm_source={{site_source_name}}` (`ig`, `fb`, `msg`, `an`).
+
+**Consultas do funil:** `packages/db/queries/funil.sql`. Cole no SQL Editor do Supabase e edite só o bloco `params` do início: o período e as contas de teste a excluir (lista de e-mails e de domínios). Uma linha por origem e campanha, mais o total: cadastros, confirmações, com 1º paciente, com 1º plano publicado, com paciente que abriu o plano (`plan_reads`), assinantes, trocas de faixa e a taxa entre os passos. As contas entram pela data de criação no período (coorte) e cada passo conta até hoje. Os números não batem um a um com os eventos da Vercel: "assinantes" conta nutricionistas (o evento `assinatura_paga` conta assinaturas) e "trocas de faixa" conta só as subidas pagas aplicadas (o evento `faixa_alterada` também conta a troca agendada que passou a valer).
+
 ## Scripts
 
 | Comando | O que faz |
@@ -170,7 +204,7 @@ Limitações conhecidas: quem cancela e assina de novo dentro do período pago c
 | `pnpm build` | Build de produção |
 | `pnpm typecheck` | Checagem de tipos em todos os pacotes |
 | `pnpm lint` | ESLint |
-| `pnpm test` | Testes (Vitest) |
+| `pnpm test` | Testes (Vitest nos pacotes; no `apps/web`, o executor do Node) |
 | `pnpm db:generate` | Gera migration a partir de `packages/db/src/schema.ts` |
 | `pnpm db:migrate` | Aplica migrations no banco (usa `DIRECT_URL`) |
 | `pnpm db:studio` | Abre o Drizzle Studio |

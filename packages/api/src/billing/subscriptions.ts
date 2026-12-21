@@ -13,6 +13,7 @@ import {
 import { schema, type Database, type NewSubscriptionRow, type PlanChangeRow, type SubscriptionRow } from "@nutrindo/db";
 import { and, eq, gt, inArray, lte, or, sql } from "drizzle-orm";
 import { z } from "zod";
+import { emitConversion, nutritionistOrigin, type ConversionTracker } from "../conversion";
 import type { DbExecutor } from "../db";
 import { BillingGatewayError, type BillingGateway, type MpPreapproval } from "./gateway";
 
@@ -24,9 +25,13 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const OPEN_STATUSES = ["pending", "active"] as const;
 const uuid = z.uuid();
 
-/** Trava a linha do nutricionista até o fim da transação: serializa as ações da assinatura e a checagem de limite. */
+/**
+ * Trava a linha do nutricionista até o fim da transação: serializa as ações da assinatura e a checagem de limite.
+ * `NO KEY UPDATE`: as travas continuam se excluindo, mas inserções com chave estrangeira para a nutricionista
+ * (planos, convites, alimentos) não ficam esperando.
+ */
 export async function lockNutritionist(tx: DbExecutor, nutritionistId: string): Promise<void> {
-  await tx.select({ id: nutritionists.userId }).from(nutritionists).where(eq(nutritionists.userId, nutritionistId)).for("update");
+  await tx.select({ id: nutritionists.userId }).from(nutritionists).where(eq(nutritionists.userId, nutritionistId)).for("no key update");
 }
 
 /** Assinatura aberta (pendente ou ativa) e as que contam para a faixa (abertas e canceladas ainda no período pago). */
@@ -142,16 +147,45 @@ function changedOnly(row: SubscriptionRow, patch: SubscriptionPatch): Subscripti
   return Object.fromEntries(Object.entries(patch).filter(([k, v]) => !sameValue(row[k as keyof SubscriptionRow], v)));
 }
 
+/**
+ * Eventos de conversão de uma mudança já gravada: a 1ª ativação paga (pendente → ativa) e a troca de faixa
+ * agendada que passou a valer. Renovação não muda nenhum dos dois e não dispara nada; evento repetido do
+ * Mercado Pago chega com o patch vazio.
+ */
+async function emitSubscriptionConversions(
+  db: DbExecutor,
+  conversions: ConversionTracker | null | undefined,
+  row: SubscriptionRow,
+  patch: SubscriptionPatch,
+): Promise<void> {
+  if (row.status === "pending" && patch.status === "active") {
+    const faixa = patch.planId ?? row.planId;
+    await emitConversion(conversions, async () => ({
+      name: "assinatura_paga",
+      props: { faixa, origem: await nutritionistOrigin(db, row.nutritionistId) },
+    }));
+  } else if (row.status === "active" && patch.planId && patch.planId !== row.planId) {
+    await emitConversion(conversions, { name: "faixa_alterada", props: { faixa: patch.planId } });
+  }
+}
+
 /** `refused`: pagamento da diferença que não libera a subida (veja `plan-changes.ts`). */
 export type ReconcileResult = "updated" | "unchanged" | "unknown" | "refused";
 
 /**
  * Consulta a assinatura no Mercado Pago e grava o estado. Chamada pelo webhook e pela leitura com
- * contratação pendente. `unknown`: assinatura de outra integração da conta (não é erro).
+ * contratação pendente. `unknown`: assinatura de outra integração da conta (não é erro). Os eventos de
+ * conversão saem depois do commit, só para a transição gravada aqui.
  */
-export async function reconcilePreapproval(db: Database, gateway: BillingGateway, mpPreapprovalId: string, now: Date): Promise<ReconcileResult> {
+export async function reconcilePreapproval(
+  db: Database,
+  gateway: BillingGateway,
+  mpPreapprovalId: string,
+  now: Date,
+  conversions?: ConversionTracker | null,
+): Promise<ReconcileResult> {
   const mp = await gateway.getPreapproval(mpPreapprovalId);
-  return db.transaction(async (tx) => {
+  const { result, change } = await db.transaction(async (tx) => {
     const [row] = await tx.select().from(subscriptions).where(eq(subscriptions.mpPreapprovalId, mpPreapprovalId)).limit(1).for("update");
     if (!row) {
       // Autorizada com referência no formato do Nutrindo, sem linha no banco (criação que estourou o tempo ou gravação desfeita).
@@ -160,38 +194,48 @@ export async function reconcilePreapproval(db: Database, gateway: BillingGateway
           `Assinatura ${mp.id} autorizada no Mercado Pago (referência ${mp.externalReference}) sem registro no Nutrindo. Confira, cancele e estorne no painel do Mercado Pago.`,
         );
       }
-      return "unknown";
+      return { result: "unknown" as const, change: null };
     }
     const patch = changedOnly(row, applyPreapproval(row, mp, now));
-    if (Object.keys(patch).length === 0) return "unchanged";
+    if (Object.keys(patch).length === 0) return { result: "unchanged" as const, change: null };
     await tx.update(subscriptions).set(patch).where(eq(subscriptions.id, row.id));
-    return "updated";
+    return { result: "updated" as const, change: { row, patch } };
   });
+  if (change) await emitSubscriptionConversions(db, conversions, change.row, change.patch);
+  return result;
 }
 
 /**
  * Fatura cobrada ou recusada: marca ou limpa o atraso e depois reconcilia a assinatura dela. Uma recusa
  * de um ciclo já pago depois (notificação velha, repetida ou fora de ordem) não marca atraso.
  */
-export async function reconcileInvoice(db: Database, gateway: BillingGateway, invoiceId: string, now: Date): Promise<ReconcileResult> {
+export async function reconcileInvoice(
+  db: Database,
+  gateway: BillingGateway,
+  invoiceId: string,
+  now: Date,
+  conversions?: ConversionTracker | null,
+): Promise<ReconcileResult> {
   const invoice = await gateway.getInvoice(invoiceId);
   let staleRejection = false;
   if (invoice.paymentStatus === "rejected") {
     const mp = await gateway.getPreapproval(invoice.preapprovalId);
     staleRejection = Boolean(mp.lastChargedDate && invoice.debitDate && mp.lastChargedDate >= invoice.debitDate);
   }
-  const invoiceChanged = await db.transaction(async (tx) => {
+  const change = await db.transaction(async (tx) => {
     const [row] = await tx.select().from(subscriptions).where(eq(subscriptions.mpPreapprovalId, invoice.preapprovalId)).limit(1).for("update");
-    if (!row || row.status === "canceled") return false;
+    if (!row || row.status === "canceled") return null;
     let patch: SubscriptionPatch = {};
     if (invoice.paymentStatus === "approved") patch = { overdueSince: null, ...(row.status === "pending" ? { status: "active" as const } : {}) };
     else if (invoice.paymentStatus === "rejected" && !staleRejection) patch = { overdueSince: row.overdueSince ?? now };
     patch = changedOnly(row, patch);
-    if (Object.keys(patch).length === 0) return false;
+    if (Object.keys(patch).length === 0) return null;
     await tx.update(subscriptions).set(patch).where(eq(subscriptions.id, row.id));
-    return true;
+    return { row, patch };
   });
-  const result = await reconcilePreapproval(db, gateway, invoice.preapprovalId, now);
+  const invoiceChanged = change !== null;
+  if (change) await emitSubscriptionConversions(db, conversions, change.row, change.patch);
+  const result = await reconcilePreapproval(db, gateway, invoice.preapprovalId, now, conversions);
   return invoiceChanged && result !== "unknown" ? "updated" : result;
 }
 

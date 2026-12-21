@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Inter, Newsreader } from "next/font/google";
 import { WebAnalytics } from "@/components/analytics";
+import { OriginCapture } from "@/components/origin-capture";
 import { siteUrl } from "@/lib/site";
 import { TRPCReactProvider } from "@/trpc/client";
 import "./globals.css";
@@ -30,6 +31,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       <body className="min-h-dvh bg-bg font-sans text-text antialiased">
         <TRPCReactProvider>{children}</TRPCReactProvider>
         <WebAnalytics />
+        <OriginCapture />
       </body>
     </html>
   );

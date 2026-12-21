@@ -104,6 +104,9 @@ export function termSections(kind: ConsentKind, nutritionist: Nutritionist | nul
         {
           text: "Com ninguém além de quem acompanha você. Fornecedores de infraestrutura (hospedagem e envio de e-mail) processam os dados só para o Nutrindo funcionar, com obrigação de sigilo. Também podemos fornecer dados quando a lei ou uma autoridade exigir.",
         },
+        {
+          text: "Para medir o uso do site, o Vercel Web Analytics recebe as páginas visitadas e mostra só números agregados, sem cookies e sem nenhum dado de saúde. O endereço IP e o navegador chegam a esse fornecedor, que não os guarda.",
+        },
       ],
     },
     {

@@ -1,12 +1,13 @@
 "use client";
 
-import { resolveNextPath, type AppArea, type Viewer } from "@nutrindo/core";
+import { acquisitionOriginInputSchema, resolveNextPath, type AppArea, type Viewer } from "@nutrindo/core";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef } from "react";
 import { z } from "zod";
 import { ErrorState } from "@/components/ui/error-state";
 import { useCompleteOnboarding, useViewer } from "@/lib/api/viewer";
 import { isUnauthorized } from "@/lib/api/errors";
+import { storedOrigin } from "@/lib/analytics/origin";
 import { rememberNext, takeRememberedNext } from "@/lib/auth/next-path";
 import { createClient } from "@/lib/supabase/client";
 import { AuthSkeleton } from "./auth-skeleton";
@@ -22,6 +23,8 @@ const signupMetadataSchema = z.object({
     phone: z.string().optional(),
     crnRegion: z.number().optional(),
     crnNumber: z.string().optional(),
+    /** UTMs guardadas no navegador do cadastro; malformada é ignorada. */
+    origin: acquisitionOriginInputSchema.nullish().catch(null),
   }),
 });
 
@@ -63,7 +66,8 @@ export function ContinueFlow() {
       if (!meta.success) return toWelcome();
       const { full_name, signup } = meta.data;
       try {
-        goTo(await completeOnboarding({ ...signup, fullName: full_name }));
+        // Vale a origem deste navegador (a mais recente); sem ela, a do navegador em que a conta foi criada.
+        goTo(await completeOnboarding({ ...signup, fullName: full_name, origin: storedOrigin() ?? signup.origin ?? null }));
       } catch {
         toWelcome();
       }

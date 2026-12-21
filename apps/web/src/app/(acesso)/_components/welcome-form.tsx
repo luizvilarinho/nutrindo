@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Field, Input, RadioGroup, Select } from "@/components/ui/input";
 import { errorMessage } from "@/lib/api/errors";
 import { useCompleteOnboarding, useViewer } from "@/lib/api/viewer";
+import { storedOrigin } from "@/lib/analytics/origin";
 import { rememberedSignupArea, rememberSignupArea } from "@/lib/auth/next-path";
 import { createClient } from "@/lib/supabase/client";
 import { AuthSkeleton } from "./auth-skeleton";
@@ -80,7 +81,7 @@ export function WelcomeForm() {
         area,
         fullName: base.name,
         termsVersion: TERMS_VERSION,
-        ...(extra ? { phone: extra.phone, crnRegion: extra.crnRegion, crnNumber: extra.crnNumber } : {}),
+        ...(extra ? { phone: extra.phone, crnRegion: extra.crnRegion, crnNumber: extra.crnNumber, origin: storedOrigin() } : {}),
       },
       {
         onSuccess: () => {

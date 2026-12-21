@@ -2,7 +2,7 @@ import { TERMS_VERSION } from "@nutrindo/core";
 import { schema } from "@nutrindo/db";
 import { TRPCError } from "@trpc/server";
 import { eq } from "drizzle-orm";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import {
   callerFor,
   closeTestDb,
@@ -13,6 +13,7 @@ import {
   createUser,
   hasDb,
   linkPatient,
+  recordConversions,
   withRollback,
 } from "../test/harness";
 
@@ -96,6 +97,72 @@ describe.skipIf(!hasDb)("viewer", () => {
       expect(nutris).toHaveLength(1);
       expect(consents).toHaveLength(1);
       expect(events).toHaveLength(1);
+    }));
+
+  it("onboarding de nutricionista grava a origem normalizada e dispara cadastro_confirmado uma vez", () =>
+    withRollback(async (tx) => {
+      const user = await createUser(tx);
+      const conversions = recordConversions();
+      const caller = callerFor(tx, user, { conversions: conversions.track });
+      const capturedAt = new Date(Date.now() - 2 * 86_400_000).toISOString();
+      const origin = { source: "Instagram", medium: "paid_social", campaign: "Dezembro Nutri", content: null, capturedAt };
+      await caller.viewer.completeOnboarding({ ...NUTRI_INPUT, origin });
+      await caller.viewer.completeOnboarding({ ...NUTRI_INPUT, origin: { ...origin, source: "google" } });
+
+      const [nutri] = await tx.select().from(schema.nutritionists).where(eq(schema.nutritionists.userId, user.id));
+      expect(nutri).toMatchObject({
+        utmSource: "instagram",
+        utmMedium: "paid_social",
+        utmCampaign: "dezembro_nutri",
+        utmContent: null,
+        utmCapturedAt: new Date(capturedAt),
+      });
+      expect(conversions.events).toEqual([{ name: "cadastro_confirmado", props: { origem: "instagram" } }]);
+    }));
+
+  it("origem inválida ou vencida não barra o onboarding e conta como direto", () =>
+    withRollback(async (tx) => {
+      const user = await createUser(tx);
+      const conversions = recordConversions();
+      const expired = { source: "instagram", capturedAt: new Date(Date.now() - 40 * 86_400_000).toISOString() };
+      await callerFor(tx, user, { conversions: conversions.track }).viewer.completeOnboarding({ ...NUTRI_INPUT, origin: expired });
+      const [nutri] = await tx.select().from(schema.nutritionists).where(eq(schema.nutritionists.userId, user.id));
+      expect(nutri).toMatchObject({ utmSource: null, utmCampaign: null, utmCapturedAt: null });
+      expect(conversions.events).toEqual([{ name: "cadastro_confirmado", props: { origem: "direto" } }]);
+
+      const other = await createUser(tx);
+      const viewer = await callerFor(tx, other).viewer.completeOnboarding({
+        ...NUTRI_INPUT,
+        origin: { source: 123, capturedAt: "ontem" } as unknown as typeof expired,
+      });
+      expect(viewer.nutritionist).not.toBeNull();
+    }));
+
+  it("paciente não ganha origem nem evento de cadastro", () =>
+    withRollback(async (tx) => {
+      const user = await createUser(tx);
+      const conversions = recordConversions();
+      await callerFor(tx, user, { conversions: conversions.track }).viewer.completeOnboarding({
+        area: "patient",
+        fullName: "Marina Lopes",
+        termsVersion: TERMS_VERSION,
+        origin: { source: "instagram", capturedAt: new Date().toISOString() },
+      });
+      expect(conversions.events).toEqual([]);
+    }));
+
+  it("falha no envio do evento não quebra o onboarding", () =>
+    withRollback(async (tx) => {
+      const user = await createUser(tx);
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const viewer = await callerFor(tx, user, {
+        conversions: async () => {
+          throw new Error("rede");
+        },
+      }).viewer.completeOnboarding(NUTRI_INPUT);
+      expect(viewer.nutritionist).not.toBeNull();
+      expect(warn).toHaveBeenCalledWith("Evento de conversão não enviado (Error).");
+      warn.mockRestore();
     }));
 
   it("versão de termo errada responde BAD_REQUEST", () =>

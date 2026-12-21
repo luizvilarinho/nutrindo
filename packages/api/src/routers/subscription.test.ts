@@ -16,6 +16,7 @@ import {
   createUser,
   hasDb,
   linkPatient,
+  recordConversions,
   withRollback,
 } from "../test/harness";
 import type { AuthUser } from "../trpc";
@@ -209,6 +210,27 @@ describe.skipIf(!hasDb)("subscription", () => {
       const next = new Date(Date.now() + 30 * DAY);
       Object.assign(fake.preapprovals.get("pre-1")!, { status: "authorized", chargedQuantity: 1, nextPaymentDate: next });
       expect(await caller.subscription.get()).toMatchObject({ planId: "essencial", status: "active", method: "cartao", pending: null });
+    }));
+
+  it("eventos: a ativação vista na leitura dispara assinatura_paga uma vez; a subida no cartão dispara faixa_alterada", () =>
+    withRollback(async (tx) => {
+      const nutri = await createNutritionist(tx);
+      const fake = createFakeBilling();
+      const { events, track } = recordConversions();
+      const caller = callerFor(tx, nutri, { billing: fake.gateway, conversions: track });
+      await caller.subscription.startCheckout({ planId: "essencial", cardToken: "tok-1" });
+      expect(events).toEqual([]);
+      Object.assign(fake.preapprovals.get("pre-1")!, { status: "authorized", chargedQuantity: 1, nextPaymentDate: new Date(Date.now() + 30 * DAY) });
+      await caller.subscription.get();
+      await caller.subscription.get();
+      expect(events).toEqual([{ name: "assinatura_paga", props: { faixa: "essencial", origem: "direto" } }]);
+
+      await caller.subscription.upgrade({ planId: "profissional", payment: { method: "card", card: card("tok-2") } });
+      await caller.subscription.get();
+      expect(events).toEqual([
+        { name: "assinatura_paga", props: { faixa: "essencial", origem: "direto" } },
+        { name: "faixa_alterada", props: { faixa: "profissional" } },
+      ]);
     }));
 
   it("regularize troca o cartão da assinatura em atraso; sem atraso ou com cartão recusado, BAD_REQUEST", () =>

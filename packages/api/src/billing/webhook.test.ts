@@ -3,7 +3,8 @@ import { schema, type Database } from "@nutrindo/db";
 import { eq } from "drizzle-orm";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { createFakeBilling } from "../test/fake-billing";
-import { closeTestDb, createNutritionist, createSubscription, hasDb, withRollback } from "../test/harness";
+import type { ConversionTracker } from "../conversion";
+import { closeTestDb, createNutritionist, createSubscription, hasDb, recordConversions, withRollback } from "../test/harness";
 import { handleMercadoPagoWebhook, verifyMercadoPagoSignature } from "./webhook";
 
 const SECRET = "segredo-teste";
@@ -38,7 +39,13 @@ describe("x-signature do Mercado Pago", () => {
 describe.skipIf(!hasDb)("webhook do Mercado Pago", () => {
   afterAll(closeTestDb);
 
-  function deliver(db: Database, fake: ReturnType<typeof createFakeBilling> | null, dataId: string, type: string, opts: { secret?: string; xSignature?: string } = {}) {
+  function deliver(
+    db: Database,
+    fake: ReturnType<typeof createFakeBilling> | null,
+    dataId: string,
+    type: string,
+    opts: { secret?: string; xSignature?: string; conversions?: ConversionTracker } = {},
+  ) {
     return handleMercadoPagoWebhook({
       db,
       gateway: fake?.gateway ?? null,
@@ -48,6 +55,7 @@ describe.skipIf(!hasDb)("webhook do Mercado Pago", () => {
       dataId,
       type,
       now: new Date(),
+      conversions: opts.conversions,
     });
   }
 
@@ -189,6 +197,84 @@ describe.skipIf(!hasDb)("webhook do Mercado Pago", () => {
       expect(await deliver(tx, fake, order.id, "order")).toEqual({ status: 200, result: "unchanged" });
       expect(await deliver(tx, fake, "123456", "payment")).toEqual({ status: 200, result: "ignored" });
     }));
+
+  describe("eventos de conversão", () => {
+    it("assinatura_paga sai uma vez na 1ª ativação, pela fatura ou pela assinatura, com a origem; repetido e renovação não", () =>
+      withRollback(async (tx) => {
+        const nutri = await createNutritionist(tx);
+        await tx.update(schema.nutritionists).set({ utmSource: "instagram" }).where(eq(schema.nutritionists.userId, nutri.id));
+        const row = await createSubscription(tx, nutri.id, { status: "pending", planId: "profissional" });
+        const fake = createFakeBilling();
+        fake.put(row.mpPreapprovalId, { status: "authorized", chargedQuantity: 0 });
+        fake.invoices.set("inv-1", { id: "inv-1", preapprovalId: row.mpPreapprovalId, paymentStatus: "approved", debitDate: new Date() });
+        const { events, track } = recordConversions();
+        // Fora de ordem: a fatura aprovada chega antes; depois a assinatura e as duas de novo.
+        await deliver(tx, fake, "inv-1", "subscription_authorized_payment", { conversions: track });
+        fake.put(row.mpPreapprovalId, { status: "authorized", chargedQuantity: 1 });
+        await deliver(tx, fake, row.mpPreapprovalId, "subscription_preapproval", { conversions: track });
+        await deliver(tx, fake, "inv-1", "subscription_authorized_payment", { conversions: track });
+        await deliver(tx, fake, row.mpPreapprovalId, "subscription_preapproval", { conversions: track });
+        // Renovação: outra fatura aprovada da assinatura já ativa.
+        fake.invoices.set("inv-2", { id: "inv-2", preapprovalId: row.mpPreapprovalId, paymentStatus: "approved", debitDate: new Date() });
+        await deliver(tx, fake, "inv-2", "subscription_authorized_payment", { conversions: track });
+        expect((await rowOf(tx, row.id)).status).toBe("active");
+        expect(events).toEqual([{ name: "assinatura_paga", props: { faixa: "profissional", origem: "instagram" } }]);
+      }));
+
+    it("faixa_alterada sai uma vez quando a order da subida é aplicada e quando a troca agendada passa a valer", () =>
+      withRollback(async (tx) => {
+        const nutri = await createNutritionist(tx);
+        const row = await createSubscription(tx, nutri.id);
+        const fake = createFakeBilling();
+        fake.put(row.mpPreapprovalId, { nextPaymentDate: row.nextPaymentDate });
+        const changeId = randomUUID();
+        await tx.insert(schema.planChanges).values({
+          id: changeId,
+          nutritionistId: nutri.id,
+          subscriptionId: row.id,
+          fromPlanId: "essencial",
+          toPlanId: "profissional",
+          amountCents: 2000,
+          cycleEnd: row.nextPaymentDate!,
+          status: "pending",
+          expiresAt: new Date(Date.now() + 3_600_000),
+        });
+        const order = fake.pay(changeId, { amount: 20 });
+        const { events, track } = recordConversions();
+        await deliver(tx, fake, order.id, "order", { conversions: track });
+        await deliver(tx, fake, order.id, "order", { conversions: track });
+        expect(events).toEqual([{ name: "faixa_alterada", props: { faixa: "profissional" } }]);
+
+        // Descida agendada que já venceu: aplicada na reconciliação da assinatura, uma vez.
+        await tx
+          .update(schema.subscriptions)
+          .set({ scheduledPlanId: "essencial", scheduledFrom: new Date(Date.now() - 60_000) })
+          .where(eq(schema.subscriptions.id, row.id));
+        await deliver(tx, fake, row.mpPreapprovalId, "subscription_preapproval", { conversions: track });
+        await deliver(tx, fake, row.mpPreapprovalId, "subscription_preapproval", { conversions: track });
+        expect(events).toEqual([
+          { name: "faixa_alterada", props: { faixa: "profissional" } },
+          { name: "faixa_alterada", props: { faixa: "essencial" } },
+        ]);
+      }));
+
+    it("falha no envio do evento não quebra o webhook", () =>
+      withRollback(async (tx) => {
+        const nutri = await createNutritionist(tx);
+        const row = await createSubscription(tx, nutri.id, { status: "pending" });
+        const fake = createFakeBilling();
+        fake.put(row.mpPreapprovalId, { status: "authorized", chargedQuantity: 1 });
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const res = await deliver(tx, fake, row.mpPreapprovalId, "subscription_preapproval", {
+          conversions: async () => {
+            throw new Error("vercel fora do ar");
+          },
+        });
+        expect(res).toEqual({ status: 200, result: "updated" });
+        expect((await rowOf(tx, row.id)).status).toBe("active");
+        warn.mockRestore();
+      }));
+  });
 
   it("id desconhecido e tipo desconhecido respondem 200 sem mudar nada", () =>
     withRollback(async (tx) => {

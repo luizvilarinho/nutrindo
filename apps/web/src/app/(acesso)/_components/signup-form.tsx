@@ -9,9 +9,11 @@ import { Button } from "@/components/ui/button";
 import { Field, Input, Select } from "@/components/ui/input";
 import { Segmented } from "@/components/ui/segmented";
 import { SELLER } from "@/lib/legal";
+import { trackConversion } from "@/lib/analytics/conversion";
+import { storedOrigin } from "@/lib/analytics/origin";
 import { rememberNext, rememberSignupArea } from "@/lib/auth/next-path";
 import { createClient } from "@/lib/supabase/client";
-import { emailSchema, passwordSchema, passwordsFilled, signUpSchema, TERMS_VERSION } from "@nutrindo/core";
+import { emailSchema, originLabel, passwordSchema, passwordsFilled, signUpSchema, TERMS_VERSION } from "@nutrindo/core";
 import { CheckEmail } from "./check-email";
 import { ConsentCheckbox } from "./consent-checkbox";
 import { focusFirstError, sendErrorMessage, TEXT_LINK, validate, withNext } from "./form-utils";
@@ -136,13 +138,23 @@ export function SignUpForm() {
     }
     const base = patientSignUpSchema.parse(values);
     const extra = isNutritionist ? signUpSchema.parse(values) : null;
+    // A origem (UTMs) vai junto do cadastro: o link de confirmação pode abrir em outro navegador (o e-mail no
+    // celular, ou fora do navegador do Instagram), e o onboarding lê dali quando este navegador não tem.
+    const origin = extra ? storedOrigin() : null;
     const signup = extra
-      ? { area: "nutritionist", phone: extra.phone, crnRegion: extra.crnRegion, crnNumber: extra.crnNumber, termsVersion: TERMS_VERSION }
+      ? {
+          area: "nutritionist",
+          phone: extra.phone,
+          crnRegion: extra.crnRegion,
+          crnNumber: extra.crnNumber,
+          termsVersion: TERMS_VERSION,
+          ...(origin ? { origin } : {}),
+        }
       : { area: "patient", termsVersion: TERMS_VERSION };
 
     setSubmitting(true);
     rememberNext(next);
-    const { error } = await createClient().auth.signUp({
+    const { data, error } = await createClient().auth.signUp({
       email: base.email,
       password: base.password,
       options: {
@@ -160,6 +172,11 @@ export function SignUpForm() {
           : sendErrorMessage(error.code, `Não foi possível criar a conta. Tente de novo e, se continuar, escreva para ${SELLER.email}.`),
       );
       return;
+    }
+    // Só nutricionista (paciente entra por convite e fica fora do funil). E-mail já cadastrado volta sem
+    // identidades e não conta (a tela é a mesma, e nada é revelado a quem preencheu).
+    if (!error && extra && data.user?.identities?.length !== 0) {
+      trackConversion({ name: "cadastro_enviado", props: { origem: originLabel(origin?.source) } });
     }
     // E-mail já cadastrado cai aqui também: o Supabase não revela nem envia nada, e a tela é a mesma (com o aviso fixo).
     setSentTo(base.email);

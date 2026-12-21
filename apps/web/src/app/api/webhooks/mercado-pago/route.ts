@@ -1,6 +1,7 @@
 import { handleMercadoPagoWebhook } from "@nutrindo/api";
 import { getDb } from "@nutrindo/db";
 import type { NextRequest } from "next/server";
+import { serverConversionTracker } from "@/server/conversion";
 import { getBillingGateway } from "@/server/mercado-pago";
 
 /**
@@ -29,6 +30,7 @@ export async function POST(request: NextRequest) {
     dataId,
     type,
     now: new Date(),
+    conversions: serverConversionTracker(request.headers),
   });
   return Response.json({ ok: status === 200 }, { status });
 }

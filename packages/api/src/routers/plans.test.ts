@@ -2,7 +2,7 @@ import type { DraftContent, GoalValues } from "@nutrindo/core";
 import { schema, type Database } from "@nutrindo/db";
 import { and, eq, isNull } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
-import { callerFor, closeTestDb, createNutritionist, createPatient, hasDb, withRollback } from "../test/harness";
+import { callerFor, closeTestDb, createNutritionist, createPatient, createPlan, hasDb, recordConversions, withRollback } from "../test/harness";
 
 const { auditEvents, foods, householdMeasures, plans } = schema;
 
@@ -74,6 +74,39 @@ describe.skipIf(!hasDb)("plans", () => {
       expect(goal.revision).toBe(2);
       expect((await caller.plans.get({ id })).plan.goal).toMatchObject({ kcal: 1800, editedInPlan: true });
       await expect(caller.plans.syncGoal({ id, revision: 1 })).rejects.toMatchObject({ code: "CONFLICT" });
+    }));
+
+  it("ativacao: só o 1º plano publicado da nutricionista dispara, com a origem dela", () =>
+    withRollback(async (tx) => {
+      const { nutri, patient } = await setup(tx);
+      await tx.update(schema.nutritionists).set({ utmSource: "instagram" }).where(eq(schema.nutritionists.userId, nutri.id));
+      const conversions = recordConversions();
+      const caller = callerFor(tx, nutri, { conversions: conversions.track });
+      const { food, measure } = await feijao(tx);
+      const content = doc([{ foodId: food.id, measureId: measure.id, quantity: 1, grams: measure.grams }]);
+      const { id: first } = await caller.plans.create({ patientId: patient.id, source: { kind: "zero" } });
+      await caller.plans.saveDraft({ id: first, revision: 0, title: "Plano 1", content });
+      expect(await caller.plans.publish({ id: first, revision: 1 })).toEqual({ ok: true, id: first });
+      // Publicar de novo o mesmo (já publicado) e um 2º plano, de outro paciente, não disparam.
+      expect(await caller.plans.publish({ id: first, revision: 2 })).toMatchObject({ ok: false });
+      const other = await createPatient(tx, nutri.id, { name: "Bruno" });
+      const { id: second } = await caller.plans.create({ patientId: other.id, source: { kind: "zero" } });
+      await caller.plans.saveDraft({ id: second, revision: 0, title: "Plano 2", content });
+      expect(await caller.plans.publish({ id: second, revision: 1 })).toEqual({ ok: true, id: second });
+      expect(conversions.events).toEqual([{ name: "ativacao", props: { tipo: "plano", origem: "instagram" } }]);
+    }));
+
+  it("ativacao: nutricionista com plano já publicado (mesmo arquivado) não dispara", () =>
+    withRollback(async (tx) => {
+      const { nutri, patient } = await setup(tx);
+      await createPlan(tx, patient, nutri.id, { status: "archived" });
+      const conversions = recordConversions();
+      const caller = callerFor(tx, nutri, { conversions: conversions.track });
+      const { food, measure } = await feijao(tx);
+      const { id } = await caller.plans.create({ patientId: patient.id, source: { kind: "zero" } });
+      await caller.plans.saveDraft({ id, revision: 0, title: "Plano", content: doc([{ foodId: food.id, measureId: measure.id, quantity: 1, grams: measure.grams }]) });
+      expect(await caller.plans.publish({ id, revision: 1 })).toEqual({ ok: true, id });
+      expect(conversions.events).toEqual([]);
     }));
 
   it("alimento ou medida fora do catálogo da nutricionista no rascunho → BAD_REQUEST", () =>

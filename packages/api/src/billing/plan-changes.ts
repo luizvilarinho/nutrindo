@@ -11,6 +11,7 @@ import {
 import { schema, type Database, type PlanChangeRow, type SubscriptionRow } from "@nutrindo/db";
 import { and, desc, eq } from "drizzle-orm";
 import { z } from "zod";
+import { emitConversion, type ConversionTracker } from "../conversion";
 import type { DbExecutor } from "../db";
 import type { BillingGateway, MpOrder, MpPreapproval } from "./gateway";
 import { lockNutritionist, type ReconcileResult } from "./subscriptions";
@@ -121,9 +122,16 @@ export function paymentProblem(
 /**
  * Aplica uma order consultada na API do Mercado Pago. Aprovada e conferida: faixa maior na hora e o valor
  * mensal novo na assinatura. Idempotente: a mesma order de novo não muda nada, e uma segunda order aprovada
- * da mesma troca não libera de novo. `unknown`: order que não é de uma troca do Nutrindo.
+ * da mesma troca não libera de novo. `unknown`: order que não é de uma troca do Nutrindo. A troca aplicada
+ * dispara o evento `faixa_alterada` depois do commit (uma vez: só quem grava `applied` dispara).
  */
-export async function applyChangeOrder(db: Database, gateway: BillingGateway, order: MpOrder, now: Date): Promise<ReconcileResult> {
+export async function applyChangeOrder(
+  db: Database,
+  gateway: BillingGateway,
+  order: MpOrder,
+  now: Date,
+  conversions?: ConversionTracker | null,
+): Promise<ReconcileResult> {
   const ref = order.externalReference;
   if (!ref || !uuid.safeParse(ref).success) return "unknown";
   const [found] = await db.select().from(planChanges).where(eq(planChanges.id, ref)).limit(1);
@@ -139,7 +147,7 @@ export async function applyChangeOrder(db: Database, gateway: BillingGateway, or
   const [sub] = await db.select().from(subscriptions).where(eq(subscriptions.id, found.subscriptionId)).limit(1);
   const mp = sub && found.status === "pending" ? await gateway.getPreapproval(sub.mpPreapprovalId) : null;
 
-  return db.transaction(async (tx) => {
+  const result = await db.transaction(async (tx): Promise<ReconcileResult> => {
     await lockNutritionist(tx, found.nutritionistId);
     const [change] = await tx.select().from(planChanges).where(eq(planChanges.id, ref)).limit(1).for("update");
     if (!change) return "unchanged";
@@ -160,19 +168,33 @@ export async function applyChangeOrder(db: Database, gateway: BillingGateway, or
     await tx.update(planChanges).set({ status: "applied", mpOrderId: order.id, appliedAt: now }).where(eq(planChanges.id, change.id));
     return "updated";
   });
+  if (result === "updated") await emitConversion(conversions, { name: "faixa_alterada", props: { faixa: found.toPlanId } });
+  return result;
 }
 
 /** Webhook do tópico `order`: consulta a order pelo id e aplica. */
-export async function reconcileOrder(db: Database, gateway: BillingGateway, orderId: string, now: Date): Promise<ReconcileResult> {
-  return applyChangeOrder(db, gateway, await gateway.getOrder(orderId), now);
+export async function reconcileOrder(
+  db: Database,
+  gateway: BillingGateway,
+  orderId: string,
+  now: Date,
+  conversions?: ConversionTracker | null,
+): Promise<ReconcileResult> {
+  return applyChangeOrder(db, gateway, await gateway.getOrder(orderId), now, conversions);
 }
 
 /**
  * Tela de pagamento e Meu plano: consulta a order da última tentativa da troca no Mercado Pago e aplica se
  * aprovada. O Checkout Transparente documenta só a consulta da order pelo id, não a busca por `external_reference`.
  */
-export async function reconcileChange(db: Database, gateway: BillingGateway, change: PlanChangeRow, now: Date): Promise<void> {
+export async function reconcileChange(
+  db: Database,
+  gateway: BillingGateway,
+  change: PlanChangeRow,
+  now: Date,
+  conversions?: ConversionTracker | null,
+): Promise<void> {
   if (!change.mpOrderId) return;
   const order = await gateway.getOrder(change.mpOrderId);
-  if (order.status === ORDER_APPROVED) await applyChangeOrder(db, gateway, order, now);
+  if (order.status === ORDER_APPROVED) await applyChangeOrder(db, gateway, order, now, conversions);
 }

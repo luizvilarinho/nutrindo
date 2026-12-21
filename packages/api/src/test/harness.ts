@@ -3,7 +3,9 @@ import type { AppArea, ConsentKind } from "@nutrindo/core";
 import { TERMS_VERSION } from "@nutrindo/core";
 import { createDb, schema, type Database, type NewSubscriptionRow, type SubscriptionRow } from "@nutrindo/db";
 import { eq, sql } from "drizzle-orm";
+import type { ServerConversionEvent } from "@nutrindo/core";
 import type { BillingGateway } from "../billing/gateway";
+import type { ConversionTracker } from "../conversion";
 import { createCaller } from "../root";
 import type { AuthUser } from "../trpc";
 
@@ -182,6 +184,19 @@ export async function createSubscription(
 }
 
 /** Caller com o contexto daquele usuário (null = anônimo). */
-export function callerFor(tx: Database, user: AuthUser | null, opts: { billing?: BillingGateway | null } = {}) {
-  return createCaller({ db: tx, user, appUrl: "http://127.0.0.1:3200", email: null, billing: opts.billing ?? null });
+export function callerFor(
+  tx: Database,
+  user: AuthUser | null,
+  opts: { billing?: BillingGateway | null; conversions?: ConversionTracker | null } = {},
+) {
+  return createCaller({ db: tx, user, appUrl: "http://127.0.0.1:3200", email: null, billing: opts.billing ?? null, conversions: opts.conversions ?? null });
+}
+
+/** Emissor de eventos de conversão que só guarda o que recebeu (`events`). */
+export function recordConversions() {
+  const events: ServerConversionEvent[] = [];
+  const track: ConversionTracker = async (event) => {
+    events.push(event);
+  };
+  return { events, track };
 }

@@ -21,6 +21,7 @@ import { buttonClasses } from "@/components/ui/button";
 import { PLANS, fmtPrice, getPlan } from "@/lib/billing/plans";
 import { SELLER } from "@/lib/legal";
 import { siteUrl } from "@/lib/site";
+import { SignupCta } from "./_components/signup-cta";
 
 const TITLE = "Nutrindo: seu consultório na palma da mão";
 const DESCRIPTION =
@@ -134,9 +135,9 @@ export default function Home() {
             <h1 className="type-display">{TITLE}</h1>
             <p className="max-w-[560px] type-body-lg text-text-secondary">{DESCRIPTION}</p>
             <div className="flex flex-col items-start gap-2">
-              <Link href="/cadastro" className={buttonClasses("primary", "md", "px-6")}>
+              <SignupCta position="topo" className={buttonClasses("primary", "md", "px-6")}>
                 Comece grátis
-              </Link>
+              </SignupCta>
               <p className="type-body-sm text-text-secondary">Grátis até {freePatients} pacientes, sem cartão.</p>
             </div>
           </div>
@@ -233,9 +234,9 @@ export default function Home() {
                 </p>
               )}
             </div>
-            <Link href="/cadastro" className={buttonClasses("primary", "md", "px-6")}>
+            <SignupCta position="final" className={buttonClasses("primary", "md", "px-6")}>
               Criar minha conta
-            </Link>
+            </SignupCta>
           </div>
         </section>
       </main>
