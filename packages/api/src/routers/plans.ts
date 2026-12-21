@@ -19,9 +19,11 @@ import {
   type PlanListItem,
 } from "@nutrindo/core";
 import { schema, type PlanRow } from "@nutrindo/db";
-import { and, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { audit } from "../audit";
+import { lockNutritionist } from "../billing/subscriptions";
+import { emitConversion, nutritionistOrigin } from "../conversion";
 import type { DbExecutor } from "../db";
 import { contentFoodIds, foodsMap } from "../food-data";
 import { toDomainGoal } from "../mappers/goal";
@@ -343,9 +345,13 @@ export const plansRouter = createTRPCRouter({
   /**
    * Publica numa transação: trava o rascunho, confere a revisão, valida, congela os alimentos
    * (valores do banco), arquiva o vigente e audita. A versão publicada não muda mais (trigger).
+   * O 1º plano publicado da nutricionista dispara o evento `ativacao`, depois do commit.
    */
-  publish: nutritionistProcedure.input(z.object(revisionInput)).mutation(({ ctx, input }) =>
-    ctx.db.transaction(async (tx) => {
+  publish: nutritionistProcedure.input(z.object(revisionInput)).mutation(async ({ ctx, input }) => {
+    const result = await ctx.db.transaction(async (tx) => {
+      // Trava a nutricionista (primeiro, na mesma ordem das outras travas): duas publicações ao mesmo tempo
+      // não contam as duas como a 1ª.
+      await lockNutritionist(tx, ctx.nutritionistId);
       const [plan] = await tx
         .select()
         .from(plans)
@@ -364,6 +370,11 @@ export const plansRouter = createTRPCRouter({
       const frozen = planContentSchema.safeParse({ meals: freezeMeals(foodMap, plan.content.meals), generalNotes: plan.content.generalNotes });
       if (!frozen.success) return { ok: false as const, errors: ["Confira as quantidades do plano antes de publicar."] };
 
+      const [published] = await tx
+        .select({ id: plans.id })
+        .from(plans)
+        .where(and(eq(plans.nutritionistId, ctx.nutritionistId), isNotNull(plans.publishedAt)))
+        .limit(1);
       const now = new Date();
       await tx
         .update(plans)
@@ -381,9 +392,17 @@ export const plansRouter = createTRPCRouter({
         patientId: plan.patientId,
         metadata: { planId: plan.id, revision: plan.revision },
       });
-      return { ok: true as const, id: plan.id };
-    }),
-  ),
+      return { ok: true as const, id: plan.id, first: !published };
+    });
+    if (!result.ok) return result;
+    if (result.first) {
+      await emitConversion(ctx.conversions, async () => ({
+        name: "ativacao",
+        props: { tipo: "plano", origem: await nutritionistOrigin(ctx.db, ctx.nutritionistId) },
+      }));
+    }
+    return { ok: true as const, id: result.id };
+  }),
 
   /** Dados do PDF: qualquer versão, com o nome do paciente e o contato profissional. */
   pdfData: nutritionistProcedure.input(z.object({ id: z.uuid() })).query(async ({ ctx, input }) => {

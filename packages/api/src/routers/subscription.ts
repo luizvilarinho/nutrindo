@@ -130,12 +130,12 @@ export const subscriptionRouter = createTRPCRouter({
     const now = new Date();
     const { open } = await loadSubscriptions(ctx.db, ctx.nutritionistId, now);
     if (open?.status === "pending" && ctx.billing) {
-      await reconcilePreapproval(ctx.db, ctx.billing, open.mpPreapprovalId, now).catch((e: unknown) => logFailure("a assinatura", open.id, e));
+      await reconcilePreapproval(ctx.db, ctx.billing, open.mpPreapprovalId, now, ctx.conversions).catch((e: unknown) => logFailure("a assinatura", open.id, e));
     }
     // Subida aguardando a diferença: procura o pagamento enquanto a troca não expira.
     const change = await loadPendingChange(ctx.db, ctx.nutritionistId);
     if (change && change.expiresAt > now && ctx.billing) {
-      await reconcileChange(ctx.db, ctx.billing, change, now).catch((e: unknown) => logFailure("a troca", change.id, e));
+      await reconcileChange(ctx.db, ctx.billing, change, now, ctx.conversions).catch((e: unknown) => logFailure("a troca", change.id, e));
     }
     return viewOf(ctx.db, ctx.nutritionistId, now);
   }),
@@ -249,7 +249,7 @@ export const subscriptionRouter = createTRPCRouter({
       if (input.payment?.method === "card") await registerCardAttempt(ctx.db, ctx.nutritionistId, "upgrade", now);
       // Pagamento aprovado de uma troca anterior (webhook perdido) é aplicado ou recusado antes de criar outra.
       const previous = await loadPendingChange(ctx.db, ctx.nutritionistId);
-      if (previous) await gatewayCall(() => reconcileChange(ctx.db, billing, previous, now));
+      if (previous) await gatewayCall(() => reconcileChange(ctx.db, billing, previous, now, ctx.conversions));
       // Troca cujo Pix foi cancelado no Mercado Pago dentro da transação: se ela for desfeita, o QR não pode voltar.
       const released: { changeId: string | null } = { changeId: null };
       const outcome = await ctx.db.transaction(async (tx): Promise<UpgradeResult | { kind: "card"; order: MpOrder | MpCardDecline }> => {
@@ -367,7 +367,7 @@ export const subscriptionRouter = createTRPCRouter({
       const charged = outcome.order;
       if (charged.id !== null && charged.status === ORDER_APPROVED) {
         // A faixa maior vale na hora. Se a conferência falhar, o webhook ou a próxima leitura aplicam depois.
-        const applied = await applyChangeOrder(ctx.db, billing, charged, now).catch((e: unknown) => {
+        const applied = await applyChangeOrder(ctx.db, billing, charged, now, ctx.conversions).catch((e: unknown) => {
           logFailure("a order", charged.id, e);
           return null;
         });

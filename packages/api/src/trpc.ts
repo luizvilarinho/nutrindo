@@ -4,6 +4,7 @@ import type { Database } from "@nutrindo/db";
 import superjson from "superjson";
 import { ZodError } from "zod";
 import type { BillingGateway } from "./billing/gateway";
+import type { ConversionTracker } from "./conversion";
 import type { EmailSender } from "./email";
 import { loadViewer } from "./load-viewer";
 
@@ -35,6 +36,8 @@ export type TRPCContext = {
    * ao Mercado Pago. Só com as credenciais de teste; vazio (null) com as reais.
    */
   testPayerEmail?: string | null;
+  /** Eventos de conversão (Vercel Web Analytics no web); null ou ausente: não envia. */
+  conversions?: ConversionTracker | null;
 };
 
 export const INTERNAL_MESSAGE = "Algo deu errado. Tente de novo.";

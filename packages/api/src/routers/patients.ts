@@ -19,6 +19,7 @@ import { and, asc, count, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import { audit } from "../audit";
 import { assertPatientCapacity } from "../billing/subscriptions";
+import { emitConversion, nutritionistOrigin, type ConversionTracker } from "../conversion";
 import type { DbExecutor } from "../db";
 import { toDomainConsent } from "../mappers/consent";
 import { toDomainGoal } from "../mappers/goal";
@@ -83,6 +84,23 @@ function isUniqueViolation(e: unknown): boolean {
 function conflictOnDuplicate(e: unknown): never {
   if (isUniqueViolation(e)) throw new TRPCError({ code: "CONFLICT", message: DUPLICATE_EMAIL });
   throw e;
+}
+
+/**
+ * Nenhum paciente ainda, ativo ou não (paciente não é excluído, só desativado): o próximo é o 1º. Chame depois
+ * de `assertPatientCapacity`, que trava a nutricionista, para dois cadastros ao mesmo tempo não contarem os dois.
+ */
+async function isFirstPatient(tx: DbExecutor, nutritionistId: string): Promise<boolean> {
+  const [row] = await tx.select({ id: patients.id }).from(patients).where(eq(patients.nutritionistId, nutritionistId)).limit(1);
+  return !row;
+}
+
+/** Evento `ativacao` do 1º paciente (manual ou importação), depois do commit. */
+function emitFirstPatient(db: DbExecutor, conversions: ConversionTracker | null | undefined, nutritionistId: string): Promise<void> {
+  return emitConversion(conversions, async () => ({
+    name: "ativacao",
+    props: { tipo: "paciente", origem: await nutritionistOrigin(db, nutritionistId) },
+  }));
 }
 
 /**
@@ -217,10 +235,11 @@ export const patientsRouter = createTRPCRouter({
         throw new TRPCError({ code: "BAD_REQUEST", message: "Para enviar o convite por e-mail, informe o e-mail do paciente." });
       }
       const now = new Date();
-      const { patient, invite } = await ctx.db
+      const { patient, invite, first } = await ctx.db
         .transaction(async (tx) => {
           if (await emailTaken(tx, ctx.nutritionistId, data.email)) throw new TRPCError({ code: "CONFLICT", message: DUPLICATE_EMAIL });
           await assertPatientCapacity(tx, ctx.nutritionistId, 1, now);
+          const first = await isFirstPatient(tx, ctx.nutritionistId);
           const settings = await settingsOf(tx, ctx.nutritionistId);
           const [patient] = await tx
             .insert(patients)
@@ -228,9 +247,10 @@ export const patientsRouter = createTRPCRouter({
             .returning();
           const invite =
             input.invite === "nenhum" ? null : await issueInvite(tx, { nutritionistId: ctx.nutritionistId, patient: patient!, channel: input.invite, now });
-          return { patient: patient!, invite };
+          return { patient: patient!, invite, first };
         })
         .catch(conflictOnDuplicate);
+      if (first) await emitFirstPatient(ctx.db, ctx.conversions, ctx.nutritionistId);
 
       let result: InviteResult | null = null;
       if (invite) {
@@ -317,6 +337,7 @@ export const patientsRouter = createTRPCRouter({
             throw new TRPCError({ code: "BAD_REQUEST", message: "Algum e-mail do arquivo já está em outro paciente. Confira e envie de novo." });
           }
           await assertPatientCapacity(tx, ctx.nutritionistId, input.rows.length, new Date());
+          const first = await isFirstPatient(tx, ctx.nutritionistId);
           const settings = await settingsOf(tx, ctx.nutritionistId);
           const inserted = await tx
             .insert(patients)
@@ -339,9 +360,10 @@ export const patientsRouter = createTRPCRouter({
             resourceId: record!.id,
             metadata: { accepted: input.rows.length, rejected: input.rejectedRows },
           });
-          return inserted;
+          return { inserted, first };
         })
         .catch(conflictOnDuplicate);
-      return { created };
+      if (created.first) await emitFirstPatient(ctx.db, ctx.conversions, ctx.nutritionistId);
+      return { created: created.inserted };
     }),
 });

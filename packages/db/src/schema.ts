@@ -144,6 +144,13 @@ export const nutritionists = pgTable("nutritionists", {
   contactPhone: text("contact_phone"),
   inactivityDays: smallint("inactivity_days").notNull().default(3),
   showNumbersByDefault: boolean("show_numbers_by_default").notNull().default(true),
+  /** Origem do cadastro (UTMs do anúncio, normalizadas), gravada no onboarding. Nula: sem UTM (direto) ou conta anterior. */
+  utmSource: text("utm_source"),
+  utmMedium: text("utm_medium"),
+  utmCampaign: text("utm_campaign"),
+  utmContent: text("utm_content"),
+  /** Quando o navegador guardou a origem (o clique no anúncio). */
+  utmCapturedAt: timestamp("utm_captured_at", { withTimezone: true }),
   createdAt: createdAt(),
   updatedAt: updatedAt(),
 }).enableRLS();

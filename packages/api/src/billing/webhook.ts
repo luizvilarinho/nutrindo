@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { Database } from "@nutrindo/db";
+import type { ConversionTracker } from "../conversion";
 import { BillingGatewayError, type BillingGateway } from "./gateway";
 import { reconcileOrder } from "./plan-changes";
 import { reconcileInvoice, reconcilePreapproval } from "./subscriptions";
@@ -40,7 +41,8 @@ export type WebhookResponse = { status: 200 | 401 | 503 | 500; result: string };
  * Notificação do Mercado Pago (assinaturas, faturas e a order da diferença da subida de faixa, tópico
  * `order`). É só um sinal: o estado vem sempre de uma consulta atual à API dele, então evento repetido ou
  * fora de ordem dá o mesmo resultado. Falha fechada sem configuração. O tópico `payment` é ignorado: a
- * order cobre o pagamento dela, e a mensalidade chega pela fatura.
+ * order cobre o pagamento dela, e a mensalidade chega pela fatura. Os eventos de conversão (`conversions`) saem
+ * só quando a reconciliação grava a transição, então a notificação repetida não dispara de novo.
  */
 export async function handleMercadoPagoWebhook(input: {
   db: Database;
@@ -51,14 +53,15 @@ export async function handleMercadoPagoWebhook(input: {
   dataId: string | null;
   type: string | null;
   now: Date;
+  conversions?: ConversionTracker | null;
 }): Promise<WebhookResponse> {
-  const { db, gateway, secret, dataId, type, now } = input;
+  const { db, gateway, secret, dataId, type, now, conversions } = input;
   if (!secret || !gateway) return { status: 503, result: "unconfigured" };
   if (!dataId || !verifyMercadoPagoSignature({ ...input, secret })) return { status: 401, result: "invalid-signature" };
   try {
-    if (type === "subscription_preapproval") return { status: 200, result: await reconcilePreapproval(db, gateway, dataId, now) };
-    if (type === "subscription_authorized_payment") return { status: 200, result: await reconcileInvoice(db, gateway, dataId, now) };
-    if (type === "order") return { status: 200, result: await reconcileOrder(db, gateway, dataId, now) };
+    if (type === "subscription_preapproval") return { status: 200, result: await reconcilePreapproval(db, gateway, dataId, now, conversions) };
+    if (type === "subscription_authorized_payment") return { status: 200, result: await reconcileInvoice(db, gateway, dataId, now, conversions) };
+    if (type === "order") return { status: 200, result: await reconcileOrder(db, gateway, dataId, now, conversions) };
     return { status: 200, result: "ignored" };
   } catch (e) {
     // Inexistente para esta conta do Mercado Pago: reenviar não muda nada.

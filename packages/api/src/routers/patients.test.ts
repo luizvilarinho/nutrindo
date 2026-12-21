@@ -11,6 +11,7 @@ import {
   createUser,
   hasDb,
   linkPatient,
+  recordConversions,
   withRollback,
 } from "../test/harness";
 
@@ -126,6 +127,38 @@ describe.skipIf(!hasDb)("patients", () => {
       expect(record).toMatchObject({ fileName: "pacientes.csv", totalRows: 3, acceptedRows: 2, rejectedRows: 1 });
       const events = await tx.select().from(schema.auditEvents).where(eq(schema.auditEvents.actorUserId, nutri.id));
       expect(events).toMatchObject([{ action: "import.completed", metadata: { accepted: 2, rejected: 1 } }]);
+    }));
+
+  it("ativacao: só o 1º paciente da nutricionista dispara, com a origem dela", () =>
+    withRollback(async (tx) => {
+      const nutri = await createNutritionist(tx);
+      await tx.update(schema.nutritionists).set({ utmSource: "instagram" }).where(eq(schema.nutritionists.userId, nutri.id));
+      const conversions = recordConversions();
+      const caller = callerFor(tx, nutri, { conversions: conversions.track });
+      const { id } = await caller.patients.create({ data: DATA, invite: "nenhum" });
+      await caller.patients.create({ data: { ...DATA, name: "Rafael Lima", email: null }, invite: "nenhum" });
+      await caller.patients.importBatch({ fileName: "a.csv", rows: [{ ...DATA, name: "Tiago", email: null }] });
+      // Desativar todos e reativar não conta como 1º paciente.
+      await caller.patients.setActive({ id, active: false });
+      await caller.patients.setActive({ id, active: true });
+      expect(conversions.events).toEqual([{ name: "ativacao", props: { tipo: "paciente", origem: "instagram" } }]);
+    }));
+
+  it("ativacao pela importação: o lote do 1º paciente dispara uma vez; sem origem é direto", () =>
+    withRollback(async (tx) => {
+      const nutri = await createNutritionist(tx);
+      const conversions = recordConversions();
+      const caller = callerFor(tx, nutri, { conversions: conversions.track });
+      await caller.patients.importBatch({ fileName: "a.csv", rows: [DATA, { ...DATA, name: "Rafael Lima", email: null }] });
+      await caller.patients.importBatch({ fileName: "b.csv", rows: [{ ...DATA, name: "Tiago", email: null }] });
+      expect(conversions.events).toEqual([{ name: "ativacao", props: { tipo: "paciente", origem: "direto" } }]);
+
+      // Paciente que já existia (inativo) também faz o próximo não ser o 1º.
+      const other = await createNutritionist(tx);
+      await createPatient(tx, other.id, { active: false });
+      const otherEvents = recordConversions();
+      await callerFor(tx, other, { conversions: otherEvents.track }).patients.create({ data: DATA, invite: "nenhum" });
+      expect(otherEvents.events).toEqual([]);
     }));
 
   it("importBatch com linha inválida ou e-mail já cadastrado responde BAD_REQUEST sem gravar nada", () =>

@@ -14,6 +14,7 @@ import { Card, CardHeader } from "@/components/ui/card";
 import { ErrorState } from "@/components/ui/error-state";
 import { Segmented } from "@/components/ui/segmented";
 import { PageSkeleton, Skeleton } from "@/components/ui/skeleton";
+import { trackConversion } from "@/lib/analytics/conversion";
 import { useViewer } from "@/lib/api/viewer";
 import { PAYMENT_METHOD_LABEL, PLAN_SECTION_HREF, findPlan, fmtPrice, getPlan, type Plan } from "@/lib/billing/plans";
 import {
@@ -72,6 +73,11 @@ export function Checkout({ planId }: { planId: string }) {
   // Pix na tela: quando ele é aprovado, a faixa muda e a tela mostra o resultado.
   const [pixShown, setPixShown] = useState(false);
   const onPixShown = useCallback(() => setPixShown(true), [setPixShown]);
+  const paidPlanId = plan && plan.monthlyPrice > 0 ? plan.id : null;
+
+  useEffect(() => {
+    if (paidPlanId) trackConversion({ name: "checkout_aberto", props: { faixa: paidPlanId } });
+  }, [paidPlanId]);
 
   if (!plan || plan.monthlyPrice === 0) {
     return (

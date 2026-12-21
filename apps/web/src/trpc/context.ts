@@ -2,6 +2,7 @@ import "server-only";
 import type { TRPCContext } from "@nutrindo/api";
 import { getDb } from "@nutrindo/db";
 import { createClient } from "@/lib/supabase/server";
+import { serverConversionTracker } from "@/server/conversion";
 import { getEmailSender } from "@/server/email";
 import { getBillingGateway } from "@/server/mercado-pago";
 
@@ -89,5 +90,6 @@ export async function createContext(headers: Headers): Promise<TRPCContext> {
     email: getEmailSender(),
     billing: getBillingGateway(),
     testPayerEmail: testPayerEmail(),
+    conversions: serverConversionTracker(headers),
   };
 }
