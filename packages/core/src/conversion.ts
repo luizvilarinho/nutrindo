@@ -92,7 +92,7 @@ export function originLabel(source: string | null | undefined): string {
   return normalizeUtm(source) ?? DIRECT_ORIGIN;
 }
 
-export const CTA_POSITIONS = ["topo", "final"] as const;
+export const CTA_POSITIONS = ["topo", "recursos", "planos", "final"] as const;
 export const ACTIVATION_TYPES = ["paciente", "plano"] as const;
 
 export type CtaPosition = (typeof CTA_POSITIONS)[number];

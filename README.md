@@ -170,7 +170,7 @@ O funil de aquisição é medido de duas formas, sem custo de plano: eventos per
 
 | Evento | Quando | Onde | Propriedades |
 |---|---|---|---|
-| `cta_clicado` | clique em "Comece grátis" ou "Criar minha conta" na landing | navegador | `posicao` (`topo`, `final`), `origem` |
+| `cta_clicado` | clique num botão de cadastro da landing | navegador | `posicao` (`topo`, `recursos`, `planos`, `final`), `origem` |
 | `cadastro_enviado` | cadastro de nutricionista por e-mail enviado sem erro (e-mail já cadastrado não conta) | navegador | `origem` |
 | `cadastro_confirmado` | primeira entrada da nutricionista, quando o onboarding cria a conta (e-mail ou Google) | servidor | `origem` |
 | `ativacao` | 1º paciente da nutricionista (manual ou importação) ou 1º plano publicado | servidor | `tipo` (`paciente`, `plano`), `origem` |
