@@ -2,7 +2,7 @@ import "server-only";
 import type { ConversionTracker } from "@nutrindo/api";
 import { conversionPayload } from "@nutrindo/core";
 import { siteUrl } from "@/lib/site";
-import { trackWithoutRequestUrl } from "@/server/vercel-event";
+import { sendServerEvent } from "@/server/vercel-event";
 
 /**
  * Eventos de conversão do servidor (Vercel Web Analytics), injetados na API. O único lugar do servidor que
@@ -19,6 +19,6 @@ export function serverConversionTracker(headers: Headers): ConversionTracker | n
   const page = new URL("/", siteUrl()).toString();
   return async (event) => {
     const payload = conversionPayload(event);
-    if (payload) await trackWithoutRequestUrl(page, payload.name, payload.props, forwarded);
+    if (payload) await sendServerEvent(page, payload.name, payload.props, forwarded);
   };
 }

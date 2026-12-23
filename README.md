@@ -166,7 +166,7 @@ Limitações conhecidas: quem cancela e assina de novo dentro do período pago c
 
 O funil de aquisição é medido de duas formas, sem custo de plano: eventos personalizados no Vercel Web Analytics (incluídos no Pro, até 2 propriedades por evento) e a origem de cada nutricionista gravada no banco, que é a fonte de verdade.
 
-**Eventos** (lista fechada em `packages/core/src/conversion.ts`; só `apps/web/src/lib/analytics/conversion.ts`, no navegador, e `apps/web/src/server/vercel-event.ts`, no servidor, por meio de `apps/web/src/server/conversion.ts`, chamam o `track`):
+**Eventos** (lista fechada em `packages/core/src/conversion.ts`; só `apps/web/src/lib/analytics/conversion.ts`, no navegador, e `apps/web/src/server/vercel-event.ts`, no servidor, por meio de `apps/web/src/server/conversion.ts`, enviam):
 
 | Evento | Quando | Onde | Propriedades |
 |---|---|---|---|
@@ -178,7 +178,7 @@ O funil de aquisição é medido de duas formas, sem custo de plano: eventos per
 | `assinatura_paga` | 1ª cobrança aprovada da assinatura (pendente → ativa); quem cancela e assina de novo conta outra vez | servidor | `faixa`, `origem` |
 | `faixa_alterada` | subida paga aplicada ou troca agendada que passou a valer (inclui descida) | servidor | `faixa` (a nova) |
 
-`origem` é o `utm_source` normalizado ou `direto`. Paciente entra por convite e não gera evento de cadastro (fica fora do funil de aquisição). Nenhum evento leva e-mail, nome, id ou dado de saúde, nem nas propriedades nem na página: os eventos do servidor vão com a raiz do site como página, sem a URL da requisição (que traria a query string do tRPC ou o id do Mercado Pago no webhook). Os eventos do servidor saem só quando a mudança é gravada no banco (webhook repetido ou fora de ordem não dispara de novo; renovação mensal não é conversão) e só no deploy de produção (`VERCEL_ENV=production`): local e prévias não mandam nada. No navegador, o `next dev` só registra no console e o build local não tem o script da Vercel. Falha no envio (adblock, rede, Vercel) nunca quebra o cadastro, o pagamento nem o webhook.
+`origem` é o `utm_source` normalizado ou `direto`. Paciente entra por convite e não gera evento de cadastro (fica fora do funil de aquisição). Nenhum evento leva e-mail, nome, id ou dado de saúde, nem nas propriedades nem na página: os eventos do servidor vão com a raiz do site como página, sem a URL da requisição (que traria a query string do tRPC ou o id do Mercado Pago no webhook). Os eventos do servidor saem só quando a mudança é gravada no banco (webhook repetido ou fora de ordem não dispara de novo; renovação mensal não é conversão) e só no deploy de produção (`VERCEL_ENV=production`): local e prévias não mandam nada. No navegador, o `next dev` só registra no console e o build local não tem o script da Vercel. Falha no envio (adblock, rede, Vercel) nunca quebra o cadastro, o pagamento nem o webhook. Os do servidor vão direto para o domínio público, não pelo `track` do pacote: ele usa o endereço do deploy, que a Deployment Protection recusa. Recusa ou falha deles aparece no log da Vercel como `Evento de conversão não enviado`.
 
 **Onde ver:** no projeto da Vercel, Analytics, com o ambiente em Production; a seção Events lista os eventos, e clicar num deles mostra a divisão por propriedade (por exemplo `ativacao` por `origem`). As visitas de página continuam sem a query string (o `beforeSend` em `apps/web/src/components/analytics.tsx` remove), então as UTMs aparecem só na propriedade `origem` dos eventos e no banco.
 
