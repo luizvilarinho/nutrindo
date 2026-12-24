@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { TRPCError } from "@trpc/server";
-import { getPlan, isPaidPlan, overdueExpired, PLAN_CHANGE_TTL_MINUTES, PLAN_IDS, type PlanId } from "@nutrindo/core";
+import { comparePlans, getPlan, isOfferedPlan, isPaidPlan, overdueExpired, PLAN_CHANGE_TTL_MINUTES, PLAN_IDS, type PlanId } from "@nutrindo/core";
 import { schema, type PlanChangeRow, type SubscriptionRow } from "@nutrindo/db";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
@@ -51,6 +51,11 @@ function badRequest(message: string): never {
 function cardNotAccepted(e: unknown): never {
   if (e instanceof BillingGatewayError && e.status === 400) badRequest(CARD_NOT_ACCEPTED);
   throw e;
+}
+
+/** Faixa fora de oferta: a tela não mostra, e o servidor recusa quem pedir direto. */
+function requireOffered(planId: PlanId): void {
+  if (!isOfferedPlan(planId)) badRequest("Esta faixa não está disponível.");
 }
 
 const PAYMENT_CONFIRMING = "O pagamento da diferença ainda está sendo confirmado. Aguarde alguns minutos e confira em Meu plano.";
@@ -106,11 +111,12 @@ async function viewOf(db: DbExecutor, nutritionistId: string, now: Date) {
 
 /** Assinatura ativa e em dia, e uma faixa alvo maior que a efetiva agora (que é a faixa de partida). */
 async function upgradeTarget(db: DbExecutor, nutritionistId: string, planId: PlanId, now: Date) {
+  requireOffered(planId);
   const { open, rows } = await loadSubscriptions(db, nutritionistId, now);
   const row = requireActive(open);
   const fromPlanId = toView(rows, now).planId;
   const target = getPlan(planId);
-  if (target.maxPatients <= getPlan(fromPlanId).maxPatients) badRequest("Escolha uma faixa maior que a atual.");
+  if (comparePlans(target.id, fromPlanId) <= 0) badRequest("Escolha uma faixa maior que a atual.");
   return { row, fromPlanId, target };
 }
 
@@ -158,6 +164,7 @@ export const subscriptionRouter = createTRPCRouter({
       const billing = requireBilling(ctx);
       if (!ctx.appUrl) throw new TRPCError({ code: "PRECONDITION_FAILED", message: UNAVAILABLE });
       if (!isPaidPlan(input.planId)) badRequest("Escolha uma faixa paga.");
+      requireOffered(input.planId);
       const plan = getPlan(input.planId);
       const now = new Date();
       await registerCardAttempt(ctx.db, ctx.nutritionistId, "checkout", now);
@@ -388,12 +395,13 @@ export const subscriptionRouter = createTRPCRouter({
   /** Descida para outra faixa paga: o valor muda na próxima cobrança e até lá vale o limite atual. */
   scheduleDowngrade: nutritionistProcedure.input(planInput).mutation(async ({ ctx, input }) => {
     const billing = requireBilling(ctx);
+    requireOffered(input.planId);
     const now = new Date();
     return ctx.db.transaction(async (tx) => {
       await lockNutritionist(tx, ctx.nutritionistId);
       const row = requireActive((await loadSubscriptions(tx, ctx.nutritionistId, now)).open);
       const target = getPlan(input.planId);
-      if (!isPaidPlan(target.id) || target.maxPatients >= getPlan(row.planId).maxPatients) badRequest("Escolha uma faixa paga menor que a atual.");
+      if (!isPaidPlan(target.id) || comparePlans(target.id, row.planId) >= 0) badRequest("Escolha uma faixa paga menor que a atual.");
       // A data da próxima cobrança vem do Mercado Pago: a do banco pode estar velha se um webhook se perdeu.
       const mp = await gatewayCall(() => billing.getPreapproval(row.mpPreapprovalId));
       const next = mp.nextPaymentDate ?? row.nextPaymentDate;

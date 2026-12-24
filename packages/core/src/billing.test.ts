@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { effectivePlanId, overdueExpired, prorateUpgrade, type SubscriptionSnapshot } from "./billing";
+import {
+  comparePlans,
+  effectivePlanId,
+  findPlan,
+  getPlan,
+  isOfferedPlan,
+  overdueExpired,
+  PLANS,
+  prorateUpgrade,
+  type SubscriptionSnapshot,
+} from "./billing";
 
 const NOW = new Date("2026-12-11T12:00:00Z");
 const DAY = 24 * 60 * 60 * 1000;
@@ -8,6 +18,29 @@ const daysFromNow = (n: number) => new Date(NOW.getTime() + n * DAY);
 function sub(patch: Partial<SubscriptionSnapshot> = {}): SubscriptionSnapshot {
   return { planId: "essencial", scheduledPlanId: null, scheduledFrom: null, status: "active", overdueSince: null, paidUntil: null, ...patch };
 }
+
+describe("faixas à venda", () => {
+  it("são a gratuita até 10 pacientes e a Essencial sem limite", () => {
+    expect(PLANS.map(({ id, monthlyPrice, maxPatients }) => ({ id, monthlyPrice, maxPatients }))).toEqual([
+      { id: "inicial", monthlyPrice: 0, maxPatients: 10 },
+      { id: "essencial", monthlyPrice: 65, maxPatients: Infinity },
+    ]);
+  });
+
+  it("a Profissional segue conhecida, mas fora de oferta", () => {
+    expect(findPlan("profissional")?.name).toBe("Profissional");
+    expect(isOfferedPlan("profissional")).toBe(false);
+    expect(isOfferedPlan("essencial")).toBe(true);
+    expect(isOfferedPlan("outra")).toBe(false);
+  });
+
+  it("a ordem não depende do limite (duas faixas podem ser ilimitadas)", () => {
+    expect(getPlan("profissional").maxPatients).toBe(getPlan("essencial").maxPatients);
+    expect(comparePlans("profissional", "essencial")).toBeGreaterThan(0);
+    expect(comparePlans("inicial", "essencial")).toBeLessThan(0);
+    expect(comparePlans("essencial", "essencial")).toBe(0);
+  });
+});
 
 describe("faixa efetiva", () => {
   it("sem assinatura é a gratuita", () => {
@@ -41,6 +74,13 @@ describe("faixa efetiva", () => {
   it("cancelada vale até o fim do período pago", () => {
     expect(effectivePlanId([sub({ status: "canceled", paidUntil: daysFromNow(5) })], NOW)).toBe("essencial");
     expect(effectivePlanId([sub({ status: "canceled", paidUntil: daysFromNow(-1) })], NOW)).toBe("inicial");
+  });
+
+  it("entre canceladas ainda pagas, vale a maior", () => {
+    const paidUntil = daysFromNow(5);
+    const subs = [sub({ status: "canceled", paidUntil }), sub({ status: "canceled", planId: "profissional", paidUntil })];
+    expect(effectivePlanId(subs, NOW)).toBe("profissional");
+    expect(effectivePlanId([...subs].reverse(), NOW)).toBe("profissional");
   });
 
   it("ativa com atraso vencido cai na cancelada ainda paga", () => {

@@ -16,7 +16,16 @@ import { Segmented } from "@/components/ui/segmented";
 import { PageSkeleton, Skeleton } from "@/components/ui/skeleton";
 import { trackConversion } from "@/lib/analytics/conversion";
 import { useViewer } from "@/lib/api/viewer";
-import { PAYMENT_METHOD_LABEL, PLAN_SECTION_HREF, findPlan, fmtPrice, getPlan, type Plan } from "@/lib/billing/plans";
+import {
+  PAYMENT_METHOD_LABEL,
+  PLAN_SECTION_HREF,
+  comparePlans,
+  findPlan,
+  fmtPrice,
+  getPlan,
+  patientLimitLabel,
+  type Plan,
+} from "@/lib/billing/plans";
 import {
   subscriptionErrorMessage,
   useSubscription,
@@ -25,7 +34,7 @@ import {
   useUpgradeQuote,
   type Subscription,
 } from "@/lib/billing/subscription";
-import { fmtDayMonth, fmtNumber, plural } from "@/lib/format";
+import { fmtDayMonth, plural } from "@/lib/format";
 import { PaymentStatus } from "./payment-status";
 import { PixPayment } from "./pix-payment";
 
@@ -49,9 +58,9 @@ function modeOf(plan: Plan, current: Plan, subscription: Subscription): Mode | n
   const overdue = subscription.overdueSince !== null;
   if (subscription.status === "active") {
     if (overdue) return plan.id === current.id ? "regularizar" : null;
-    return plan.maxPatients > current.maxPatients ? "subida" : null;
+    return comparePlans(plan.id, current.id) > 0 ? "subida" : null;
   }
-  if (plan.maxPatients > current.maxPatients) return "assinar";
+  if (comparePlans(plan.id, current.id) > 0) return "assinar";
   return subscription.status === "canceled" && plan.id === current.id ? "assinar" : null;
 }
 
@@ -73,13 +82,14 @@ export function Checkout({ planId }: { planId: string }) {
   // Pix na tela: quando ele é aprovado, a faixa muda e a tela mostra o resultado.
   const [pixShown, setPixShown] = useState(false);
   const onPixShown = useCallback(() => setPixShown(true), [setPixShown]);
-  const paidPlanId = plan && plan.monthlyPrice > 0 ? plan.id : null;
+  // Só as faixas à venda: o endereço de uma fora de oferta cai em "Faixa não encontrada".
+  const paidPlanId = plan?.offered && plan.monthlyPrice > 0 ? plan.id : null;
 
   useEffect(() => {
     if (paidPlanId) trackConversion({ name: "checkout_aberto", props: { faixa: paidPlanId } });
   }, [paidPlanId]);
 
-  if (!plan || plan.monthlyPrice === 0) {
+  if (!plan || !paidPlanId) {
     return (
       <PageContainer>
         <NotFoundState title="Faixa não encontrada" backHref={PLAN_SECTION_HREF} backLabel="Voltar para Meu plano" />
@@ -96,7 +106,7 @@ export function Checkout({ planId }: { planId: string }) {
           <div className="flex max-w-[440px] flex-col gap-2">
             <h2 className="font-serif text-2xl font-medium tracking-tight text-text">Mudança agendada</h2>
             <p className="type-body text-text-secondary">
-              A faixa {plan.name}, com até {fmtNumber(plan.maxPatients)} pacientes, começa em {fmtDayMonth(scheduledFor)}, já com a
+              A faixa {plan.name}, com {patientLimitLabel(plan)}, começa em {fmtDayMonth(scheduledFor)}, já com a
               cobrança de {fmtPrice(plan.monthlyPrice)} por mês.
             </p>
           </div>
@@ -409,7 +419,7 @@ function CheckoutForm({
               <div className="flex justify-between gap-4">
                 <dt className="text-text-secondary">Faixa</dt>
                 <dd className="text-right font-medium text-text">
-                  {plan.name}, até {fmtNumber(plan.maxPatients)} pacientes
+                  {plan.name}, {patientLimitLabel(plan)}
                 </dd>
               </div>
               <div className="flex justify-between gap-4">

@@ -1,5 +1,5 @@
-import { MIN_PRORATION_AMOUNT, OVERDUE_GRACE_DAYS, PLAN_CHANGE_TTL_MINUTES, PLANS } from "@nutrindo/core";
-import { CONTACT_TIER, fmtPrice } from "./billing/plans";
+import { OVERDUE_GRACE_DAYS, PLANS } from "@nutrindo/core";
+import { fmtPrice, isUnlimited } from "./billing/plans";
 import { fmtNumber } from "./format";
 import { SELLER } from "./legal";
 import type { TermSection } from "./terms";
@@ -8,7 +8,7 @@ import type { TermSection } from "./terms";
 // vêm de `packages/core/src/billing.ts`, então o texto acompanha a regra. Rascunho de produto: precisa de
 // revisão jurídica. Mudou o sentido de alguma cláusula? Suba a versão e avise os assinantes antes.
 
-export const SUBSCRIBER_TERMS_VERSION_LABEL = "Versão 1.0 · dezembro de 2026";
+export const SUBSCRIBER_TERMS_VERSION_LABEL = "Versão 1.1 · dezembro de 2026";
 
 /** Dias de antecedência para avisar de reajuste de preço ou de mudança nestes termos. */
 const NOTICE_DAYS = 30;
@@ -17,12 +17,11 @@ const NOTICE_DAYS = 30;
 const WITHDRAWAL_DAYS = 7;
 
 function planLine(plan: (typeof PLANS)[number]): string {
-  const limit = `até ${fmtNumber(plan.maxPatients)} pacientes ativos`;
+  const limit = isUnlimited(plan) ? "sem limite de pacientes ativos" : `até ${fmtNumber(plan.maxPatients)} pacientes ativos`;
   return plan.monthlyPrice === 0 ? `${plan.name}: gratuita, ${limit}.` : `${plan.name}: ${fmtPrice(plan.monthlyPrice)} por mês, ${limit}.`;
 }
 
 export function subscriberTermSections(): TermSection[] {
-  const top = PLANS[PLANS.length - 1]!;
   return [
     {
       title: "1. Quem oferece o Nutrindo",
@@ -52,7 +51,7 @@ export function subscriberTermSections(): TermSection[] {
         { text: "O preço depende de quantos pacientes ativos você acompanha:" },
         { list: PLANS.map(planLine) },
         {
-          text: `Contam para o limite os pacientes ativos. Pacientes desativados não contam e podem ser reativados se couberem na faixa. Acima de ${fmtNumber(top.maxPatients)} pacientes, a contratação é combinada pelo e-mail ${CONTACT_TIER.email}.`,
+          text: "Contam para o limite os pacientes ativos. Pacientes desativados não contam e podem ser reativados se couberem na faixa.",
         },
         { text: "Os preços são os que aparecem na tela de pagamento no momento da contratação." },
       ],
@@ -73,9 +72,9 @@ export function subscriberTermSections(): TermSection[] {
       blocks: [
         {
           list: [
-            `Para uma faixa maior: você paga hoje só a diferença entre as duas faixas, proporcional aos dias que faltam até a próxima cobrança, no cartão ou no Pix (o código Pix vale ${PLAN_CHANGE_TTL_MINUTES} minutos). A faixa nova vale assim que o pagamento é aprovado e, da próxima cobrança em diante, a assinatura passa ao preço da faixa nova. Se a diferença ficar abaixo de ${fmtPrice(MIN_PRORATION_AMOUNT)}, nada é cobrado agora e a faixa nova começa na próxima cobrança.`,
-            "Para uma faixa paga menor: a mudança fica agendada para a próxima cobrança, já com o preço menor. Até lá você continua na faixa atual e pode desfazer o agendamento.",
-            "Em nenhum caso algo é apagado. Se você tiver mais pacientes ativos do que o limite da faixa nova, nenhum paciente é desativado, mas você não consegue cadastrar nem reativar pacientes até ficar dentro do limite.",
+            "Da faixa gratuita para a paga: você contrata na tela de pagamento, e a faixa paga começa quando a primeira cobrança é aprovada.",
+            "Da faixa paga para a gratuita: você cancela a assinatura (item 6) e continua na faixa paga até o fim do período já pago.",
+            "Em nenhum caso algo é apagado. Se você tiver mais pacientes ativos do que o limite da faixa gratuita, nenhum paciente é desativado, mas você não consegue cadastrar nem reativar pacientes até ficar dentro do limite.",
           ],
         },
       ],
@@ -95,7 +94,7 @@ export function subscriberTermSections(): TermSection[] {
       title: "7. Direito de arrependimento",
       blocks: [
         {
-          text: `Em até ${WITHDRAWAL_DAYS} dias da contratação de uma faixa paga, ou do pagamento de uma mudança para uma faixa maior, você pode desistir e receber de volta o valor integral pago, como garante o art. 49 do Código de Defesa do Consumidor.`,
+          text: `Em até ${WITHDRAWAL_DAYS} dias da contratação de uma faixa paga, você pode desistir e receber de volta o valor integral pago, como garante o art. 49 do Código de Defesa do Consumidor.`,
         },
         {
           text: `Para isso, cancele a assinatura em Configurações, Meu plano, e peça a devolução pelo e-mail ${SELLER.email}. A devolução é feita no mesmo meio de pagamento: no cartão, o estorno pode levar até duas faturas para aparecer, conforme o banco emissor. Com a devolução, a conta volta para a faixa Inicial.`,

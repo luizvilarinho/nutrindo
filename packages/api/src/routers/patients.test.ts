@@ -208,6 +208,17 @@ describe.skipIf(!hasDb)("patients", () => {
         expect(await caller.patients.count()).toEqual({ total: 8, active: 8 });
       }));
 
+    it("na Essencial não há limite: importa mais de 100", () =>
+      withRollback(async (tx) => {
+        const nutri = await createNutritionist(tx);
+        await createSubscription(tx, nutri.id, { planId: "essencial" });
+        const rows = Array.from({ length: 101 }, (_, i) => ({ ...DATA, name: `Importado ${i + 1}`, email: null }));
+        const caller = callerFor(tx, nutri);
+        await caller.patients.importBatch({ fileName: "a.csv", rows });
+        expect(await caller.patients.count()).toEqual({ total: 101, active: 101 });
+        await caller.patients.create({ data: DATA, invite: "nenhum" });
+      }));
+
     it("com assinatura ativa na Essencial, cadastra o 11º", () =>
       withRollback(async (tx) => {
         const nutri = await createNutritionist(tx);

@@ -8,9 +8,9 @@ import { PageHeader } from "@/components/page-header";
 import { Card } from "@/components/ui/card";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { PageSkeleton } from "@/components/ui/skeleton";
-import { PLAN_SECTION_HREF, getPlan } from "@/lib/billing/plans";
+import { PLAN_SECTION_HREF, getPlan, isUnlimited, patientLimitLabel } from "@/lib/billing/plans";
 import { useSubscription } from "@/lib/billing/subscription";
-import { fmtDayMonth, fmtNumber, fmtTime } from "@/lib/format";
+import { fmtDayMonth, fmtTime } from "@/lib/format";
 
 const BREADCRUMB = [{ label: "Configurações", href: PLAN_SECTION_HREF }, { label: "Pagamento" }];
 
@@ -138,7 +138,7 @@ export function PaymentStatus({ inReview = false, onRetry }: { inReview?: boolea
           </>
         }
       >
-        Agora você pode ter até {fmtNumber(plan.maxPatients)} pacientes.
+        {isUnlimited(plan) ? "Agora você pode ter quantos pacientes quiser." : `Agora você pode ter ${patientLimitLabel(plan)}.`}
         {subscription.nextChargeAt ? ` A próxima cobrança é em ${fmtDayMonth(subscription.nextChargeAt)}.` : ""}
       </ResultCard>
     );

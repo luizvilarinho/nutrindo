@@ -16,7 +16,7 @@ import type { ReactNode } from "react";
 import { Logo, LogoMark } from "@/components/domain/logo";
 import { SkipLink } from "@/components/shell/skip-link";
 import { buttonClasses } from "@/components/ui/button";
-import { CONTACT_TIER, PLANS, contactHref, fmtPrice, getPlan } from "@/lib/billing/plans";
+import { PLANS, fmtPrice, getPlan, patientLimitLabel, patientLimitTitle } from "@/lib/billing/plans";
 import { cn } from "@/lib/cn";
 import { SELLER } from "@/lib/legal";
 import { siteUrl } from "@/lib/site";
@@ -75,7 +75,7 @@ const FAQ: { question: string; answer: string }[] = [
   },
   {
     question: "Preciso de cartão para começar?",
-    answer: `Não. A faixa ${getPlan("inicial").name} é gratuita, com até ${getPlan("inicial").maxPatients} pacientes ativos e todos os recursos. Você só informa um cartão se quiser passar para uma faixa maior.`,
+    answer: `Não. A faixa ${getPlan("inicial").name} é gratuita, com até ${getPlan("inicial").maxPatients} pacientes ativos e todos os recursos. Você só informa um cartão se quiser passar para a faixa ${getPlan("essencial").name}, com ${patientLimitLabel(getPlan("essencial"))}.`,
   },
   {
     question: "De onde vêm os dados dos alimentos?",
@@ -120,7 +120,7 @@ function structuredData(): string {
         audience: { "@type": "Audience", audienceType: "Nutricionistas" },
         offers: PLANS.map((plan) => ({
           "@type": "Offer",
-          name: `Faixa ${plan.name}, até ${plan.maxPatients} pacientes`,
+          name: `Faixa ${plan.name}, ${patientLimitLabel(plan)}`,
           price: plan.monthlyPrice.toFixed(2),
           priceCurrency: "BRL",
         })),
@@ -413,9 +413,9 @@ export default function Home() {
             <h2 id="planos" className="scroll-mt-8 type-h2">
               Planos e preços
             </h2>
-            <p className="type-body text-text-secondary">Todos com os mesmos recursos. O que muda é o número de pacientes.</p>
+            <p className="type-body text-text-secondary">Os dois têm os mesmos recursos. O que muda é o número de pacientes.</p>
           </div>
-          <ul className="grid gap-4 lg:grid-cols-3 lg:gap-6">
+          <ul className="mx-auto grid w-full max-w-[768px] gap-4 sm:grid-cols-2 lg:gap-6">
             {PLANS.map((plan) => {
               const free = plan.monthlyPrice === 0;
               return (
@@ -425,7 +425,7 @@ export default function Home() {
                 >
                   <div className="flex flex-col gap-1">
                     <h3 className="type-h4">{plan.name}</h3>
-                    <p className="type-body-sm text-text-secondary">Até {plan.maxPatients} pacientes ativos</p>
+                    <p className="type-body-sm text-text-secondary">{patientLimitTitle(plan)}</p>
                   </div>
                   <p className="flex items-baseline gap-2">
                     <span className="type-stat">{free ? "Grátis" : fmtPrice(plan.monthlyPrice)}</span>
@@ -443,13 +443,6 @@ export default function Home() {
               );
             })}
           </ul>
-          <p className="type-body-sm text-text-secondary sm:text-center">
-            Mais de {PLANS[PLANS.length - 1]!.maxPatients} pacientes?{" "}
-            <a href={contactHref()} className="font-medium text-primary underline underline-offset-4">
-              Escreva para {CONTACT_TIER.email}
-            </a>
-            .
-          </p>
         </section>
 
         <section aria-labelledby="duvidas" className="mx-auto flex w-full max-w-[768px] flex-col gap-6 px-4 sm:px-6">

@@ -1,6 +1,5 @@
 "use client";
 
-import { Mail } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Alert } from "@/components/ui/alert";
@@ -14,19 +13,21 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/components/ui/toast";
 import { usePlanLimit } from "@/lib/billing/limit";
 import {
-  CONTACT_TIER,
   PAYMENT_METHOD_LABEL,
   PLANS,
   PLAN_SECTION_ID,
-  contactHref,
+  comparePlans,
   fmtPrice,
   getPlan,
+  isUnlimited,
+  patientLimitLabel,
+  patientLimitTitle,
   type Plan,
 } from "@/lib/billing/plans";
 import { subscriptionErrorMessage, useSubscription, useSubscriptionActions } from "@/lib/billing/subscription";
 import { usePatientUsage } from "@/lib/billing/usage";
 import { cn } from "@/lib/cn";
-import { fmtDayMonth, fmtNumber, fmtTime } from "@/lib/format";
+import { fmtDayMonth, fmtNumber, fmtTime, plural } from "@/lib/format";
 
 const TIER = "flex flex-col gap-4 rounded-md border p-4";
 
@@ -64,8 +65,9 @@ export function PlanCard() {
           ? `Próxima cobrança em ${changeDate}`
           : null;
   // Um único botão primário: a faixa logo acima da atual.
-  const nextUp = PLANS.find((p) => p.maxPatients > current.maxPatients);
-  const usage = `${fmtNumber(count)} de ${fmtNumber(current.maxPatients)} pacientes`;
+  const nextUp = PLANS.find((p) => comparePlans(p.id, current.id) > 0);
+  const unlimited = isUnlimited(current);
+  const usage = unlimited ? plural(count, "paciente", "pacientes") : `${fmtNumber(count)} de ${fmtNumber(current.maxPatients)} pacientes`;
 
   // A seção monta depois dos dados, quando o navegador já tentou a âncora: rola até ela e leva o foco.
   useEffect(() => {
@@ -202,9 +204,11 @@ export function PlanCard() {
           <p className="type-caption text-text-tertiary">Uso</p>
           <p className={cn("type-body font-medium tabular-nums", level === "ok" ? "text-text" : "text-warning-text")}>
             {usage}
-            {level === "atingido" ? " · limite atingido" : level === "perto" ? " · perto do limite" : ""}
+            {unlimited ? " · sem limite" : level === "atingido" ? " · limite atingido" : level === "perto" ? " · perto do limite" : ""}
           </p>
-          <Meter value={count} max={current.maxPatients} colorClass={level === "ok" ? "bg-primary" : "bg-warning"} label={`Uso: ${usage}`} />
+          {!unlimited && (
+            <Meter value={count} max={current.maxPatients} colorClass={level === "ok" ? "bg-primary" : "bg-warning"} label={`Uso: ${usage}`} />
+          )}
           <p className="type-body-sm text-text-tertiary">
             {level === "atingido"
               ? "Para cadastrar mais pacientes, mude de faixa ou desative quem você não atende mais. "
@@ -218,10 +222,10 @@ export function PlanCard() {
         <div className="flex flex-col">
           <h3 className="type-body font-semibold text-text">Faixas</h3>
           <p className="type-body-sm text-text-secondary">
-            Todas têm os mesmos recursos. O que muda é o número de pacientes.
+            As duas têm os mesmos recursos. O que muda é o número de pacientes.
           </p>
         </div>
-        <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <ul className="grid gap-4 sm:grid-cols-2">
           {PLANS.map((plan) => {
             const isCurrent = plan.id === current.id;
             const isScheduled = plan.id === scheduled?.id;
@@ -236,11 +240,11 @@ export function PlanCard() {
                   <p className="type-h3 tabular-nums">{fmtPrice(plan.monthlyPrice)}</p>
                   <p className="type-body-sm text-text-secondary">{plan.monthlyPrice === 0 ? "sem custo" : "por mês"}</p>
                 </div>
-                <p className="flex-1 type-body-sm text-text">Até {fmtNumber(plan.maxPatients)} pacientes</p>
+                <p className="flex-1 type-body-sm text-text">{patientLimitTitle(plan)}</p>
                 {!subscription.isPending &&
                   !isCurrent &&
                   !isScheduled &&
-                  (plan.maxPatients > current.maxPatients
+                  (comparePlans(plan.id, current.id) > 0
                     ? !overdue && (
                         <Link href={checkoutHref(plan)} className={buttonClasses(plan.id === nextUp?.id ? "primary" : "secondary")}>
                           {subscription.status === "active" ? "Mudar para esta" : "Assinar"}
@@ -251,20 +255,6 @@ export function PlanCard() {
               </li>
             );
           })}
-          <li className={cn(TIER, "border-border")}>
-            <p className="flex min-h-6 items-center type-body-sm font-semibold text-text">{CONTACT_TIER.name}</p>
-            <div className="flex flex-col">
-              <p className="type-h3">Sob consulta</p>
-              <p className="type-body-sm text-text-secondary">valor combinado</p>
-            </div>
-            <p className="flex-1 type-body-sm text-text">
-              Mais de {fmtNumber(PLANS[PLANS.length - 1]?.maxPatients ?? 0)} pacientes
-            </p>
-            <a href={contactHref()} className={buttonClasses("secondary")}>
-              <Mail aria-hidden="true" className="size-4" />
-              Falar com a equipe
-            </a>
-          </li>
         </ul>
         <p className="type-body-sm text-text-secondary">
           Você muda de faixa ou cancela aqui mesmo, quando quiser, e pode exportar seus dados antes e depois.
@@ -336,8 +326,8 @@ function ChangeDialog({
           {free
             ? overdue
               ? "Como o último pagamento não foi concluído, você passa para a faixa Inicial agora. Nada é apagado."
-              : `A cobrança para agora. Você continua na faixa ${current.name} até ${changeDate ?? "o fim do período pago"}, porque esse período já está pago. Depois passa para a faixa Inicial, com até ${fmtNumber(target.maxPatients)} pacientes, sem cobrança. Nada é apagado. Para voltar a uma faixa paga, é só assinar de novo.`
-            : `Você continua na faixa ${current.name} até ${changeDate ?? "a próxima cobrança"}. Depois passa para a faixa ${target.name}, com até ${fmtNumber(target.maxPatients)} pacientes por ${fmtPrice(target.monthlyPrice)} por mês. Nada é apagado e você pode desfazer até lá.`}
+              : `A cobrança para agora. Você continua na faixa ${current.name} até ${changeDate ?? "o fim do período pago"}, porque esse período já está pago. Depois passa para a faixa Inicial, com ${patientLimitLabel(target)}, sem cobrança. Nada é apagado. Para voltar a uma faixa paga, é só assinar de novo.`
+            : `Você continua na faixa ${current.name} até ${changeDate ?? "a próxima cobrança"}. Depois passa para a faixa ${target.name}, com ${patientLimitLabel(target)}, por ${fmtPrice(target.monthlyPrice)} por mês. Nada é apagado e você pode desfazer até lá.`}
         </p>
         {excess > 0 && (
           <Alert tone="warning" title={`Você tem ${fmtNumber(count)} pacientes ativos`}>
