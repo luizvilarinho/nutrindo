@@ -1,38 +1,54 @@
 "use client";
 
+import { useState } from "react";
+import { DietTabs } from "@/components/domain/diet-tabs";
 import { MacroLabel } from "@/components/domain/macro-label";
 import { PatientMealCard } from "@/components/domain/patient-meal-card";
 import { Dialog } from "@/components/ui/dialog";
 import { firstName, fmtDayMonth, fmtKcal, fmtNumber } from "@/lib/format";
-import { isPartial, type Patient, type Plan, resolveMeals } from "@nutrindo/core";
+import { isPartial, type Patient, type Plan, resolveDays, weekdaysText } from "@nutrindo/core";
 import { useBuilder } from "./builder-context";
 
 type Props = { open: boolean; onClose: () => void; plan: Plan; patient: Patient | null };
 
 /** "Ver como paciente": o plano numa moldura de celular, como a área do paciente mostra. */
 export function PatientPreviewDialog({ open, onClose, plan, patient }: Props) {
-  const { foods, nutritionistName: nutri } = useBuilder();
-  const resolved = resolveMeals(foods, plan.meals, { byTime: true });
+  const { foods, nutritionistName: nutri, dayId } = useBuilder();
+  const [picked, setPicked] = useState<string | null>(null);
+  const days = resolveDays(foods, plan, { byTime: true });
+  const day = days.find((d) => d.id === (picked ?? dayId)) ?? days[0];
+  const resolved = day.plan;
   const hide = patient?.hideNumbers ?? false;
   const t = resolved.totals.totals;
 
   return (
     <Dialog
       open={open}
-      onClose={onClose}
+      onClose={() => {
+        setPicked(null);
+        onClose();
+      }}
       size="md"
       title="Ver como paciente"
       description={hide ? "Calorias e macros estão ocultos para este paciente." : "Prévia da área do paciente no celular."}
     >
+      {plan.days && (
+        <div className="flex flex-col gap-2">
+          <DietTabs days={days} value={day.id} onChange={setPicked} />
+          <p className="type-body-sm text-text-secondary">
+            {day.weekdays.length > 0 ? `Aparece em: ${weekdaysText(day.weekdays, "longo")}.` : "Ainda sem dia da semana."}
+          </p>
+        </div>
+      )}
       <div className="mx-auto h-[640px] max-h-[70dvh] w-full max-w-[390px] overflow-y-auto rounded-md border-2 border-neutral-800 bg-bg">
         <div className="flex flex-col gap-6 px-4 py-6">
           <div className="flex flex-col gap-2">
             <h3 className="type-h1">Olá, {patient ? firstName(patient.name) : "paciente"}</h3>
             <p className="type-body text-text-secondary">
-              Seu plano com {nutri}, atualizado em {fmtDayMonth(plan.updatedAt)}.
+              Seu plano com {nutri}, atualizado em {fmtDayMonth(plan.publishedAt ?? plan.updatedAt)}.
             </p>
           </div>
-          {resolved.meals.length === 0 && <p className="type-body text-text-secondary">O plano ainda não tem refeições.</p>}
+          {resolved.meals.length === 0 && <p className="type-body text-text-secondary">{plan.days ? "Esta dieta" : "O plano"} ainda não tem refeições.</p>}
           {resolved.meals.map((m) => (
             <PatientMealCard key={m.meal.id} meal={m} showEstimate={!hide} />
           ))}

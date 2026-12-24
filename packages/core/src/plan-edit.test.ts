@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   addBlankMeal,
   addBlankOption,
+  addDay,
   addItem,
   addStandardMeals,
   addSubstitution,
@@ -13,6 +14,8 @@ import {
   duplicateMeal,
   duplicateMealOption,
   duplicateOption,
+  insertMeals,
+  isSortedByTime,
   mealFoodIds,
   moveItem,
   moveMeal,
@@ -20,13 +23,18 @@ import {
   parseQuantity,
   promoteMealOption,
   promoteSubstitution,
+  removeDay,
   removeItem,
   removeMeal,
   removeOption,
   removeSubstitution,
+  renameDay,
+  sortMealsByTime,
+  toggleWeekday,
   withQuantity,
   withUnit,
 } from "./plan-edit";
+import { contentOf, hasCoherentDays, mealsOfDay } from "./plan-days";
 import { arroz, item, meal, ovo, plan } from "./test-fixtures";
 
 const base = () => plan([meal("ml-1", [item("it-1", arroz, 100), item("it-2", ovo, 50, "m-ovo", 1)], "08:00"), meal("ml-2", [], "12:00")]);
@@ -118,5 +126,72 @@ describe("opções da refeição", () => {
     const { plan: withOption, optionId } = addBlankOption(p, "ml-1");
     p = addItem(withOption, "ml-1", optionId, createItem(arroz));
     expect(mealFoodIds(p.meals).sort()).toEqual([arroz.id, ovo.id].sort());
+  });
+});
+
+describe("dietas por dia", () => {
+  const two = () => addDay(base(), { copyFrom: null });
+
+  it("a primeira dieta continua valendo todos os dias e a nova começa sem dia", () => {
+    const { plan: p, dayId } = addDay(base());
+    expect(p.days).toMatchObject([{ name: "Dieta 1", weekdays: [0, 1, 2, 3, 4, 5, 6] }, { id: dayId, name: "Dieta 2", weekdays: [] }]);
+    expect(mealsOfDay(p, p.days![0]!.id).map((m) => m.id)).toEqual(["ml-1", "ml-2"]);
+    expect(mealsOfDay(p, dayId)).toEqual([]);
+    expect(hasCoherentDays(p)).toBe(true);
+  });
+
+  it("duplica com ids novos e nome livre", () => {
+    const { plan: p, dayId } = two();
+    const copy = mealsOfDay(p, dayId);
+    expect(copy.map((m) => m.name)).toEqual(["Refeição ml-1", "Refeição ml-2"]);
+    expect(new Set(p.meals.map((m) => m.id)).size).toBe(4);
+    const third = addDay(renameDay(p, p.days![0]!.id, "Proteica"), { copyFrom: dayId });
+    expect(third.plan.days!.map((d) => d.name)).toEqual(["Proteica", "Dieta 2", "Dieta 1"]);
+    expect(mealsOfDay(third.plan, third.dayId)).toHaveLength(2);
+    expect(hasCoherentDays(third.plan)).toBe(true);
+  });
+
+  it("no máximo 7 dietas", () => {
+    let p = base();
+    for (let i = 0; i < 9; i++) p = addDay(p).plan;
+    expect(p.days).toHaveLength(7);
+  });
+
+  it("um dia da semana só fica em uma dieta; tocar de novo desmarca", () => {
+    const { plan: p, dayId } = two();
+    const moved = toggleWeekday(toggleWeekday(p, dayId, 5), dayId, 2);
+    expect(moved.days!.map((d) => d.weekdays)).toEqual([[0, 1, 3, 4, 6], [2, 5]]);
+    expect(toggleWeekday(moved, dayId, 2).days!.map((d) => d.weekdays)).toEqual([[0, 1, 3, 4, 6], [5]]);
+  });
+
+  it("excluir até sobrar uma volta ao formato de dieta única", () => {
+    const { plan: p, dayId } = two();
+    const one = removeDay(p, dayId);
+    expect(contentOf(one)).toEqual(contentOf(base()));
+    expect(contentOf(one)).not.toHaveProperty("days");
+    expect(one.meals.every((m) => !("dayId" in m))).toBe(true);
+  });
+
+  it("mover, ordenar e adicionar ficam dentro da dieta, mesmo com as refeições intercaladas", () => {
+    const { plan: p, dayId } = two();
+    const [a, b] = p.meals.filter((m) => m.dayId === dayId);
+    const [x, y] = p.meals.filter((m) => m.dayId !== dayId);
+    const mixed = { ...p, meals: [x!, { ...a!, time: "20:00" }, y!, b!] };
+    expect(isSortedByTime(mixed, dayId)).toBe(false);
+    expect(isSortedByTime(mixed, x!.dayId)).toBe(true);
+    expect(moveMeal(mixed, b!.id, -1).meals.map((m) => m.id)).toEqual([x!.id, b!.id, y!.id, a!.id]);
+    expect(moveMeal(mixed, a!.id, -1).meals.map((m) => m.id)).toEqual(mixed.meals.map((m) => m.id));
+    expect(sortMealsByTime(mixed, dayId).meals.map((m) => m.id)).toEqual([x!.id, b!.id, y!.id, a!.id]);
+    const added = addBlankMeal(mixed, dayId);
+    expect(added.plan.meals.at(-1)).toMatchObject({ id: added.mealId, dayId, time: "23:00" });
+    expect(mealsOfDay(addStandardMeals(mixed, dayId), dayId)).toHaveLength(6);
+  });
+
+  it("refeição de modelo entra com a dieta de destino, não a de origem", () => {
+    const { plan: p, dayId } = two();
+    const source = [{ ...meal("tpl", [item("it-9", arroz, 10)]), dayId: "outra" }];
+    const inserted = insertMeals(p, source, dayId);
+    expect(inserted.plan.meals.at(-1)).toMatchObject({ id: inserted.mealIds[0], dayId });
+    expect(insertMeals(base(), source).plan.meals.at(-1)).not.toHaveProperty("dayId");
   });
 });

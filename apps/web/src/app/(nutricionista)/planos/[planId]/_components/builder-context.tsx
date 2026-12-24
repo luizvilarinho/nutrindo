@@ -13,6 +13,9 @@ export type PublishResult = { ok: true; id: string } | { ok: false; errors: stri
 export type BuilderCtx = {
   planId: string;
   readOnly: boolean;
+  /** Dieta aberta; null quando o plano tem uma só. */
+  dayId: string | null;
+  selectDay: (dayId: string) => void;
   /** Alimentos do rascunho (e os escolhidos nesta sessão). */
   foods: Map<string, Food>;
   recent: Food[];
@@ -21,7 +24,7 @@ export type BuilderCtx = {
   rememberFoods: (foods: Food[]) => void;
   /** Aplica uma edição pura ao rascunho. */
   edit: (recipe: (plan: Plan) => Plan) => void;
-  /** Edição que remove algo: mostra o aviso com "Desfazer" (volta as refeições de antes). */
+  /** Edição que remove algo: mostra o aviso com "Desfazer" (volta as refeições e dietas de antes). */
   remove: (recipe: (plan: Plan) => Plan, message: string) => void;
   openMeasure: (request: MeasureRequest) => void;
   confirm: (request: ConfirmRequest) => void;
@@ -33,7 +36,7 @@ export type BuilderCtx = {
   setGoal: (values: GoalValues | null) => Promise<boolean>;
   syncGoal: () => Promise<boolean>;
   /** `null` = não chegou a publicar (falha já avisada). */
-  publish: () => Promise<PublishResult | null>;
+  publish: (endsOn: string | null) => Promise<PublishResult | null>;
 };
 
 export const BuilderContext = createContext<BuilderCtx | null>(null);

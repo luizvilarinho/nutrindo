@@ -8,7 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Meter } from "@/components/ui/meter";
 import { cn } from "@/lib/cn";
 import { fmtDateFull, fmtKcal, fmtNumber } from "@/lib/format";
-import type { NutrientKey, PlanGoal, ResolvedPlan } from "@nutrindo/core";
+import type { NutrientKey, NutrientSum, PlanGoal, ResolvedPlan } from "@nutrindo/core";
 import { GOAL_TOLERANCE, NUTRIENT_LABELS, compareToGoal } from "@nutrindo/core";
 import { invalidNames, partialText, signed } from "../_lib/plan-view";
 
@@ -79,6 +79,9 @@ function NutrientRow({ k, value, goal, partial }: { k: NutrientKey; value: numbe
 type Props = {
   resolved: ResolvedPlan;
   goal: PlanGoal | null;
+  /** Nome da dieta aberta e média da semana; null no plano de uma dieta só. */
+  dietName: string | null;
+  average: NutrientSum | null;
   readOnly: boolean;
   onGoal: () => void;
   onComposition: () => void;
@@ -86,9 +89,15 @@ type Props = {
   embedded?: boolean;
 };
 
+/** Título do painel e do diálogo de totais. */
+export function totalsTitle(dietName: string | null): string {
+  return dietName ? `Totais do dia · ${dietName}` : "Totais do dia";
+}
+
 /** Painel "Totais do dia": energia e macros contra a meta, fibra, itens sem dado e kcal por refeição. */
-export function TotalsPanel({ resolved, goal, readOnly, onGoal, onComposition, embedded = false }: Props) {
+export function TotalsPanel({ resolved, goal, dietName, average, readOnly, onGoal, onComposition, embedded = false }: Props) {
   const titleId = useId();
+  const title = totalsTitle(dietName);
   const { totals, missing } = resolved.totals;
   const invalid = invalidNames(resolved);
   const partialMain = MAIN_KEYS.some((k) => missing[k].length > 0);
@@ -102,14 +111,14 @@ export function TotalsPanel({ resolved, goal, readOnly, onGoal, onComposition, e
   return (
     <aside
       aria-labelledby={embedded ? undefined : titleId}
-      aria-label={embedded ? "Totais do dia" : undefined}
+      aria-label={embedded ? title : undefined}
       className={cn("flex min-w-0 flex-col gap-4", !embedded && "rounded-md border border-border bg-surface p-4 sm:p-6")}
     >
       {(!embedded || overall !== null) && (
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
           {!embedded && (
             <h2 id={titleId} className="type-h4">
-              Totais do dia
+              {title}
             </h2>
           )}
           {overall === "parcial" && (
@@ -191,6 +200,17 @@ export function TotalsPanel({ resolved, goal, readOnly, onGoal, onComposition, e
           </ul>
         )}
       </div>
+
+      {average && (
+        <div className="flex flex-col gap-2 border-t border-border pt-4 type-body-sm">
+          <h3 className="font-medium text-text">Média da semana</h3>
+          <p className="tabular-nums text-text-secondary">
+            {fmtKcal(average.totals.kcal)} · P {fmtNumber(average.totals.proteinG)} g · C {fmtNumber(average.totals.carbsG)} g · G{" "}
+            {fmtNumber(average.totals.fatG)} g{MAIN_KEYS.some((k) => average.missing[k].length > 0) && " (parcial)"}
+          </p>
+          <p className="type-caption text-text-tertiary">Considera os dias com dieta.</p>
+        </div>
+      )}
 
       <div className="flex flex-col items-start gap-2 type-body-sm">
         <button type="button" onClick={onComposition} className="font-medium text-primary hover:underline">

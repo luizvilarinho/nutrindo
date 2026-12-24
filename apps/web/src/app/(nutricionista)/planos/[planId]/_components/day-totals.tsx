@@ -13,14 +13,14 @@ import { signed } from "../_lib/plan-view";
 const ROWS = ["kcal", "proteinG", "carbsG", "fatG"] as const;
 
 /** Bloco "Total do dia" no fim do plano: energia e macros da Opção 1 de cada refeição, ao lado da meta do plano. */
-export function DayTotals({ resolved, goal }: { resolved: ResolvedPlan; goal: PlanGoal | null }) {
+export function DayTotals({ resolved, goal, dietName }: { resolved: ResolvedPlan; goal: PlanGoal | null; dietName: string | null }) {
   const titleId = useId();
   const { totals, missing } = resolved.totals;
 
   return (
     <section aria-labelledby={titleId} className="flex min-w-0 flex-col gap-4 rounded-md border border-border bg-surface p-4 sm:p-6">
       <h2 id={titleId} className="type-h4">
-        Total do dia
+        {dietName ? `Total do dia · ${dietName}` : "Total do dia"}
       </h2>
       <table className="w-full type-body-sm tabular-nums">
         <thead>

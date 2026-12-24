@@ -88,7 +88,7 @@ export function Dialog({ open, onClose, title, description, children, footer, si
         if (e.target === e.currentTarget) onClose();
       }}
       className={cn(
-        "m-auto w-[calc(100%-32px)] max-w-none bg-transparent p-0 text-text",
+        "m-auto max-h-none w-[calc(100%-32px)] max-w-none bg-transparent p-0 text-text",
         placement === "bottom" && "mb-0 w-full sm:mb-auto sm:w-[calc(100%-32px)]",
         SIZES[size],
       )}

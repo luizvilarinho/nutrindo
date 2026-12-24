@@ -1,4 +1,4 @@
-import type { Template } from "@nutrindo/core";
+import { contentOf, type Template } from "@nutrindo/core";
 import type { TemplateRow } from "@nutrindo/db";
 
 export function toDomainTemplate(row: TemplateRow): Template {
@@ -7,8 +7,7 @@ export function toDomainTemplate(row: TemplateRow): Template {
     kind: row.kind === "plan" ? "plano" : "refeicao",
     name: row.name,
     description: row.description,
-    meals: row.content.meals,
-    generalNotes: row.content.generalNotes,
+    ...contentOf(row.content),
     createdAt: row.createdAt.toISOString(),
   };
 }

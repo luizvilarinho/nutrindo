@@ -54,4 +54,23 @@ describe.skipIf(!hasDb)("exports", () => {
       expect(await callerFor(tx, a).exports.recent()).toHaveLength(1);
       expect(await callerFor(tx, b).exports.recent()).toEqual([]);
     }));
+
+  it("plano com duas dietas leva os dias, o número de dietas e o fim", () =>
+    withRollback(async (tx) => {
+      const nutri = await createNutritionist(tx);
+      const patient = await createPatient(tx, nutri.id);
+      const days = [
+        { id: "a", name: "Proteica", weekdays: [0, 1] },
+        { id: "b", name: "Carboidrato", weekdays: [2] },
+      ];
+      await createPlan(tx, patient, nutri.id, { endsOn: "2027-01-31", content: { meals: [], days, generalNotes: "" } });
+
+      const { files } = await callerFor(tx, nutri).exports.full();
+      const [header, row] = files.find((f) => f.path === "planos.csv")!.content.replace(/^\uFEFF/, "").split(/\r?\n/);
+      const names = header!.split(";");
+      const values = row!.split(";");
+      expect(values[names.indexOf("dietas")]).toBe("2");
+      expect(values[names.indexOf("fim_do_plano")]).toBe("2027-01-31");
+      expect(JSON.parse(files.find((f) => f.path === "nutrindo.json")!.content).planos[0].days).toEqual(days);
+    }));
 });

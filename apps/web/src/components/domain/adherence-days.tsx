@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, Dot, Minus } from "lucide-react";
+import { Check, Dot, Minus, Slash } from "lucide-react";
 import { cn } from "@/lib/cn";
 import { addDays, fmtDateShort, parseDate, toISODate } from "@/lib/format";
 import type { DayStatus } from "@nutrindo/core";
@@ -15,6 +15,7 @@ export const DAY_STATUS_LABELS: Record<DayStatus, string> = {
   empty: "sem registro",
   future: "ainda não chegou",
   before: "antes do plano",
+  off: "sem dieta neste dia",
 };
 
 function stateClasses(status: DayStatus): string {
@@ -23,7 +24,7 @@ function stateClasses(status: DayStatus): string {
     status === "part" && "bg-peach-100 text-peach-800",
     status === "miss" && "bg-neutral-100 text-text-secondary",
     status === "empty" && "border border-dashed border-neutral-300 text-text-tertiary",
-    (status === "future" || status === "before") && "text-text-tertiary",
+    (status === "future" || status === "before" || status === "off") && "text-text-tertiary",
   );
 }
 
@@ -36,9 +37,9 @@ export function dayCellClasses(status: DayStatus, isToday: boolean): string {
   );
 }
 
-const GLYPHS: Partial<Record<DayStatus, typeof Check>> = { ok: Check, part: Minus, miss: Dot };
+const GLYPHS: Partial<Record<DayStatus, typeof Check>> = { ok: Check, part: Minus, miss: Dot, off: Slash };
 
-/** Glifo do estado (✓ seguiu, – em parte, · não seguiu), para o status não depender só da cor. */
+/** Glifo do estado (✓ seguiu, – em parte, · não seguiu, / sem dieta), para o status não depender só da cor. */
 export function DayGlyph({ status }: { status: DayStatus }) {
   const Icon = GLYPHS[status];
   return Icon ? <Icon aria-hidden="true" className="size-3 shrink-0" strokeWidth={status === "miss" ? 4 : 2.5} /> : null;
@@ -51,12 +52,14 @@ export function mondayOf(date: string): string {
   return addDays(date, -offset);
 }
 
-export function DayLegend({ className }: { className?: string }) {
+/** `off`: inclui "Sem dieta" (só quando algum dia mostrado é assim). */
+export function DayLegend({ off = false, className }: { off?: boolean; className?: string }) {
   const items: [DayStatus, string][] = [
     ["ok", "Seguiu"],
     ["part", "Em parte"],
     ["miss", "Não seguiu"],
     ["empty", "Sem registro"],
+    ...(off ? [["off", "Sem dieta"] as [DayStatus, string]] : []),
   ];
   return (
     <ul className={cn("flex flex-wrap gap-4 type-caption text-text-secondary", className)}>
@@ -108,7 +111,7 @@ export function AdherenceDays({ statusOf, weeks = 1, showLegend = false }: Props
           );
         })}
       </ul>
-      {showLegend && <DayLegend className="pt-2" />}
+      {showLegend && <DayLegend off={days.some((d) => statusOf(d) === "off")} className="pt-2" />}
     </div>
   );
 }

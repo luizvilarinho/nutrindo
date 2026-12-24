@@ -216,6 +216,8 @@ const PROCEDURES: Record<string, Entry> = {
   },
   "plans.publishChecks": { kind: "nutritionist", call: (c, ids) => c.plans.publishChecks({ id: ids.draftB }) },
   "plans.publish": { kind: "nutritionist", call: (c, ids) => c.plans.publish({ id: ids.draftB, revision: 0 }) },
+  "plans.updateNotes": { kind: "nutritionist", call: (c, ids) => c.plans.updateNotes({ id: ids.planB, revision: 0, generalNotes: "x" }) },
+  "plans.setEndDate": { kind: "nutritionist", call: (c, ids) => c.plans.setEndDate({ id: ids.planB, revision: 0, endsOn: null }) },
   "plans.pdfData": { kind: "nutritionist", call: (c, ids) => c.plans.pdfData({ id: ids.planB }) },
 
   "exports.full": { kind: "nutritionist", call: (c) => c.exports.full(), own: (r: { files: { content: string }[] }) => expect(JSON.stringify(r)).not.toContain(B_NAME) },

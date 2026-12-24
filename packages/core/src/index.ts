@@ -12,6 +12,7 @@ export * from "./in-app-browser";
 export * from "./nutrition";
 export * from "./patient-list";
 export * from "./plan";
+export * from "./plan-days";
 export * from "./plan-document";
 export * from "./plan-edit";
 export * from "./schemas";

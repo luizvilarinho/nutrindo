@@ -1,6 +1,6 @@
-import type { DraftContent, GoalValues } from "@nutrindo/core";
+import { addDays, APP_TIME_ZONE, todayIn, type DraftContent, type GoalValues } from "@nutrindo/core";
 import { schema, type Database } from "@nutrindo/db";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { callerFor, closeTestDb, createNutritionist, createPatient, createPlan, hasDb, recordConversions, withRollback } from "../test/harness";
 
@@ -32,6 +32,23 @@ function doc(items: { foodId: string; measureId?: string | null; quantity: numbe
       },
     ],
     generalNotes,
+  };
+}
+
+/** Ciclo de carboidratos: "a" (proteica, 100 g) e "b" (carboidrato, 300 g), domingo livre. */
+function cycle(foodId: string): DraftContent {
+  const [meal] = doc([]).meals;
+  const item = (grams: number) => ({ id: `it-${grams}`, foodId, quantity: grams, measureId: null, grams, substitutions: [] });
+  return {
+    days: [
+      { id: "a", name: "Proteica", weekdays: [0, 1, 3, 4] },
+      { id: "b", name: "Carboidrato", weekdays: [2, 5] },
+    ],
+    meals: [
+      { ...meal!, id: "p", dayId: "a", items: [item(100)] },
+      { ...meal!, id: "c", dayId: "b", items: [item(300)] },
+    ],
+    generalNotes: "",
   };
 }
 
@@ -151,7 +168,10 @@ describe.skipIf(!hasDb)("plans", () => {
       const draft = (await caller.plans.get({ id: second })).plan;
       expect(draft).toMatchObject({ status: "rascunho", title: "Versão 1", basedOn: { kind: "plano", name: "Versão 1" } });
       expect(draft.meals[0]!.items[0]).not.toHaveProperty("snapshot");
+      const before = (await caller.plans.get({ id: first })).revision;
       expect(await caller.plans.publish({ id: second, revision: 0 })).toEqual({ ok: true, id: second });
+      // A revisão sobe ao arquivar: é por ela que a tela aberta no plano antigo percebe a troca.
+      expect((await caller.plans.get({ id: first })).revision).toBe(before + 1);
 
       const summary = await caller.plans.listByPatient({ patientId: patient.id });
       expect(summary.current?.id).toBe(second);
@@ -212,6 +232,123 @@ describe.skipIf(!hasDb)("plans", () => {
 
       await caller.plans.deleteDraft({ id: withGoal });
       await expect(caller.plans.get({ id: withGoal })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    }));
+
+  it("dietas por dia: salvar, publicar, duplicar, virar modelo e aplicar modelo de refeição mantêm os dias", () =>
+    withRollback(async (tx) => {
+      const { nutri, patient, caller } = await setup(tx);
+      const { food } = await feijao(tx);
+      const { id } = await caller.plans.create({ patientId: patient.id, source: { kind: "zero" } });
+      const content = cycle(food.id);
+      await caller.plans.saveDraft({ id, revision: 0, title: "Ciclo", content });
+      expect((await caller.plans.get({ id })).plan).toMatchObject(content);
+      const names = content.days!.map(({ id: dayId, name }) => ({ id: dayId, name }));
+      expect((await caller.plans.drafts()).find((d) => d.id === id)?.days).toEqual(names);
+
+      // Refeição de modelo: em plano com dietas, precisa dizer em qual entra.
+      const { id: mealTpl } = await caller.templates.saveFromMeal({ planId: id, mealId: "p", name: "Refeição", includeGuidance: true });
+      expect((await caller.templates.get({ id: mealTpl })).meals[0]).not.toHaveProperty("dayId");
+      await expect(caller.plans.applyMealTemplate({ id, revision: 1, templateId: mealTpl })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      await expect(caller.plans.applyMealTemplate({ id, revision: 1, templateId: mealTpl, dayId: "outra" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      await caller.plans.applyMealTemplate({ id, revision: 1, templateId: mealTpl, dayId: "b" });
+      expect((await caller.plans.get({ id })).plan.meals.map((m) => m.dayId)).toEqual(["a", "b", "b"]);
+
+      // Dieta sem dia bloqueia; domingo livre não.
+      const noDay = { ...content, days: [content.days![0]!, { ...content.days![1]!, weekdays: [] }] };
+      await caller.plans.saveDraft({ id, revision: 2, title: "Ciclo", content: noDay });
+      expect(await caller.plans.publish({ id, revision: 3 })).toMatchObject({ ok: false, errors: ['A dieta "Carboidrato" não tem dia da semana.'] });
+      await caller.plans.saveDraft({ id, revision: 3, title: "Ciclo", content });
+      expect(await caller.plans.publish({ id, revision: 4 })).toMatchObject({ ok: true });
+
+      const current = (await caller.plans.listByPatient({ patientId: patient.id })).current!;
+      const per100 = Number(food.energyKcal);
+      expect(current).toMatchObject({ dayCount: 2, mealCount: 2 });
+      expect(current.kcal).toBeCloseTo(per100);
+      expect(current.kcalMax).toBeCloseTo(per100 * 3);
+      expect(current).not.toHaveProperty("days");
+
+      const { id: again } = await caller.plans.createDraftFrom({ planId: id });
+      const { id: tpl } = await caller.templates.saveFromPlan({ planId: id, name: "Ciclo", includeGuidance: true });
+      const other = await createPatient(tx, nutri.id, { name: "Bruno Lima" });
+      const { id: fromTpl } = await caller.plans.create({ patientId: other.id, source: { kind: "modelo", templateId: tpl } });
+      for (const copy of [(await caller.plans.get({ id: again })).plan, await caller.templates.get({ id: tpl }), (await caller.plans.get({ id: fromTpl })).plan]) {
+        expect(copy.days).toEqual(content.days);
+        expect(copy.meals.map((m) => m.dayId)).toEqual(["a", "b"]);
+      }
+
+      // Aba com a versão antiga do app apagaria as dietas: é recusada.
+      const meals = content.meals;
+      await expect(caller.plans.saveDraft({ id: again, revision: 0, title: "x", content: { meals, generalNotes: "" } })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    }));
+
+  it("fim do plano ao publicar: de hoje até um ano, ou sem data", () =>
+    withRollback(async (tx) => {
+      const { patient, caller } = await setup(tx);
+      const { food } = await feijao(tx);
+      const today = todayIn(APP_TIME_ZONE, new Date());
+      const { id } = await caller.plans.create({ patientId: patient.id, source: { kind: "zero" } });
+      await caller.plans.saveDraft({ id, revision: 0, title: "Plano", content: doc([{ foodId: food.id, quantity: 100, grams: 100 }]) });
+      for (const endsOn of [addDays(today, -1), addDays(today, 366)])
+        await expect(caller.plans.publish({ id, revision: 1, endsOn })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      await caller.plans.publish({ id, revision: 1, endsOn: addDays(today, 30) });
+      expect((await caller.plans.get({ id })).plan.endsOn).toBe(addDays(today, 30));
+      // A cópia para o próximo plano não leva a data.
+      const { id: next } = await caller.plans.createDraftFrom({ planId: id });
+      expect((await caller.plans.get({ id: next })).plan.endsOn).toBeNull();
+    }));
+
+  it("orientações e fim mudam no publicado, sem nova versão; refeições, rascunho e arquivado não", () =>
+    withRollback(async (tx) => {
+      const { nutri, patient, caller } = await setup(tx);
+      const { id } = await createPlan(tx, patient, nutri.id);
+      const before = await caller.plans.get({ id });
+      const generalNotes = 'Beba "2 L" de água\\dia.\nEvite açúcar: 100% \'zero\'.';
+      const saved = await caller.plans.updateNotes({ id, revision: 0, generalNotes });
+      expect(saved.revision).toBe(1);
+      const after = await caller.plans.get({ id });
+      expect(after.plan).toMatchObject({ generalNotes, meals: before.plan.meals, publishedAt: before.plan.publishedAt, status: "publicado" });
+
+      // Segunda aba, com a revisão antiga.
+      await expect(caller.plans.updateNotes({ id, revision: 0, generalNotes: "outra" })).rejects.toMatchObject({ code: "CONFLICT" });
+      await expect(caller.plans.updateNotes({ id, revision: 1, generalNotes: "x".repeat(5001) })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+      const today = todayIn(APP_TIME_ZONE, new Date());
+      await expect(caller.plans.setEndDate({ id, revision: 1, endsOn: addDays(today, -1) })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      await caller.plans.setEndDate({ id, revision: 1, endsOn: addDays(today, 45) });
+      expect((await caller.plans.get({ id })).plan.endsOn).toBe(addDays(today, 45));
+      await caller.plans.setEndDate({ id, revision: 2, endsOn: null });
+      expect((await caller.plans.get({ id })).plan.endsOn).toBeNull();
+
+      const events = await tx.select().from(auditEvents).where(eq(auditEvents.resourceId, id));
+      expect(events.map((e) => e.action).sort()).toEqual(["plan.end_changed", "plan.end_changed", "plan.notes_updated"]);
+      expect(JSON.stringify(events)).not.toContain("açúcar");
+
+      for (const status of ["draft", "archived"] as const) {
+        const { id: other } = await createPlan(tx, patient, nutri.id, { status });
+        await expect(caller.plans.updateNotes({ id: other, revision: 0, generalNotes: "x" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+        await expect(caller.plans.setEndDate({ id: other, revision: 0, endsOn: null })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      }
+      const stranger = callerFor(tx, await createNutritionist(tx));
+      await expect(stranger.plans.updateNotes({ id, revision: 3, generalNotes: "x" })).rejects.toMatchObject({ code: "NOT_FOUND" });
+      await expect(stranger.plans.setEndDate({ id, revision: 3, endsOn: null })).rejects.toMatchObject({ code: "NOT_FOUND" });
+    }));
+
+  it("trigger: no publicado só passam orientações e fim; no arquivado, nada", () =>
+    withRollback(async (tx) => {
+      const { nutri, patient } = await setup(tx);
+      const content = cycle("f-1");
+      const { id } = await createPlan(tx, patient, nutri.id, { content });
+      const write = (values: Partial<typeof plans.$inferInsert>, planId = id) => tx.transaction((sp) => sp.update(plans).set(values).where(eq(plans.id, planId)));
+      await write({ content: { ...content, generalNotes: "nova" } });
+      await write({ endsOn: "2027-01-31" });
+      await expect(write({ content: { ...content, meals: content.meals.slice(0, 1) } })).rejects.toThrow();
+      await expect(write({ content: { ...content, days: content.days!.map((d) => ({ ...d, weekdays: [] })) } })).rejects.toThrow();
+      await expect(write({ goal: { ...GOAL, createdAt: "x", inheritedFromGoalId: null, editedInPlan: true } })).rejects.toThrow();
+      await expect(tx.transaction((sp) => sp.execute(sql`update plans set content = content - 'generalNotes' where id = ${id}`))).rejects.toThrow();
+      await expect(write({ status: "archived", content: { ...content, generalNotes: "junto" } })).rejects.toThrow();
+      await write({ status: "archived", archivedAt: new Date() });
+      await expect(write({ content: { ...content, generalNotes: "depois" } })).rejects.toThrow();
+      await expect(write({ endsOn: null })).rejects.toThrow();
     }));
 
   it("posse: plano, paciente e modelo de outra nutricionista respondem NOT_FOUND", () =>

@@ -116,7 +116,7 @@ export function AdherenceCalendar({ statusOf, month: monthKey, onMonthChange, on
         })}
         {Array.from({ length: trailing }, (_, i) => outside(daysInMonth + i + 1))}
       </ul>
-      {showLegend && <DayLegend />}
+      {showLegend && <DayLegend off={Array.from({ length: daysInMonth }, (_, i) => addDays(firstIso, i)).some((d) => statusOf(d) === "off")} />}
     </div>
   );
 }

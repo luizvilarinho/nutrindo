@@ -9,6 +9,7 @@ import {
   toISODateIn,
   todayActivity,
   todayIn,
+  weekdayIndex,
   type Dashboard,
   type DayStatus,
 } from "@nutrindo/core";
@@ -17,7 +18,7 @@ import { and, asc, desc, eq, gte, lte } from "drizzle-orm";
 import { z } from "zod";
 import { toDomainCheckIn, toDomainCheckInStatus } from "../mappers/check-in";
 import { assertOwnPatient } from "../ownership";
-import { adherenceOf, loadCheckInsSince, loadPlanHeads } from "../patient-data";
+import { adherenceOf, dietScheduleOf, loadCheckInsSince, loadPlanHeads } from "../patient-data";
 import { createTRPCRouter, nutritionistProcedure } from "../trpc";
 import { searchFoodRows } from "./foods";
 import { loadPatientRows } from "./patients";
@@ -28,11 +29,6 @@ const { checkIns, patients } = schema;
 
 /** Resultados de cada grupo na busca global. */
 const SEARCH_LIMIT = 5;
-
-/** Segunda-feira (0) a domingo (6) de uma data "AAAA-MM-DD". */
-function weekdayIndex(isoDate: string): number {
-  return (new Date(`${isoDate}T12:00:00Z`).getUTCDay() + 6) % 7;
-}
 
 /** Semana (segunda a domingo) da data. */
 export function weekOf(isoDate: string): string[] {
@@ -87,13 +83,16 @@ export const followUpRouter = createTRPCRouter({
           .from(checkIns)
           .where(and(eq(checkIns.patientId, input.patientId), gte(checkIns.date, grid[0]!), lte(checkIns.date, grid[grid.length - 1]!))),
       ]);
-      const firstAt = firstPublishedAt(plans.get(input.patientId) ?? []);
+      const heads = plans.get(input.patientId) ?? [];
+      const firstAt = firstPublishedAt(heads);
+      const { hasDietOn } = dietScheduleOf(heads);
       return grid.map((date) => ({
         date,
         status: dayStatus({
           date,
           checkIns: rows.filter((r) => r.date === date).map((r) => ({ status: toDomainCheckInStatus(r.status) })),
           firstPublishedAt: firstAt,
+          hasDiet: hasDietOn(date),
           now,
           tz: APP_TIME_ZONE,
         }),

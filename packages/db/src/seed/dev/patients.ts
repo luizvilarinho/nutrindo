@@ -179,7 +179,7 @@ function namedPatients(ctx: Ctx): SeedPatient[] {
     { account: "marina", name: "Marina Costa", age: 34, sex: "F", objective: "Emagrecimento", remoteCare: true, createdDaysAgo: 265 },
     {
       archived: [{ source: "marina-out", title: "Plano de outubro", publishedDaysAgo: 45, archivedDaysAgo: 13 }],
-      current: { source: "marina-nov", title: "Plano de novembro", publishedDaysAgo: 13, openedAt: clock.at(13, "20:14") },
+      current: { source: "marina-nov", title: "Plano de novembro", publishedDaysAgo: 13, openedAt: clock.at(13, "20:14"), endsInDays: 5 },
       draft: { source: "marina-dez", title: "Plano de dezembro", editedAt: clock.at(0) },
       adherence: 0.7,
       checkinRate: 0.92,

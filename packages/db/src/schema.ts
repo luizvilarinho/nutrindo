@@ -344,6 +344,8 @@ export const plans = pgTable(
     revision: integer("revision").notNull().default(0),
     publishedAt: timestamp("published_at", { withTimezone: true }),
     archivedAt: timestamp("archived_at", { withTimezone: true }),
+    /** Fim previsto do plano: só avisa o paciente. Muda também no publicado (trigger em app_private). */
+    endsOn: date("ends_on"),
     createdAt: createdAt(),
     updatedAt: updatedAt(),
   },

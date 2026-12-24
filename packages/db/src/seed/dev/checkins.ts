@@ -1,5 +1,5 @@
 // Check-ins do seed de desenvolvimento (adaptado de apps/web/src/lib/mock/seed/checkins.ts).
-import type { CheckIn, CheckInStatus, Plan } from "@nutrindo/core";
+import { mealsForDate, type CheckIn, type CheckInStatus, type Plan } from "@nutrindo/core";
 import type { PlanScenario } from "./plans";
 import { pick, type SeedClock, type SeedIds } from "./random";
 
@@ -39,7 +39,7 @@ export function buildCheckIns(
     const dayEnd = clock.at(d, "23:59");
     const plan = published.find((p) => (p.publishedAt as string) <= dayEnd && (!p.archivedAt || p.archivedAt > dayStart));
     if (!plan) continue;
-    for (const meal of plan.meals) {
+    for (const meal of mealsForDate(plan, clock.date(d))) {
       const [h = 0, m = 0] = meal.time.split(":").map(Number);
       const minutes = Math.min(23 * 60 + 59, h * 60 + m + Math.floor(rand() * 50));
       const at = clock.at(d, hhmm(minutes));
@@ -54,14 +54,14 @@ export function buildCheckIns(
   return out;
 }
 
-/** Check-ins de hoje da Marina como no estudo de layout (café parcial, almoço seguido). */
+/** Check-ins de hoje da Marina como no estudo de layout (café parcial, almoço seguido); em dia sem dieta, nenhum. */
 export function applyMarinaToday(checkIns: CheckIn[], plan: Plan, ctx: { clock: SeedClock; ids: SeedIds }): CheckIn[] {
   const { clock, ids } = ctx;
   const today = clock.date(0);
   const rest = checkIns.filter((c) => !(c.patientId === plan.patientId && c.date === today));
   const nowIso = clock.now.toISOString();
   const fixed: CheckIn[] = [];
-  const [cafe, almoco] = plan.meals;
+  const [cafe, almoco] = mealsForDate(plan, today);
   const cafeAt = clock.at(0, "07:40");
   if (cafe && cafeAt <= nowIso)
     fixed.push({ id: ids.uuid(), patientId: plan.patientId, planId: plan.id, mealId: cafe.id, mealName: cafe.name, date: today, status: "parcial", note: "Troquei o pão por tapioca.", at: cafeAt });

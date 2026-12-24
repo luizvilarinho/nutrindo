@@ -4,12 +4,12 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState, type ReactNode } from "react";
 import { cn } from "@/lib/cn";
-import { isPartial, matchesText, mealFoodIds, type Meal, type PlanListItem, type PlanSource, resolveMeals } from "@nutrindo/core";
+import { isPartial, kcalRange, matchesText, mealFoodIds, type PlanListItem, type PlanSource, resolveDays } from "@nutrindo/core";
 import { useFoodsMap } from "@/lib/api/foods";
 import { usePatient, usePatientList } from "@/lib/api/patients";
 import { useCreatePlan, usePlan, usePlanList } from "@/lib/api/plans";
 import { useTemplates } from "@/lib/api/templates";
-import { firstName as firstNameOf, fmtDateShort, fmtKcal, fmtNumber } from "@/lib/format";
+import { firstName as firstNameOf, fmtDateShort, fmtNumber, planKcalText } from "@/lib/format";
 import { Alert } from "../ui/alert";
 import { Avatar, avatarTone } from "../ui/avatar";
 import { Button, buttonClasses } from "../ui/button";
@@ -17,6 +17,7 @@ import { Dialog } from "../ui/dialog";
 import { Field, Input, RadioGroup } from "../ui/input";
 import { Skeleton } from "../ui/skeleton";
 import { useToast } from "../ui/toast";
+import { DietTabs } from "@/components/domain/diet-tabs";
 import { MacroLabel } from "./macro-label";
 import { PlanStatusBadge } from "./plan-status-badge";
 
@@ -108,12 +109,13 @@ function NewPlanFlow({ onClose, patientId: fixedPatient, templateId: fixedTempla
 
   const template = templateId ? (templates.data?.find((t) => t.id === templateId) ?? null) : null;
   const sourcePlan = sourcePlanQuery.data?.plan ?? null;
-  const reviewMeals: Meal[] = step !== "conferir" ? [] : origin === "modelo" ? (template?.meals ?? []) : (sourcePlan?.meals ?? []);
+  const [reviewDay, setReviewDay] = useState<string | null>(null);
+  const review = (step !== "conferir" ? null : origin === "modelo" ? template : sourcePlan) ?? { meals: [], generalNotes: "" };
   const templateIds = useMemo(
     () => (needsTemplates && step === "origem" ? (templates.data ?? []).flatMap((t) => mealFoodIds(t.meals)) : NO_IDS),
     [needsTemplates, step, templates.data],
   );
-  const foods = useFoodsMap(step === "conferir" ? mealFoodIds(reviewMeals) : templateIds);
+  const foods = useFoodsMap(step === "conferir" ? mealFoodIds(review.meals) : templateIds);
 
   const patient = patientQuery.data?.patient ?? null;
   const drafts = patientPlans.data?.drafts ?? [];
@@ -266,7 +268,7 @@ function NewPlanFlow({ onClose, patientId: fixedPatient, templateId: fixedTempla
                     <p className="type-body-sm text-text-secondary">Nenhum modelo de plano. Crie no construtor, em Salvar como modelo.</p>
                   )}
                   {planTemplates.map((t) => {
-                    const totals = resolveMeals(foods.map, t.meals).totals;
+                    const days = resolveDays(foods.map, t);
                     return (
                       <Choice key={t.id} selected={t.id === templateId} onSelect={() => setTemplateId(t.id)}>
                         <span className="flex min-w-0 flex-1 flex-col">
@@ -276,8 +278,7 @@ function NewPlanFlow({ onClose, patientId: fixedPatient, templateId: fixedTempla
                           {t.description && <span className="truncate type-body-sm text-text-tertiary">{t.description}</span>}
                         </span>
                         <span className="shrink-0 type-body-sm tabular-nums text-text-secondary">
-                          {t.meals.length} refeições · {fmtKcal(totals.totals.kcal)}
-                          {isPartial(totals.missing, "kcal") && " parcial"}
+                          {t.meals.length} refeições · {planKcalText({ ...kcalRange(days), dayCount: days.length })}
                         </span>
                       </Choice>
                     );
@@ -343,7 +344,7 @@ function NewPlanFlow({ onClose, patientId: fixedPatient, templateId: fixedTempla
                     </span>
                     <span className="type-body-sm tabular-nums text-text-tertiary">
                       {pl.publishedAt ? `Publicado em ${fmtDateShort(pl.publishedAt)}` : `Editado em ${fmtDateShort(pl.updatedAt)}`} ·{" "}
-                      {fmtKcal(pl.kcal)}
+                      {planKcalText(pl)}
                     </span>
                   </span>
                   <PlanStatusBadge status={planBadge(pl)} />
@@ -361,9 +362,11 @@ function NewPlanFlow({ onClose, patientId: fixedPatient, templateId: fixedTempla
   } else if (step === "conferir" && patient && (origin === "modelo" ? templates.isError || !template : sourcePlanQuery.isError || !sourcePlan)) {
     body = <ListState error onRetry={() => (origin === "modelo" ? templates.refetch() : sourcePlanQuery.refetch())} />;
   } else if (step === "conferir" && patient) {
-    const meals = reviewMeals;
+    const { meals } = review;
+    const days = resolveDays(foods.map, review);
+    const day = days.find((d) => d.id === reviewDay) ?? days[0];
     const sourceName = origin === "modelo" ? `Modelo: ${template?.name ?? ""}` : `Plano de origem: ${sourcePlan?.title ?? ""}`;
-    const totals = resolveMeals(foods.map, meals).totals;
+    const totals = day.plan.totals;
     const goal = patient.goals.at(-1) ?? null;
     const firstName = firstNameOf(patient.name);
     const rows: { key: "kcal" | "proteinG" | "carbsG" | "fatG"; value: number; goal: number | null; unit: string }[] = [
@@ -372,13 +375,14 @@ function NewPlanFlow({ onClose, patientId: fixedPatient, templateId: fixedTempla
       { key: "carbsG", value: totals.totals.carbsG, goal: goal?.carbsG ?? null, unit: "g" },
       { key: "fatG", value: totals.totals.fatG, goal: goal?.fatG ?? null, unit: "g" },
     ];
-    const hasGuidance = meals.some((m) => m.notes) || (origin === "modelo" ? Boolean(template?.generalNotes) : Boolean(sourcePlan?.generalNotes));
+    const hasGuidance = meals.some((m) => m.notes) || Boolean(review.generalNotes);
     const restrictions = patient.anamnesis?.restrictions;
     body = (
       <>
         <p className="type-body-sm text-text-secondary">
           {sourceName} → <span className="font-medium text-text">{patient.name}</span>
         </p>
+        {day.id && <DietTabs days={days} value={day.id} onChange={setReviewDay} />}
         <div className="overflow-x-auto rounded-sm border border-border">
           <table className="w-full type-body-sm">
             <thead className="bg-surface-muted text-text-secondary">
@@ -417,7 +421,7 @@ function NewPlanFlow({ onClose, patientId: fixedPatient, templateId: fixedTempla
           <Alert tone="warning">Totais parciais: alguns alimentos não têm todos os nutrientes informados.</Alert>
         )}
         <p className="type-body-sm text-text-secondary">
-          São copiados refeições, alimentos, quantidades, substituições, opções e orientações, sem ajuste automático.{" "}
+          São copiados {day.id && "dietas, dias da semana, "}refeições, alimentos, quantidades, substituições, opções e orientações, sem ajuste automático.{" "}
           {goal ? `A meta é a de ${firstName}.` : `${firstName} ainda não tem meta definida.`} O plano entra como rascunho e{" "}
           {firstName} não vê nada até você publicar.
         </p>

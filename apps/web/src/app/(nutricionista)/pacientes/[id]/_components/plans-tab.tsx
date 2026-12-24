@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import { DraftGoalDialog, draftGoalChoice } from "@/components/domain/draft-goal-dialog";
 import { NewPlanDialog } from "@/components/domain/new-plan-dialog";
+import { PlanEndDialog } from "@/components/domain/plan-end-dialog";
 import { Avatar, avatarTone } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonClasses } from "@/components/ui/button";
@@ -23,7 +24,7 @@ import { useCreateDraftFrom, useDeleteDraft, useDuplicatePlan, usePlanList } fro
 import { useViewer } from "@/lib/api/viewer";
 import { cn } from "@/lib/cn";
 import { matchesText, type PlanListItem } from "@nutrindo/core";
-import { fmtDateFull, fmtDateShort, fmtKcal, fmtTime } from "@/lib/format";
+import { fmtDateFull, fmtDateShort, fmtKcal, fmtTime, planKcalText, toISODate } from "@/lib/format";
 import { planShareText, whatsappUrl } from "@/lib/whatsapp";
 import { currentGoal } from "../_lib/patient";
 
@@ -80,6 +81,7 @@ export function PlansTab({ patientId }: { patientId: string }) {
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [duplicateId, setDuplicateId] = useState<string | null>(null);
   const [goalChoiceId, setGoalChoiceId] = useState<string | null>(null);
+  const [endOpen, setEndOpen] = useState(false);
   const [showAllHistory, setShowAllHistory] = useState(false);
 
   // O layout do paciente já trata "não encontrado" e falha ao carregar o paciente.
@@ -116,7 +118,7 @@ export function PlansTab({ patientId }: { patientId: string }) {
   const goalChoicePlan = goalChoiceId ? ([current, ...history].find((p) => p?.id === goalChoiceId) ?? null) : null;
 
   const kcalLine = (plan: PlanListItem) => {
-    const kcal = `${fmtKcal(plan.kcal)}${plan.kcalPartial ? " (parcial)" : ""}`;
+    const kcal = planKcalText(plan);
     return plan.goal ? `${kcal} · meta ${fmtKcal(plan.goal.kcal)}` : `${kcal} · sem meta`;
   };
 
@@ -168,6 +170,11 @@ export function PlansTab({ patientId }: { patientId: string }) {
                 Publicado em {fmtDateFull(current.publishedAt ?? current.updatedAt)} · {current.mealCount} refeições
               </span>
               <span className="type-body-sm tabular-nums text-text-secondary">{kcalLine(current)}</span>
+              {current.endsOn && (
+                <span className="type-body-sm tabular-nums text-text-secondary">
+                  {current.endsOn < toISODate() ? "Terminou em" : "Vai até"} {fmtDateFull(current.endsOn)}
+                </span>
+              )}
               <div className="flex flex-wrap gap-2">
                 <ReadBadge plan={current} />
               </div>
@@ -197,6 +204,7 @@ export function PlansTab({ patientId }: { patientId: string }) {
                 items={[
                   // Paciente inativo não ganha rascunho novo (como o "Novo plano", que some nesse caso).
                   ...(patient.active ? [{ label: "Novo rascunho a partir deste", onSelect: () => draftFrom(current) }] : []),
+                  { label: "Alterar fim do plano", onSelect: () => setEndOpen(true) },
                   { label: "Duplicar para outro paciente", onSelect: () => setDuplicateId(current.id) },
                 ]}
               />
@@ -208,6 +216,8 @@ export function PlansTab({ patientId }: { patientId: string }) {
           </p>
         )}
       </Card>
+
+      <PlanEndDialog plan={endOpen ? current : null} onClose={() => setEndOpen(false)} />
 
       <Card padding="flush" aria-labelledby="rascunhos">
         <CardHeader inset id="rascunhos" title="Rascunhos" description="O paciente não vê rascunhos." />

@@ -59,6 +59,16 @@ export function fmtKcal(n: number | null | undefined): string {
   return `${fmtNumber(Math.round(n))} kcal`;
 }
 
+/** "1.450 a 1.790 kcal"; iguais: "1.450 kcal". */
+export function fmtKcalRange(min: number, max: number): string {
+  return Math.round(min) === Math.round(max) ? fmtKcal(min) : `${fmtNumber(Math.round(min))} a ${fmtKcal(max)}`;
+}
+
+/** Energia de um plano na lista: "1.564 kcal (parcial)" ou "1.450 a 1.790 kcal · 2 dietas". */
+export function planKcalText(p: { kcal: number; kcalMax: number; kcalPartial: boolean; dayCount: number }): string {
+  return `${fmtKcalRange(p.kcal, p.kcalMax)}${p.kcalPartial ? " (parcial)" : ""}${p.dayCount > 1 ? ` · ${p.dayCount} dietas` : ""}`;
+}
+
 /** "12,5 g", "150 g" (até `decimals` casas) ou "—". */
 export function fmtGrams(n: number | null | undefined, decimals = 1): string {
   if (n == null || Number.isNaN(n)) return DASH;

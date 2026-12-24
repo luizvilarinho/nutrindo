@@ -1,5 +1,5 @@
 import { TRPCError } from "@trpc/server";
-import { APP_TIME_ZONE, TACO_CITATION, todayIn, toCsv, type CsvColumn } from "@nutrindo/core";
+import { APP_TIME_ZONE, planDays, TACO_CITATION, todayIn, toCsv, type CsvColumn } from "@nutrindo/core";
 import { schema } from "@nutrindo/db";
 import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
 import { audit } from "../audit";
@@ -185,6 +185,8 @@ export const exportsRouter = createTRPCRouter({
         ["arquivado_em", (p) => p.archivedAt],
         ["aberto_em", (p) => p.firstOpenedAt],
         ["refeicoes", (p) => p.meals.length],
+        ["dietas", (p) => planDays(p).length],
+        ["fim_do_plano", (p) => p.endsOn],
       ]),
       csv("check-ins.csv", checkInList, [
         ["paciente_id", (c) => c.patientId],
@@ -201,6 +203,7 @@ export const exportsRouter = createTRPCRouter({
         ["nome", (t) => t.name],
         ["descricao", (t) => t.description],
         ["criado_em", (t) => t.createdAt],
+        ["dietas", (t) => planDays(t).length],
       ]),
       csv("alimentos-proprios.csv", ownFoods, [
         ["id", (f) => f.id],

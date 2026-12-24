@@ -151,7 +151,7 @@ function FirstSteps({ patient, overview }: { patient: Patient; overview: Patient
 
 /** "12 de 20 refeições previstas desde 25/11" (o "desde" só quando o plano é mais novo que o período). */
 function expectedLine(a: Adherence, days: number): string {
-  const since = a.totalDays < days ? ` desde ${fmtDateShort(a.since)}` : ` nos últimos ${days} dias`;
+  const since = a.sinceFirstPlan ? ` desde ${fmtDateShort(a.since)}` : ` nos últimos ${days} dias`;
   return `${fmtNumber(a.checkIns)} de ${fmtNumber(a.expected)} ${a.expected === 1 ? "refeição prevista registrada" : "refeições previstas registradas"}${since}`;
 }
 
@@ -173,7 +173,7 @@ export function SummaryTab({ patientId }: { patientId: string }) {
   const anamnesis = patient.anamnesis;
   const allCheckIns = checkInsQuery.data ?? [];
   const checkIns = allCheckIns.slice(0, 5);
-  const statusOf = dayStatusFrom(allCheckIns, firstPublishedOf(overview.plans));
+  const statusOf = dayStatusFrom(allCheckIns, firstPublishedOf(overview.plans), overview.currentDays);
   const followUpError = checkInsQuery.isError || a30Query.isError;
   const retryFollowUp = () => {
     void checkInsQuery.refetch();

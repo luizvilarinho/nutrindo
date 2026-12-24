@@ -1,5 +1,5 @@
 import { TRPCError } from "@trpc/server";
-import { cloneMeals, templateContentSchema } from "@nutrindo/core";
+import { cloneMeals, contentOf, templateContentSchema } from "@nutrindo/core";
 import { schema } from "@nutrindo/db";
 import { and, desc, eq } from "drizzle-orm";
 import { z } from "zod";
@@ -43,6 +43,7 @@ export const templatesRouter = createTRPCRouter({
   saveFromPlan: nutritionistProcedure.input(z.object(saveOptions)).mutation(async ({ ctx, input }) => {
     const plan = await assertOwnPlan(ctx.db, ctx.nutritionistId, input.planId);
     const content = templateContentSchema.parse({
+      ...contentOf(plan.content),
       meals: cloneMeals(plan.content.meals, input.includeGuidance),
       generalNotes: input.includeGuidance ? plan.content.generalNotes : "",
     });
@@ -58,7 +59,10 @@ export const templatesRouter = createTRPCRouter({
     const plan = await assertOwnPlan(ctx.db, ctx.nutritionistId, input.planId);
     const meal = plan.content.meals.find((m) => m.id === input.mealId);
     if (!meal) throw new TRPCError({ code: "NOT_FOUND", message: "Refeição não encontrada." });
-    const content = templateContentSchema.parse({ meals: cloneMeals([meal], input.includeGuidance), generalNotes: "" });
+    // Modelo de refeição não guarda a dieta de onde ela veio.
+    const { dayId: _dayId, ...source } = meal;
+    void _dayId;
+    const content = templateContentSchema.parse({ meals: cloneMeals([source], input.includeGuidance), generalNotes: "" });
     const [row] = await ctx.db
       .insert(templates)
       .values({ nutritionistId: ctx.nutritionistId, kind: "meal", name: input.name, description: input.description ?? "", content })

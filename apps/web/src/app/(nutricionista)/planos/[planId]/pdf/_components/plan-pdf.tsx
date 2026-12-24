@@ -15,7 +15,7 @@ import { PageSkeleton } from "@/components/ui/skeleton";
 import { isNotFound } from "@/lib/api/errors";
 import { useFoodsMap } from "@/lib/api/foods";
 import { usePdfData } from "@/lib/api/plans";
-import { isPartial, mealFoodIds, type NutrientSum, resolveMeals, type ResolvedItem, type ResolvedPlanItem, TACO_CITATION } from "@nutrindo/core";
+import { isPartial, mealFoodIds, type NutrientSum, resolveDays, type ResolvedDay, type ResolvedItem, type ResolvedMeal, type ResolvedPlanItem, TACO_CITATION, uncoveredWeekdays, weekdaysText } from "@nutrindo/core";
 
 function Estimate({ totals, label }: { totals: NutrientSum; label: string }) {
   const t = totals.totals;
@@ -92,6 +92,67 @@ function OptionBlock({
   );
 }
 
+function MealSection({ m, numbers }: { m: ResolvedMeal; numbers: boolean }) {
+  return (
+    <section className="flex flex-col gap-4 border-t border-border pt-4">
+      <h2 className="flex items-baseline gap-4 type-h4">
+        <span className="type-body-sm tabular-nums text-text-tertiary">{m.meal.time}</span>
+        {m.meal.name}
+      </h2>
+      <OptionBlock title={m.options.length ? "Opção 1" : null} items={m.items} notes={m.meal.notes} totals={m.totals} numbers={numbers} />
+      {m.options.map((o) => (
+        <Fragment key={o.option.id}>
+          <div className="flex items-center gap-4 type-caption text-text-tertiary" aria-hidden="true">
+            <span className="h-px flex-1 bg-border" />
+            ou
+            <span className="h-px flex-1 bg-border" />
+          </div>
+          <OptionBlock title={o.label} items={o.items} notes={o.option.notes} totals={o.totals} numbers={numbers} />
+        </Fragment>
+      ))}
+    </section>
+  );
+}
+
+/** Refeições e total de uma dieta; com mais de uma no plano, com o nome e os dias da semana dela. */
+function DietSection({ day, numbers }: { day: ResolvedDay; numbers: boolean }) {
+  const { meals, totals: sum } = day.plan;
+  const t = sum.totals;
+  return (
+    <>
+      {day.id && (
+        <div className="flex break-inside-avoid break-after-avoid flex-col border-t-2 border-border-strong pt-4">
+          <h2 className="type-h3 break-words">{day.name}</h2>
+          <p className="type-body-sm text-text-secondary">
+            {day.weekdays.length > 0 ? weekdaysText(day.weekdays, "longo").replace(/^./, (c) => c.toUpperCase()) : "Sem dia da semana"}
+          </p>
+        </div>
+      )}
+      {meals.length === 0 && <p className="type-body-sm text-text-secondary">{day.id ? "Esta dieta" : "Este plano"} ainda não tem refeições.</p>}
+      {meals.map((m) => (
+        <MealSection key={m.meal.id} m={m} numbers={numbers} />
+      ))}
+      {numbers && meals.length > 0 && (
+        <section className="flex break-inside-avoid flex-col gap-2 rounded-sm bg-surface-muted px-4 py-4">
+          <h2 className="type-body font-semibold">{day.id ? `Total estimado do dia · ${day.name}` : "Total estimado do dia"}</h2>
+          <p className="type-body-sm tabular-nums">
+            {fmtKcal(t.kcal)} · Proteína {fmtNumber(t.proteinG, 1)} g · Carboidrato {fmtNumber(t.carbsG, 1)} g · Gordura {fmtNumber(t.fatG, 1)} g ·
+            Fibra {fmtNumber(t.fiberG, 1)} g{isPartial(sum.missing) && " · parcial"}
+          </p>
+          <p className="type-caption text-text-secondary">
+            Valores estimados. Total estimado considerando a Opção 1 de cada refeição. Substituições e demais opções não entram na soma.
+          </p>
+          {isPartial(sum.missing) && (
+            <p className="type-caption text-text-secondary">
+              Parcial: alguns alimentos não têm todos os nutrientes informados ({Array.from(new Set(Object.values(sum.missing).flat())).join(", ")}).
+            </p>
+          )}
+        </section>
+      )}
+    </>
+  );
+}
+
 /** Pré-visualização do plano em folha A4 e impressão pelo navegador (Salvar como PDF). */
 export function PlanPdf({ planId }: { planId: string }) {
   const query = usePdfData(planId);
@@ -134,7 +195,8 @@ export function PlanPdf({ planId }: { planId: string }) {
 
   const { plan, patient, nutritionist: n } = query.data;
   const numbers = numbersChoice ?? !patient.hideNumbers;
-  const resolved = resolveMeals(foods.map, plan.meals, { byTime: true });
+  const days = resolveDays(foods.map, plan, { byTime: true });
+  const free = uncoveredWeekdays(plan);
   const contact = [n.phone ? fmtPhone(n.phone) : null, n.email].filter(Boolean).join(" · ");
 
   return (
@@ -171,6 +233,7 @@ export function PlanPdf({ planId }: { planId: string }) {
             <span className="type-body-sm tabular-nums text-text-secondary">
               {plan.publishedAt ? `Publicado em ${fmtDateFull(plan.publishedAt)}` : `Rascunho de ${fmtDateFull(plan.updatedAt)}`}
             </span>
+            {plan.endsOn && <span className="type-body-sm tabular-nums text-text-secondary">Válido até {fmtDateFull(plan.endsOn)}</span>}
           </div>
         </header>
 
@@ -187,46 +250,10 @@ export function PlanPdf({ planId }: { planId: string }) {
 
         <h1 className="type-h2">{plan.title}</h1>
 
-        {resolved.meals.length === 0 && <p className="type-body-sm text-text-secondary">Este plano ainda não tem refeições.</p>}
-
-        {resolved.meals.map((m) => (
-          <section key={m.meal.id} className="flex flex-col gap-4 border-t border-border pt-4">
-            <h2 className="flex items-baseline gap-4 type-h4">
-              <span className="type-body-sm tabular-nums text-text-tertiary">{m.meal.time}</span>
-              {m.meal.name}
-            </h2>
-            <OptionBlock title={m.options.length ? "Opção 1" : null} items={m.items} notes={m.meal.notes} totals={m.totals} numbers={numbers} />
-            {m.options.map((o) => (
-              <Fragment key={o.option.id}>
-                <div className="flex items-center gap-4 type-caption text-text-tertiary" aria-hidden="true">
-                  <span className="h-px flex-1 bg-border" />
-                  ou
-                  <span className="h-px flex-1 bg-border" />
-                </div>
-                <OptionBlock title={o.label} items={o.items} notes={o.option.notes} totals={o.totals} numbers={numbers} />
-              </Fragment>
-            ))}
-          </section>
+        {days.map((d) => (
+          <DietSection key={d.id} day={d} numbers={numbers} />
         ))}
-
-        {numbers && resolved.meals.length > 0 && (
-          <section className="flex break-inside-avoid flex-col gap-2 rounded-sm bg-surface-muted px-4 py-4">
-            <h2 className="type-body font-semibold">Total estimado do dia</h2>
-            <p className="type-body-sm tabular-nums">
-              {fmtKcal(resolved.totals.totals.kcal)} · Proteína {fmtNumber(resolved.totals.totals.proteinG, 1)} g · Carboidrato{" "}
-              {fmtNumber(resolved.totals.totals.carbsG, 1)} g · Gordura {fmtNumber(resolved.totals.totals.fatG, 1)} g · Fibra{" "}
-              {fmtNumber(resolved.totals.totals.fiberG, 1)} g{isPartial(resolved.totals.missing) && " · parcial"}
-            </p>
-            <p className="type-caption text-text-secondary">
-              Valores estimados. Total estimado considerando a Opção 1 de cada refeição. Substituições e demais opções não entram na soma.
-            </p>
-            {isPartial(resolved.totals.missing) && (
-              <p className="type-caption text-text-secondary">
-                Parcial: alguns alimentos não têm todos os nutrientes informados ({Array.from(new Set(Object.values(resolved.totals.missing).flat())).join(", ")}).
-              </p>
-            )}
-          </section>
-        )}
+        {plan.days && free.length > 0 && <p className="type-body-sm text-text-secondary">Sem dieta em: {weekdaysText(free, "longo")}.</p>}
 
         {plan.generalNotes.trim() && (
           <section className="flex break-inside-avoid flex-col gap-2 border-t border-border pt-4">

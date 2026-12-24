@@ -1,9 +1,12 @@
-import { type Food, normalize, type PlanItem, resolveMeals, type ResolvedPlan, type Template } from "@nutrindo/core";
+import { type Food, normalize, type PlanItem, kcalRange, resolveDays, type ResolvedDay, type Template, weekAverage } from "@nutrindo/core";
 
 export type TemplateSummary = {
   template: Template;
-  resolved: ResolvedPlan;
+  /** Uma entrada por dieta (uma só quando o plano é igual todos os dias). */
+  days: ResolvedDay[];
+  /** Energia do dia; com mais de uma dieta, a menor (`kcalMax` é a maior) e os macros são a média da semana. */
   kcal: number;
+  kcalMax: number;
   proteinG: number;
   carbsG: number;
   fatG: number;
@@ -23,10 +26,11 @@ const REMOVED = "Alimento removido do catálogo";
 
 /** Totais e dados de lista de um modelo, com os valores atuais do catálogo. */
 export function summarizeTemplate(foods: Map<string, Food>, template: Template): TemplateSummary {
-  const resolved = resolveMeals(foods, template.meals, { byTime: true });
-  const { totals, missing } = resolved.totals;
-  const names = new Set([...missing.kcal, ...missing.proteinG, ...missing.carbsG, ...missing.fatG]);
-  const removed = resolved.meals.flatMap((m) => m.items).filter((i) => !i.found).length;
+  const days = resolveDays(foods, template, { byTime: true });
+  const { totals } = weekAverage(days) ?? days[0].plan.totals;
+  const { kcal, kcalMax } = kcalRange(days);
+  const names = new Set(days.flatMap(({ plan: { totals: t } }) => [...t.missing.kcal, ...t.missing.proteinG, ...t.missing.carbsG, ...t.missing.fatG]));
+  const removed = days.flatMap((d) => d.plan.meals).flatMap((m) => m.items).filter((i) => !i.found).length;
   names.delete(REMOVED);
   const parts: string[] = [];
   if (names.size) parts.push(`Sem todos os dados: ${Array.from(names).join(", ")}`);
@@ -48,15 +52,16 @@ export function summarizeTemplate(foods: Map<string, Food>, template: Template):
 
   return {
     template,
-    resolved,
-    kcal: totals.kcal,
+    days,
+    kcal,
+    kcalMax,
     proteinG: totals.proteinG,
     carbsG: totals.carbsG,
     fatG: totals.fatG,
     partial: parts.length > 0,
     partialText: parts.length ? parts.join(". ") : null,
     itemCount: template.meals.reduce((n, m) => n + m.items.length, 0),
-    time: resolved.meals[0]?.meal.time ?? null,
+    time: days[0].plan.meals[0]?.meal.time ?? null,
     searchText: normalize([template.name, template.description, ...foodText].join(" ")),
   };
 }

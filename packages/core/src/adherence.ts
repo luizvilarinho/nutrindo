@@ -19,7 +19,9 @@ export function firstPublishedAt(plans: { publishedAt: string | null }[]): strin
 export type Adherence = {
   /** Primeiro dia contado: o início do período ou, se for depois, o dia da primeira publicação. */
   since: string;
-  /** Dias contados, de `since` até hoje. */
+  /** O período começa na primeira publicação, e não no início dos `days` dias. */
+  sinceFirstPlan: boolean;
+  /** Dias contados, de `since` até hoje: os que têm dieta ou algum registro. */
   totalDays: number;
   daysWithCheckIn: number;
   /** Refeições previstas: as do plano vigente em cada dia desde a publicação (hoje, só as que já passaram). */
@@ -40,8 +42,10 @@ export type AdherenceInput = {
   checkIns: Pick<CheckIn, "date" | "status">[];
   /** Primeira publicação de um plano do paciente. */
   firstPublishedAt: string | null;
-  /** Horários ("HH:MM") das refeições do plano vigente; vazio sem plano vigente. */
-  mealTimes: string[];
+  /** Horários ("HH:MM") das refeições da dieta daquele dia; vazio sem plano vigente ou sem dieta. */
+  mealTimesOf: (date: string) => string[];
+  /** false: dia da semana sem dieta no plano vigente. */
+  hasDietOn: (date: string) => boolean;
   days: number;
   now: Date;
   tz: string;
@@ -55,26 +59,27 @@ export function adherence(input: AdherenceInput): Adherence {
   const firstAt = input.firstPublishedAt;
   const start = firstAt ? toISODateIn(new Date(firstAt), tz) : null;
   const since = start && start > from ? start : from;
-  const totalDays = daysBetween(since, today) + 1;
+  const dates = Array.from({ length: daysBetween(since, today) + 1 }, (_, i) => addDays(since, i));
 
   let expected = 0;
-  if (firstAt && input.mealTimes.length) {
+  if (firstAt) {
     const publishedHM = timeIn(new Date(firstAt), tz);
     const nowHM = timeIn(now, tz);
-    for (let i = 0; i < totalDays; i++) {
-      const date = addDays(since, i);
-      expected += input.mealTimes.filter((t) => (date !== start || t >= publishedHM) && (date !== today || t <= nowHM)).length;
+    for (const date of dates) {
+      expected += input.mealTimesOf(date).filter((t) => (date !== start || t >= publishedHM) && (date !== today || t <= nowHM)).length;
     }
   }
 
   const list = input.checkIns.filter((c) => c.date >= since && c.date <= today);
+  const datesWithCheckIn = new Set(list.map((c) => c.date));
   const followed = list.filter((c) => c.status === "segui").length;
   const partial = list.filter((c) => c.status === "parcial").length;
   const missed = list.filter((c) => c.status === "nao").length;
   return {
     since,
-    totalDays,
-    daysWithCheckIn: new Set(list.map((c) => c.date)).size,
+    sinceFirstPlan: since > from,
+    totalDays: dates.filter((d) => input.hasDietOn(d) || datesWithCheckIn.has(d)).length,
+    daysWithCheckIn: datesWithCheckIn.size,
     expected,
     checkIns: list.length,
     followed,
@@ -91,10 +96,11 @@ export function recentNote<C extends Pick<CheckIn, "date" | "note" | "at">>(chec
   return [...checkIns].sort((a, b) => b.at.localeCompare(a.at)).find((c) => c.date >= from && c.note.trim() !== "") ?? null;
 }
 
-export type DayStatus = "ok" | "part" | "miss" | "empty" | "future" | "before";
+export type DayStatus = "ok" | "part" | "miss" | "empty" | "off" | "future" | "before";
 
 /**
  * ok: tudo seguido; miss: nada seguido e algum "não segui"; part: demais com check-in.
+ * off: dia da semana sem dieta e sem registro.
  * before: dia sem registro antes da primeira publicação (neutro, não conta como "sem registro").
  */
 export function dayStatus(input: {
@@ -102,12 +108,17 @@ export function dayStatus(input: {
   /** Check-ins do paciente nesse dia. */
   checkIns: Pick<CheckIn, "status">[];
   firstPublishedAt: string | null;
+  /** false: dia da semana sem dieta no plano vigente. */
+  hasDiet?: boolean;
   now: Date;
   tz: string;
 }): DayStatus {
-  const { date, checkIns: list, firstPublishedAt: firstAt, now, tz } = input;
+  const { date, checkIns: list, firstPublishedAt: firstAt, hasDiet = true, now, tz } = input;
   if (date > todayIn(tz, now)) return "future";
-  if (list.length === 0) return firstAt && date >= toISODateIn(new Date(firstAt), tz) ? "empty" : "before";
+  if (list.length === 0) {
+    if (!firstAt || date < toISODateIn(new Date(firstAt), tz)) return "before";
+    return hasDiet ? "empty" : "off";
+  }
   if (list.every((c) => c.status === "segui")) return "ok";
   if (!list.some((c) => c.status === "segui") && list.some((c) => c.status === "nao")) return "miss";
   return "part";
@@ -133,6 +144,8 @@ export type AttentionInput<P = Patient> = {
   lastCheckInAt: string | null;
   adherence7: Adherence;
   firstPublishedAt: string | null;
+  /** false: dia da semana sem dieta (não conta como dia sem check-in). Ausente: todos os dias têm. */
+  hasDietOn?: (date: string) => boolean;
   invite: { status: InviteStatus; sentAt: string } | null;
 };
 
@@ -148,7 +161,12 @@ export function attentionList<P>(inputs: AttentionInput<P>[], options: { inactiv
     if (current?.firstOpenedAt) {
       const ref = x.lastCheckInAt ?? current.firstOpenedAt;
       const days = daysSince(ref, now, tz);
-      if (days >= inactivityDays) {
+      const hasDietOn = x.hasDietOn ?? (() => true);
+      const today = todayIn(tz, now);
+      // Folga da dieta não é falta de registro: só os dias com dieta contam para o limite.
+      let dietDays = 0;
+      for (let i = 0; i < days && dietDays < inactivityDays; i++) if (hasDietOn(addDays(today, -i))) dietDays += 1;
+      if (dietDays >= inactivityDays) {
         out.push({ patient, reason: "sem-checkin", value: days, since: x.lastCheckInAt });
         continue;
       }

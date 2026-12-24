@@ -199,8 +199,13 @@ export type MealOption = {
   notes: string;
 };
 
+/** Dieta do plano. `weekdays`: 0 = segunda … 6 = domingo. */
+export type DietDay = { id: string; name: string; weekdays: number[] };
+
 export type Meal = {
   id: string;
+  /** Dieta da refeição; só em plano com duas ou mais dietas. */
+  dayId?: string;
   name: string;
   /** "HH:MM". */
   time: string;
@@ -218,12 +223,16 @@ export type Plan = {
   title: string;
   status: PlanStatus;
   goal: PlanGoal | null;
+  /** Dietas por dia da semana; ausente quando o plano tem uma dieta só, que vale todos os dias. */
+  days?: DietDay[];
   meals: Meal[];
   generalNotes: string;
   createdAt: string;
   updatedAt: string;
   publishedAt: string | null;
   archivedAt: string | null;
+  /** Fim previsto do plano ("AAAA-MM-DD"): só avisa o paciente, não tira o plano do ar. */
+  endsOn: string | null;
   firstOpenedAt: string | null;
   basedOn: { kind: "modelo" | "plano"; name: string } | null;
 };
@@ -234,6 +243,7 @@ export type Template = {
   kind: "plano" | "refeicao";
   name: string;
   description: string;
+  days?: DietDay[];
   meals: Meal[];
   generalNotes: string;
   createdAt: string;
@@ -302,13 +312,17 @@ export type Viewer = {
 };
 
 /** Plano sem o documento (listas e resumos). */
-export type PlanHeader = Omit<Plan, "meals" | "generalNotes">;
+export type PlanHeader = Omit<Plan, "meals" | "generalNotes" | "days">;
 
 /** Plano na aba Planos do paciente: sem o documento, com totais e a situação da meta. */
 export type PlanListItem = PlanHeader & {
   revision: number;
   mealCount: number;
+  /** Quantidade de dietas (1 = a mesma todos os dias). */
+  dayCount: number;
+  /** Energia do dia; com mais de uma dieta, a menor (`kcalMax` é a maior). */
   kcal: number;
+  kcalMax: number;
   /** Falta energia em algum alimento que soma. */
   kcalPartial: boolean;
   goalStatus: PlanGoalStatus;
@@ -324,6 +338,8 @@ export type DraftListItem = {
   updatedAt: string;
   revision: number;
   mealCount: number;
+  /** Dietas do rascunho; ausente quando ele tem uma só. */
+  days?: Pick<DietDay, "id" | "name">[];
   patient: { id: string; name: string; active: boolean };
 };
 
@@ -331,7 +347,9 @@ export type DraftListItem = {
 export type PatientOverview = {
   plans: PlanSummary<PlanHeader>;
   /** Refeições do plano vigente (sem itens), na ordem do plano; vazio sem plano vigente. */
-  currentMeals: Pick<Meal, "id" | "name" | "time">[];
+  currentMeals: Pick<Meal, "id" | "name" | "time" | "dayId">[];
+  /** Dietas do plano vigente; ausente quando ele tem uma dieta só. */
+  currentDays?: DietDay[];
   lastCheckIn: CheckIn | null;
   adherence7: Adherence;
   recentNote: CheckIn | null;
@@ -368,6 +386,8 @@ export type PatientHome = {
   block?: { reason: "inativo" | "sem-aceite"; inviteToken: string | null };
   patientName: string;
   nutritionistName: string;
+  /** Contato profissional, para marcar consulta; null se ele não informou. */
+  nutritionistPhone: string | null;
   hideNumbers: boolean;
   plan: Plan | null;
   checkInsToday: CheckIn[];

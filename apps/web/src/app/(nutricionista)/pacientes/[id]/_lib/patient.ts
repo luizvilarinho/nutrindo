@@ -1,10 +1,12 @@
 import {
   APP_TIME_ZONE,
+  dayForDate,
   dayStatus,
   firstPublishedAt,
   type Assessment,
   type CheckIn,
   type DayStatus,
+  type DietDay,
   type Patient,
   type PatientGoal,
   type PatientOverview,
@@ -25,9 +27,15 @@ export function firstPublishedOf(plans: PatientOverview["plans"]): string | null
   return firstPublishedAt([...(plans.current ? [plans.current] : []), ...plans.history]);
 }
 
-/** Estado de cada dia ("AAAA-MM-DD") a partir dos check-ins, no fuso do app. */
-export function dayStatusFrom(checkIns: Pick<CheckIn, "date" | "status">[], firstAt: string | null, now = new Date()): (date: string) => DayStatus {
+/** Estado de cada dia ("AAAA-MM-DD") a partir dos check-ins e das dietas do plano vigente, no fuso do app. */
+export function dayStatusFrom(
+  checkIns: Pick<CheckIn, "date" | "status">[],
+  firstAt: string | null,
+  days: DietDay[] | undefined,
+  now = new Date(),
+): (date: string) => DayStatus {
   const byDate = new Map<string, Pick<CheckIn, "status">[]>();
   for (const c of checkIns) byDate.set(c.date, [...(byDate.get(c.date) ?? []), c]);
-  return (date) => dayStatus({ date, checkIns: byDate.get(date) ?? [], firstPublishedAt: firstAt, now, tz: APP_TIME_ZONE });
+  return (date) =>
+    dayStatus({ date, checkIns: byDate.get(date) ?? [], firstPublishedAt: firstAt, hasDiet: dayForDate({ days }, date) !== null, now, tz: APP_TIME_ZONE });
 }

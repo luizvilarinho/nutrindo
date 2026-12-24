@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Field, Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
-import { cloneMeals, countFoods, matchesText, mealFoodIds, resolveMeals } from "@nutrindo/core";
+import { countFoods, insertMeals, matchesText, mealFoodIds, resolveMeals } from "@nutrindo/core";
 import { useFoodsMap } from "@/lib/api/foods";
 import { useTemplates } from "@/lib/api/templates";
 import { fmtGrams, fmtKcal, fmtNumber } from "@/lib/format";
@@ -19,7 +19,7 @@ export function MealTemplateDialog(props: Props) {
 
 /** "Adicionar refeição de modelo": soma uma cópia da refeição ao fim do rascunho. */
 function MealTemplateFlow({ onClose, onAdded }: Props) {
-  const { edit, rememberFoods } = useBuilder();
+  const { edit, rememberFoods, dayId } = useBuilder();
   const [query, setQuery] = useState("");
   const [openId, setOpenId] = useState<string | null>(null);
   const templates = useTemplates("refeicao");
@@ -35,7 +35,7 @@ function MealTemplateFlow({ onClose, onAdded }: Props) {
       onClose={onClose}
       size="md"
       title="Adicionar refeição de modelo"
-      description="A refeição entra no fim do plano, com o horário do modelo. Nada do que já existe é substituído."
+      description="A refeição entra no fim da lista, com o horário do modelo. Nada do que já existe é substituído."
       footer={<Button onClick={onClose}>Cancelar</Button>}
     >
       {loading || failed ? (
@@ -91,10 +91,14 @@ function MealTemplateFlow({ onClose, onAdded }: Props) {
                         variant="primary"
                         onClick={() => {
                           // Cópia local da refeição (ids novos); o autosave grava no rascunho.
-                          const meals = cloneMeals(t.meals);
+                          let added: string[] = [];
                           rememberFoods(Array.from(foods.map.values()));
-                          edit((p) => ({ ...p, meals: [...p.meals, ...meals] }));
-                          onAdded(t.name, meals.at(-1)?.id);
+                          edit((p) => {
+                            const r = insertMeals(p, t.meals, dayId);
+                            added = r.mealIds;
+                            return r.plan;
+                          });
+                          onAdded(t.name, added.at(-1));
                           onClose();
                         }}
                       >

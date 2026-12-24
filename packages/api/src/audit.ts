@@ -4,6 +4,8 @@ import type { DbExecutor } from "./db";
 
 export type AuditAction =
   | "plan.published"
+  | "plan.notes_updated"
+  | "plan.end_changed"
   | "invite.created"
   | "invite.revoked"
   | "invite.accepted"
