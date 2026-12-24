@@ -273,9 +273,9 @@ function ReviewStep({
                 value={remote}
                 onChange={setRemote}
                 options={[
-                  { value: "sim", label: "Sim", description: "No primeiro acesso, cada um aceita também o TCLE de telenutrição." },
+                  { value: "sim", label: "Sim", description: "Por vídeo, telefone ou mensagem, fora do Nutrindo. No primeiro acesso, cada um aceita o termo que o conselho exige." },
                   { value: "nao", label: "Não", description: "Entram como atendimento presencial." },
-                  { value: "alguns", label: "Alguns, marcar depois", description: "Entram como presenciais. Marque o atendimento remoto na página de cada um." },
+                  { value: "alguns", label: "Alguns, marcar depois", description: "Entram como presenciais. Marque “Atendo este paciente a distância” no cadastro de cada um." },
                 ]}
               />
             )}
