@@ -2,6 +2,7 @@ import { TRPCError } from "@trpc/server";
 import {
   addDays,
   APP_TIME_ZONE,
+  comparePlans,
   effectivePlanId,
   getPlan,
   OVERDUE_GRACE_DAYS,
@@ -72,12 +73,12 @@ export function toView(rows: SubscriptionRow[], now: Date, change: PlanChangeRow
   const planId = effectivePlanId(rows.map(toSnapshot), now);
   const open = rows.find((r) => r.status !== "canceled") ?? null;
   const active = open?.status === "active" && !overdueExpired(open, now) ? open : null;
-  // A cancelada que dá a faixa: a de maior limite ainda no período pago (mesma regra de `effectivePlanId`).
+  // A cancelada que dá a faixa: a da maior faixa ainda no período pago (mesma regra de `effectivePlanId`).
   const paid = active
     ? null
     : (rows
         .filter((r) => r.status === "canceled" && r.paidUntil && r.paidUntil > now)
-        .sort((a, b) => getPlan(b.planId).maxPatients - getPlan(a.planId).maxPatients)[0] ?? null);
+        .sort((a, b) => comparePlans(b.planId, a.planId))[0] ?? null);
   const status = active ? "active" : paid ? "canceled" : "free";
   const scheduled = active?.scheduledPlanId && active.scheduledFrom && active.scheduledFrom > now ? active : null;
   const overdueSince = isoDate(active?.overdueSince ?? null);

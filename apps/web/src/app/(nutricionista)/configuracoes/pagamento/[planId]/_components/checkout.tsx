@@ -16,7 +16,16 @@ import { Segmented } from "@/components/ui/segmented";
 import { PageSkeleton, Skeleton } from "@/components/ui/skeleton";
 import { trackConversion } from "@/lib/analytics/conversion";
 import { useViewer } from "@/lib/api/viewer";
-import { PAYMENT_METHOD_LABEL, PLAN_SECTION_HREF, findPlan, fmtPrice, getPlan, type Plan } from "@/lib/billing/plans";
+import {
+  PAYMENT_METHOD_LABEL,
+  PLAN_SECTION_HREF,
+  comparePlans,
+  findPlan,
+  fmtPrice,
+  getPlan,
+  patientLimitLabel,
+  type Plan,
+} from "@/lib/billing/plans";
 import {
   subscriptionErrorMessage,
   useSubscription,
@@ -25,7 +34,7 @@ import {
   useUpgradeQuote,
   type Subscription,
 } from "@/lib/billing/subscription";
-import { fmtDayMonth, fmtNumber, plural } from "@/lib/format";
+import { fmtDayMonth, plural } from "@/lib/format";
 import { PaymentStatus } from "./payment-status";
 import { PixPayment } from "./pix-payment";
 
@@ -44,15 +53,17 @@ type Mode = "assinar" | "subida" | "regularizar";
 
 const BREADCRUMB = [{ label: "Configurações", href: PLAN_SECTION_HREF }, { label: "Pagamento" }];
 
-/** Contratar: faixa maior que a gratuita, ou assinar de novo depois de cancelar. Subir: assinatura ativa e em dia. */
+/**
+ * Contratar: faixa maior que a atual, ou assinar de novo depois de cancelar (quem cancelou uma fora de oferta
+ * assina qualquer uma à venda). Subir: assinatura ativa e em dia. Regularizar: a faixa atual, mesmo fora de oferta.
+ */
 function modeOf(plan: Plan, current: Plan, subscription: Subscription): Mode | null {
   const overdue = subscription.overdueSince !== null;
-  if (subscription.status === "active") {
-    if (overdue) return plan.id === current.id ? "regularizar" : null;
-    return plan.maxPatients > current.maxPatients ? "subida" : null;
-  }
-  if (plan.maxPatients > current.maxPatients) return "assinar";
-  return subscription.status === "canceled" && plan.id === current.id ? "assinar" : null;
+  if (overdue) return plan.id === current.id ? "regularizar" : null;
+  if (!plan.offered) return null;
+  if (subscription.status === "active") return comparePlans(plan.id, current.id) > 0 ? "subida" : null;
+  if (comparePlans(plan.id, current.id) > 0) return "assinar";
+  return subscription.status === "canceled" && (plan.id === current.id || !current.offered) ? "assinar" : null;
 }
 
 /**
@@ -73,19 +84,18 @@ export function Checkout({ planId }: { planId: string }) {
   // Pix na tela: quando ele é aprovado, a faixa muda e a tela mostra o resultado.
   const [pixShown, setPixShown] = useState(false);
   const onPixShown = useCallback(() => setPixShown(true), [setPixShown]);
-  const paidPlanId = plan && plan.monthlyPrice > 0 ? plan.id : null;
+  const offeredPlanId = plan?.offered && plan.monthlyPrice > 0 ? plan.id : null;
 
   useEffect(() => {
-    if (paidPlanId) trackConversion({ name: "checkout_aberto", props: { faixa: paidPlanId } });
-  }, [paidPlanId]);
+    if (offeredPlanId) trackConversion({ name: "checkout_aberto", props: { faixa: offeredPlanId } });
+  }, [offeredPlanId]);
 
-  if (!plan || plan.monthlyPrice === 0) {
-    return (
-      <PageContainer>
-        <NotFoundState title="Faixa não encontrada" backHref={PLAN_SECTION_HREF} backLabel="Voltar para Meu plano" />
-      </PageContainer>
-    );
-  }
+  const notFound = (
+    <PageContainer>
+      <NotFoundState title="Faixa não encontrada" backHref={PLAN_SECTION_HREF} backLabel="Voltar para Meu plano" />
+    </PageContainer>
+  );
+  if (!plan || plan.monthlyPrice === 0) return notFound;
 
   if (scheduledFor) {
     return (
@@ -96,7 +106,7 @@ export function Checkout({ planId }: { planId: string }) {
           <div className="flex max-w-[440px] flex-col gap-2">
             <h2 className="font-serif text-2xl font-medium tracking-tight text-text">Mudança agendada</h2>
             <p className="type-body text-text-secondary">
-              A faixa {plan.name}, com até {fmtNumber(plan.maxPatients)} pacientes, começa em {fmtDayMonth(scheduledFor)}, já com a
+              A faixa {plan.name}, com {patientLimitLabel(plan)}, começa em {fmtDayMonth(scheduledFor)}, já com a
               cobrança de {fmtPrice(plan.monthlyPrice)} por mês.
             </p>
           </div>
@@ -139,6 +149,8 @@ export function Checkout({ planId }: { planId: string }) {
     );
   }
   if (!mode) {
+    // Fora de oferta, a faixa só existe para quem já está nela.
+    if (!plan.offered && plan.id !== current.id) return notFound;
     return (
       <PageContainer>
         <NotFoundState
@@ -282,9 +294,9 @@ function CheckoutForm({
                 {subscription.pending?.state === "recusado" && (
                   <Alert tone="danger">O cartão da sua tentativa anterior não foi aprovado. Tente com outro cartão.</Alert>
                 )}
-                {subscription.status === "canceled" && subscription.paidUntil && plan.id === subscription.planId && (
+                {subscription.status === "canceled" && subscription.paidUntil && (plan.id === current.id || !current.offered) && (
                   <Alert tone="info">
-                    Sua faixa {plan.name} vale até {fmtDayMonth(subscription.paidUntil)}. A nova assinatura começa a cobrar hoje.
+                    Sua faixa {current.name} vale até {fmtDayMonth(subscription.paidUntil)}. A nova assinatura começa a cobrar hoje.
                   </Alert>
                 )}
                 <div className="flex flex-col gap-2">
@@ -409,7 +421,7 @@ function CheckoutForm({
               <div className="flex justify-between gap-4">
                 <dt className="text-text-secondary">Faixa</dt>
                 <dd className="text-right font-medium text-text">
-                  {plan.name}, até {fmtNumber(plan.maxPatients)} pacientes
+                  {plan.name}, {patientLimitLabel(plan)}
                 </dd>
               </div>
               <div className="flex justify-between gap-4">

@@ -6,6 +6,7 @@ import {
   buildPatientRow,
   filterPatientRows,
   firstPublishedAt,
+  IMPORT_MAX_ROWS,
   patientDataSchema,
   planSummary,
   recentNote,
@@ -41,8 +42,6 @@ const { anamneses, assessments, consents, nutritionists, patientGoals, patientIm
 
 /** Observação de check-in nos últimos N dias aparece na linha da lista. */
 const LIST_NOTE_DAYS = 3;
-/** Limite de linhas por importação. */
-const IMPORT_MAX_ROWS = 500;
 
 const listFilterSchema = z.object({
   query: z.string().max(100).optional(),

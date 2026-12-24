@@ -1,7 +1,7 @@
 import { APP_TIME_ZONE, prorateUpgrade, toISODateIn } from "@nutrindo/core";
 import { schema, type Database } from "@nutrindo/db";
 import { eq } from "drizzle-orm";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { CARD_NOT_ACCEPTED } from "../billing/decline";
 import type { BillingGateway, CardInput } from "../billing/gateway";
 import { createCaller } from "../root";
@@ -20,6 +20,10 @@ import {
   withRollback,
 } from "../test/harness";
 import type { AuthUser } from "../trpc";
+
+// A Profissional está fora de oferta, mas a troca entre faixas pagas continua no código: aqui ela volta à venda.
+// A recusa da faixa fora de oferta fica em `subscription-offer.test.ts`.
+vi.mock("@nutrindo/core", async (original) => ({ ...(await original<typeof import("@nutrindo/core")>()), isOfferedPlan: () => true }));
 
 const DAY = 86_400_000;
 

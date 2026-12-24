@@ -1,16 +1,10 @@
 // Faixas da assinatura do nutricionista: os valores e limites ficam em `packages/core/src/billing.ts`.
 // Aqui ficam só os textos e ajudas da interface.
 
-import { SELLER } from "../legal";
+import type { BillingPlan } from "@nutrindo/core";
+import { fmtNumber } from "../format";
 
-export { OVERDUE_GRACE_DAYS, PLANS, findPlan, getPlan, type BillingPlan as Plan, type PlanId } from "@nutrindo/core";
-
-/** Acima da maior faixa, a contratação é por contato com a equipe. */
-export const CONTACT_TIER = {
-  name: "Sob medida",
-  email: SELLER.email,
-  subject: "Nutrindo: mais de 500 pacientes",
-};
+export { OVERDUE_GRACE_DAYS, PLANS, comparePlans, findPlan, getPlan, type BillingPlan as Plan, type PlanId } from "@nutrindo/core";
 
 /** A partir desta fração do limite, a interface avisa que o limite está próximo. */
 export const NEAR_LIMIT_RATIO = 0.8;
@@ -31,6 +25,17 @@ export function fmtPrice(reais: number): string {
   return `R$ ${new Intl.NumberFormat("pt-BR", { minimumFractionDigits: cents, maximumFractionDigits: cents }).format(reais)}`;
 }
 
-export function contactHref(): string {
-  return `mailto:${CONTACT_TIER.email}?subject=${encodeURIComponent(CONTACT_TIER.subject)}`;
+export function isUnlimited(plan: BillingPlan): boolean {
+  return !Number.isFinite(plan.maxPatients);
+}
+
+/** "até 10 pacientes" ou "pacientes ilimitados", para o meio de uma frase. */
+export function patientLimitLabel(plan: BillingPlan): string {
+  return isUnlimited(plan) ? "pacientes ilimitados" : `até ${fmtNumber(plan.maxPatients)} pacientes`;
+}
+
+/** O mesmo rótulo com a primeira letra maiúscula, para começar uma linha. */
+export function patientLimitTitle(plan: BillingPlan): string {
+  const label = patientLimitLabel(plan);
+  return label.charAt(0).toUpperCase() + label.slice(1);
 }

@@ -6,6 +6,9 @@ import { normalize } from "./text";
 
 export const CSV_COLUMNS = ["nome", "email", "telefone", "data_nascimento", "sexo", "objetivo", "atendimento_remoto"] as const;
 
+/** Máximo de pacientes por importação (a API recusa acima disso e a tela avisa antes de enviar). */
+export const IMPORT_MAX_ROWS = 500;
+
 export type ImportRow = {
   /** Número da linha no arquivo (o cabeçalho é a linha 1). */
   line: number;

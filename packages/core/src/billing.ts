@@ -13,26 +13,34 @@ export type BillingPlan = {
   name: string;
   /** Preço mensal em reais; 0 = gratuito. */
   monthlyPrice: number;
-  /** Máximo de pacientes que contam para o limite. */
+  /** Máximo de pacientes que contam para o limite; `Infinity` = ilimitado. */
   maxPatients: number;
+  /** Dá para contratar. `false`: a faixa continua conhecida no código e no banco, mas não aparece nem é aceita. */
+  offered: boolean;
 };
 
 export const FREE_PLAN_ID = "inicial" satisfies PlanId;
 
-const FREE_PLAN: BillingPlan = { id: FREE_PLAN_ID, name: "Inicial", monthlyPrice: 0, maxPatients: 10 };
+const FREE_PLAN: BillingPlan = { id: FREE_PLAN_ID, name: "Inicial", monthlyPrice: 0, maxPatients: 10, offered: true };
 
-/** Em ordem crescente de limite. */
-export const PLANS: BillingPlan[] = [
+/**
+ * Todas as faixas, da menor para a maior: é a ordem que diz o que é subida e o que é descida. A Profissional
+ * está fora de oferta (a Essencial já é ilimitada). Para voltar a vender: ajuste preço e limites e ligue `offered`.
+ */
+const ALL_PLANS: BillingPlan[] = [
   FREE_PLAN,
-  { id: "essencial", name: "Essencial", monthlyPrice: 65, maxPatients: 100 },
-  { id: "profissional", name: "Profissional", monthlyPrice: 150, maxPatients: 500 },
+  { id: "essencial", name: "Essencial", monthlyPrice: 65, maxPatients: Infinity, offered: true },
+  { id: "profissional", name: "Profissional", monthlyPrice: 150, maxPatients: Infinity, offered: false },
 ];
+
+/** Faixas à venda, da menor para a maior. */
+export const PLANS: BillingPlan[] = ALL_PLANS.filter((p) => p.offered);
 
 /** Dias para regularizar um pagamento em atraso antes de voltar ao limite da faixa gratuita. */
 export const OVERDUE_GRACE_DAYS = 15;
 
 export function findPlan(id: string | null | undefined): BillingPlan | null {
-  return PLANS.find((p) => p.id === id) ?? null;
+  return ALL_PLANS.find((p) => p.id === id) ?? null;
 }
 
 /** Faixa pelo id; id desconhecido cai na gratuita. */
@@ -42,6 +50,16 @@ export function getPlan(id: string | null | undefined): BillingPlan {
 
 export function isPaidPlan(id: string | null | undefined): boolean {
   return getPlan(id).monthlyPrice > 0;
+}
+
+export function isOfferedPlan(id: string | null | undefined): boolean {
+  return findPlan(id)?.offered ?? false;
+}
+
+/** Positivo se `a` é maior que `b`. Pela ordem das faixas, não pelo limite: duas podem ser ilimitadas. */
+export function comparePlans(a: PlanId, b: PlanId): number {
+  const rank = (id: PlanId) => ALL_PLANS.findIndex((p) => p.id === id);
+  return rank(a) - rank(b);
 }
 
 export type SubscriptionStatus = "pending" | "active" | "canceled";
@@ -66,7 +84,7 @@ export function overdueExpired(sub: Pick<SubscriptionSnapshot, "overdueSince">, 
 /**
  * Faixa que vale agora:
  * 1. assinatura ativa sem atraso vencido: a descida agendada, se a data chegou; senão, a faixa dela;
- * 2. senão, assinatura cancelada ainda no período pago (a de maior limite);
+ * 2. senão, assinatura cancelada ainda no período pago (a da maior faixa);
  * 3. senão, a gratuita. Contratação pendente nunca dá faixa.
  */
 export function effectivePlanId(subs: SubscriptionSnapshot[], now: Date): PlanId {
@@ -76,9 +94,9 @@ export function effectivePlanId(subs: SubscriptionSnapshot[], now: Date): PlanId
   }
   const paid = subs
     .filter((s) => s.status === "canceled" && s.paidUntil && s.paidUntil > now)
-    .map((s) => getPlan(s.planId))
-    .sort((a, b) => b.maxPatients - a.maxPatients)[0];
-  return paid?.id ?? FREE_PLAN_ID;
+    .map((s) => s.planId)
+    .sort((a, b) => comparePlans(b, a))[0];
+  return paid ?? FREE_PLAN_ID;
 }
 
 /**
