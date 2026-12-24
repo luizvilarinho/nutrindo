@@ -413,7 +413,7 @@ export default function Home() {
             <h2 id="planos" className="scroll-mt-8 type-h2">
               Planos e preços
             </h2>
-            <p className="type-body text-text-secondary">Os dois têm os mesmos recursos. O que muda é o número de pacientes.</p>
+            <p className="type-body text-text-secondary">Todos têm os mesmos recursos. O que muda é o número de pacientes.</p>
           </div>
           <ul className="mx-auto grid w-full max-w-[768px] gap-4 sm:grid-cols-2 lg:gap-6">
             {PLANS.map((plan) => {

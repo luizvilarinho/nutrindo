@@ -1,3 +1,4 @@
+import { IMPORT_MAX_ROWS } from "@nutrindo/core";
 import { schema } from "@nutrindo/db";
 import { eq } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
@@ -217,6 +218,18 @@ describe.skipIf(!hasDb)("patients", () => {
         await caller.patients.importBatch({ fileName: "a.csv", rows });
         expect(await caller.patients.count()).toEqual({ total: 101, active: 101 });
         await caller.patients.create({ data: DATA, invite: "nenhum" });
+      }));
+
+    it("na Essencial, a importação aceita até IMPORT_MAX_ROWS por arquivo e recusa um a mais", () =>
+      withRollback(async (tx) => {
+        const nutri = await createNutritionist(tx);
+        await createSubscription(tx, nutri.id, { planId: "essencial" });
+        const rows = Array.from({ length: IMPORT_MAX_ROWS + 1 }, (_, i) => ({ ...DATA, name: `Importado ${i + 1}`, email: null }));
+        const caller = callerFor(tx, nutri);
+        await expect(caller.patients.importBatch({ fileName: "a.csv", rows })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+        expect(await caller.patients.count()).toEqual({ total: 0, active: 0 });
+        await caller.patients.importBatch({ fileName: "a.csv", rows: rows.slice(1) });
+        expect(await caller.patients.count()).toEqual({ total: IMPORT_MAX_ROWS, active: IMPORT_MAX_ROWS });
       }));
 
     it("com assinatura ativa na Essencial, cadastra o 11º", () =>

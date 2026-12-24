@@ -55,6 +55,8 @@ export function PlanCard() {
   const pending = subscription.pending ? { plan: getPlan(subscription.pending.planId), state: subscription.pending.state } : null;
   const upgrade = subscription.upgrade ? { plan: getPlan(subscription.upgrade.planId), expiresAt: subscription.upgrade.expiresAt } : null;
   const changeDate = subscription.nextChargeAt ? fmtDayMonth(subscription.nextChargeAt) : null;
+  // Quem cancelou uma faixa fora de oferta assina de novo na maior à venda.
+  const renewal = current.offered ? current : (PLANS.at(-1) ?? current);
   const paidUntil = subscription.paidUntil ? fmtDayMonth(subscription.paidUntil) : null;
   const validity =
     scheduled && subscription.scheduledAt
@@ -133,9 +135,11 @@ export function PlanCard() {
           tone="danger"
           title={`O pagamento da faixa ${pending.plan.name} não foi aprovado`}
           action={
-            <Link href={checkoutHref(pending.plan)} className={buttonClasses("secondary", "sm")}>
-              Tentar de novo
-            </Link>
+            pending.plan.offered && (
+              <Link href={checkoutHref(pending.plan)} className={buttonClasses("secondary", "sm")}>
+                Tentar de novo
+              </Link>
+            )
           }
         >
           Sua faixa não mudou.
@@ -180,8 +184,8 @@ export function PlanCard() {
           tone="info"
           title="Assinatura cancelada"
           action={
-            <Link href={checkoutHref(current)} className={buttonClasses("secondary", "sm")}>
-              Assinar de novo
+            <Link href={checkoutHref(renewal)} className={buttonClasses("secondary", "sm")}>
+              {renewal.id === current.id ? "Assinar de novo" : `Assinar a faixa ${renewal.name}`}
             </Link>
           }
         >
@@ -222,7 +226,7 @@ export function PlanCard() {
         <div className="flex flex-col">
           <h3 className="type-body font-semibold text-text">Faixas</h3>
           <p className="type-body-sm text-text-secondary">
-            As duas têm os mesmos recursos. O que muda é o número de pacientes.
+            Todas têm os mesmos recursos. O que muda é o número de pacientes.
           </p>
         </div>
         <ul className="grid gap-4 sm:grid-cols-2">

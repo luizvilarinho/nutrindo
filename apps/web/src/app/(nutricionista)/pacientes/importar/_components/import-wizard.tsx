@@ -18,8 +18,8 @@ import { errorMessage } from "@/lib/api/errors";
 import { useImportPatients, usePatientList } from "@/lib/api/patients";
 import { cn } from "@/lib/cn";
 import { usePlanLimit } from "@/lib/billing/limit";
-import { plural } from "@/lib/format";
-import { APP_TIME_ZONE, CSV_COLUMNS, readPatientsCsv, todayIn, type ImportRow } from "@nutrindo/core";
+import { fmtNumber, plural } from "@/lib/format";
+import { APP_TIME_ZONE, CSV_COLUMNS, IMPORT_MAX_ROWS, readPatientsCsv, todayIn, type ImportRow } from "@nutrindo/core";
 import { TEMPLATE_CSV, downloadCsv, errorReportCsv } from "../_lib/csv";
 
 type Step = "arquivo" | "conferir" | "pronto";
@@ -175,6 +175,7 @@ function ReviewStep({
   const shown = filter === "erro" ? rows.filter((r) => !r.data) : rows;
   const withoutRemoteColumn = rows.filter((r) => r.data && r.remote === null).length;
   const overLimit = valid > usePlanLimit().remaining;
+  const tooManyRows = valid > IMPORT_MAX_ROWS;
 
   return (
     <Card padding="flush" aria-labelledby="conferir-titulo">
@@ -293,6 +294,13 @@ function ReviewStep({
           </>
         )}
         {valid > 0 && <PlanLimitNotice adding={valid} />}
+        {/* Se nem cabe na faixa, dividir o arquivo não resolve: fica só o aviso da faixa. */}
+        {tooManyRows && !overLimit && (
+          <Alert tone="warning" title={`Cada arquivo pode ter até ${fmtNumber(IMPORT_MAX_ROWS)} pacientes`}>
+            Este tem {fmtNumber(valid)}. Divida a planilha em arquivos menores, com os nomes das colunas na primeira linha de cada um, e
+            importe um por vez.
+          </Alert>
+        )}
         {error != null && <Alert tone="danger">{errorMessage(error, "Não foi possível importar. Tente de novo.")}</Alert>}
         <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
           <Button variant="ghost" onClick={onReset} disabled={pending}>
@@ -305,7 +313,7 @@ function ReviewStep({
               Baixar relatório de erros
             </Button>
           )}
-          <Button variant="primary" disabled={valid === 0 || overLimit || pending} onClick={() => onImport(remote)}>
+          <Button variant="primary" disabled={valid === 0 || overLimit || tooManyRows || pending} onClick={() => onImport(remote)}>
             {pending ? "Importando…" : `Importar ${plural(valid, "paciente", "pacientes")}`}
           </Button>
         </div>

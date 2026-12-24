@@ -53,15 +53,17 @@ type Mode = "assinar" | "subida" | "regularizar";
 
 const BREADCRUMB = [{ label: "Configurações", href: PLAN_SECTION_HREF }, { label: "Pagamento" }];
 
-/** Contratar: faixa maior que a gratuita, ou assinar de novo depois de cancelar. Subir: assinatura ativa e em dia. */
+/**
+ * Contratar: faixa maior que a atual, ou assinar de novo depois de cancelar (quem cancelou uma fora de oferta
+ * assina qualquer uma à venda). Subir: assinatura ativa e em dia. Regularizar: a faixa atual, mesmo fora de oferta.
+ */
 function modeOf(plan: Plan, current: Plan, subscription: Subscription): Mode | null {
   const overdue = subscription.overdueSince !== null;
-  if (subscription.status === "active") {
-    if (overdue) return plan.id === current.id ? "regularizar" : null;
-    return comparePlans(plan.id, current.id) > 0 ? "subida" : null;
-  }
+  if (overdue) return plan.id === current.id ? "regularizar" : null;
+  if (!plan.offered) return null;
+  if (subscription.status === "active") return comparePlans(plan.id, current.id) > 0 ? "subida" : null;
   if (comparePlans(plan.id, current.id) > 0) return "assinar";
-  return subscription.status === "canceled" && plan.id === current.id ? "assinar" : null;
+  return subscription.status === "canceled" && (plan.id === current.id || !current.offered) ? "assinar" : null;
 }
 
 /**
@@ -82,20 +84,18 @@ export function Checkout({ planId }: { planId: string }) {
   // Pix na tela: quando ele é aprovado, a faixa muda e a tela mostra o resultado.
   const [pixShown, setPixShown] = useState(false);
   const onPixShown = useCallback(() => setPixShown(true), [setPixShown]);
-  // Só as faixas à venda: o endereço de uma fora de oferta cai em "Faixa não encontrada".
-  const paidPlanId = plan?.offered && plan.monthlyPrice > 0 ? plan.id : null;
+  const offeredPlanId = plan?.offered && plan.monthlyPrice > 0 ? plan.id : null;
 
   useEffect(() => {
-    if (paidPlanId) trackConversion({ name: "checkout_aberto", props: { faixa: paidPlanId } });
-  }, [paidPlanId]);
+    if (offeredPlanId) trackConversion({ name: "checkout_aberto", props: { faixa: offeredPlanId } });
+  }, [offeredPlanId]);
 
-  if (!plan || !paidPlanId) {
-    return (
-      <PageContainer>
-        <NotFoundState title="Faixa não encontrada" backHref={PLAN_SECTION_HREF} backLabel="Voltar para Meu plano" />
-      </PageContainer>
-    );
-  }
+  const notFound = (
+    <PageContainer>
+      <NotFoundState title="Faixa não encontrada" backHref={PLAN_SECTION_HREF} backLabel="Voltar para Meu plano" />
+    </PageContainer>
+  );
+  if (!plan || plan.monthlyPrice === 0) return notFound;
 
   if (scheduledFor) {
     return (
@@ -149,6 +149,8 @@ export function Checkout({ planId }: { planId: string }) {
     );
   }
   if (!mode) {
+    // Fora de oferta, a faixa só existe para quem já está nela.
+    if (!plan.offered && plan.id !== current.id) return notFound;
     return (
       <PageContainer>
         <NotFoundState
@@ -292,9 +294,9 @@ function CheckoutForm({
                 {subscription.pending?.state === "recusado" && (
                   <Alert tone="danger">O cartão da sua tentativa anterior não foi aprovado. Tente com outro cartão.</Alert>
                 )}
-                {subscription.status === "canceled" && subscription.paidUntil && plan.id === subscription.planId && (
+                {subscription.status === "canceled" && subscription.paidUntil && (plan.id === current.id || !current.offered) && (
                   <Alert tone="info">
-                    Sua faixa {plan.name} vale até {fmtDayMonth(subscription.paidUntil)}. A nova assinatura começa a cobrar hoje.
+                    Sua faixa {current.name} vale até {fmtDayMonth(subscription.paidUntil)}. A nova assinatura começa a cobrar hoje.
                   </Alert>
                 )}
                 <div className="flex flex-col gap-2">
