@@ -19,6 +19,7 @@ import { useTemplate } from "@/lib/api/templates";
 import { cn } from "@/lib/cn";
 import { fmtDateFull, fmtGrams, fmtKcal, fmtNumber, fmtNutrient, fmtPercent } from "@/lib/format";
 import {
+  weekdaysText,
   isPartial,
   macroPercents,
   mealFoodIds,
@@ -316,17 +317,24 @@ export function TemplateDetail({ templateId }: { templateId: string }) {
         }
       />
 
-      <Summary sum={s.resolved.totals} />
-
-      <section aria-label="Refeições" className="flex flex-col gap-4">
-        {s.resolved.meals.length === 0 ? (
-          <Card>
-            <p className="type-body text-text-secondary">Sem alimentos</p>
-          </Card>
-        ) : (
-          s.resolved.meals.map((m) => <MealCard key={m.meal.id} m={m} />)
-        )}
-      </section>
+      {s.days.map((d) => (
+        <section key={d.id} aria-label={d.id ? `Dieta ${d.name}` : "Refeições"} className="flex flex-col gap-4">
+          {d.id && (
+            <div className="flex flex-col">
+              <h2 className="type-h3 break-words">{d.name}</h2>
+              <p className="type-body-sm text-text-secondary">{d.weekdays.length > 0 ? `Aparece em: ${weekdaysText(d.weekdays, "longo")}.` : "Sem dia da semana."}</p>
+            </div>
+          )}
+          <Summary sum={d.plan.totals} />
+          {d.plan.meals.length === 0 ? (
+            <Card>
+              <p className="type-body text-text-secondary">Sem alimentos</p>
+            </Card>
+          ) : (
+            d.plan.meals.map((m) => <MealCard key={m.meal.id} m={m} />)
+          )}
+        </section>
+      ))}
 
       {template.kind === "plano" && (
         <Card>

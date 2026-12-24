@@ -16,6 +16,7 @@ import type {
   Substitution,
 } from "./domain";
 import { NUTRIENT_KEYS, compareToGoal, emptyNutrients, mergeSums, scaleNutrients, sumNutrients, type NutrientSum } from "./nutrition";
+import { mealsOfDay, planDays, uncoveredWeekdays, weekdaysText, type PlanDay } from "./plan-days";
 import { isValidGrams } from "./schemas";
 
 const num = (n: number, maxDecimals: number) => new Intl.NumberFormat("pt-BR", { maximumFractionDigits: maxDecimals }).format(n);
@@ -195,6 +196,29 @@ export function resolveMeals(foods: Map<string, Food>, meals: Meal[], options: {
   };
 }
 
+export type ResolvedDay = PlanDay & { plan: ResolvedPlan };
+
+/** Resolve cada dieta do plano, com o total dela (plano sem `days`: uma dieta só). */
+export function resolveDays(foods: Map<string, Food>, content: Pick<Plan, "meals" | "days">, options: { byTime?: boolean } = {}): ResolvedDay[] {
+  return planDays(content).map((d) => ({ ...d, plan: resolveMeals(foods, mealsOfDay(content, d.id), options) }));
+}
+
+/** Energia do dia: a menor e a maior entre as dietas. */
+export function kcalRange(days: ResolvedDay[]): { kcal: number; kcalMax: number; kcalPartial: boolean } {
+  const kcals = days.map((d) => d.plan.totals.totals.kcal);
+  return { kcal: Math.min(...kcals), kcalMax: Math.max(...kcals), kcalPartial: days.some((d) => d.plan.totals.missing.kcal.length > 0) };
+}
+
+/** Média por dia, ponderada pelos dias da semana de cada dieta (dias sem dieta não contam). null sem nenhum dia marcado. */
+export function weekAverage(days: ResolvedDay[]): NutrientSum | null {
+  const count = days.reduce((n, d) => n + d.weekdays.length, 0);
+  if (count === 0) return null;
+  const sum = mergeSums(days.flatMap((d) => d.weekdays.map(() => d.plan.totals)));
+  const totals = { ...sum.totals };
+  for (const k of NUTRIENT_KEYS) totals[k] /= count;
+  return { totals, missing: sum.missing };
+}
+
 /** Copia nome e valores dos alimentos para dentro dos itens (publicação). */
 export function freezeMeals(foods: Map<string, Food>, meals: Meal[]): Meal[] {
   const freeze = <T extends Substitution>(item: T): T => {
@@ -221,42 +245,77 @@ export function freezeMeals(foods: Map<string, Food>, meals: Meal[]): Meal[] {
   }));
 }
 
-export type PublishCheck = { errors: string[]; warnings: string[] };
+/** Onde corrigir um bloqueio. */
+export type PublishTarget = { mealId?: string; dayId?: string };
 
-/** Bloqueios e avisos antes de publicar. */
-export function validateForPublish(foods: Map<string, Food>, plan: Pick<Plan, "meals">): PublishCheck {
+export type PublishCheck = {
+  errors: string[];
+  warnings: string[];
+  /** Texto do bloqueio → onde corrigir (a primeira ocorrência). */
+  targets: Record<string, PublishTarget>;
+};
+
+/** Bloqueios e avisos antes de publicar. Com duas ou mais dietas, as mensagens dizem de qual dieta é o problema. */
+export function validateForPublish(foods: Map<string, Food>, plan: Pick<Plan, "meals" | "days">): PublishCheck {
   const errors: string[] = [];
   const warnings: string[] = [];
-  if (plan.meals.length === 0) errors.push("O plano não tem refeições.");
-  const resolved = resolveMeals(foods, plan.meals);
+  const targets: Record<string, PublishTarget> = {};
+  const block = (text: string, target?: PublishTarget) => {
+    errors.push(text);
+    if (target) targets[text] ??= target;
+  };
+  const several = Boolean(plan.days);
+  if (!several && plan.meals.length === 0) block("O plano não tem refeições.");
+  const days = resolveDays(foods, plan);
   const unreviewed = new Set<string>();
   /** Refeições com item ou substituição de alimento excluído do catálogo (sairia sem dados na versão publicada). */
-  const removedIn = new Set<string>();
-  for (const m of resolved.meals) {
-    if (m.items.length === 0) errors.push(`A refeição "${m.meal.name}" não tem alimentos.`);
-    const all = [...m.items, ...m.options.flatMap((o) => o.items)];
-    for (const i of all) {
-      const rows = [i, ...i.substitutions];
-      for (const r of rows) {
-        if (r.invalid) errors.push(`Quantidade inválida em "${r.name}" (${m.meal.name}).`);
-        if (!r.found) removedIn.add(m.meal.name);
-        if (r.measure && !r.measure.reviewed) unreviewed.add(`${r.measure.label} de ${r.name}`);
+  const removedIn = new Map<string, PublishTarget>();
+  if (several) {
+    const unnamed = plan.days?.find((d) => d.name.trim() === "");
+    if (unnamed) block("Dê um nome a cada dieta.", { dayId: unnamed.id });
+  }
+  for (const day of days) {
+    const dayName = several ? day.name : null;
+    const dayTarget: PublishTarget = day.id ? { dayId: day.id } : {};
+    if (dayName && day.weekdays.length === 0) block(`A dieta "${dayName}" não tem dia da semana.`, dayTarget);
+    if (dayName && day.plan.meals.length === 0) block(`A dieta "${dayName}" não tem refeições.`, dayTarget);
+    for (const m of day.plan.meals) {
+      const target = { ...dayTarget, mealId: m.meal.id };
+      const suffix = dayName ? ` (${dayName})` : "";
+      if (m.items.length === 0) block(`A refeição "${m.meal.name}"${suffix} não tem alimentos.`, target);
+      const all = [...m.items, ...m.options.flatMap((o) => o.items)];
+      for (const i of all) {
+        const rows = [i, ...i.substitutions];
+        for (const r of rows) {
+          if (r.invalid) block(`Quantidade inválida em "${r.name}" (${m.meal.name}${dayName ? `, ${dayName}` : ""}).`, target);
+          const where = `${m.meal.name}${suffix}`;
+          if (!r.found && !removedIn.has(where)) removedIn.set(where, target);
+          if (r.measure && !r.measure.reviewed) unreviewed.add(`${r.measure.label} de ${r.name}`);
+        }
       }
+      m.options.forEach((o) => {
+        if (o.items.length === 0) block(`A ${o.label} de "${m.meal.name}"${suffix} não tem alimentos.`, target);
+      });
     }
-    m.options.forEach((o) => {
-      if (o.items.length === 0) errors.push(`A ${o.label} de "${m.meal.name}" não tem alimentos.`);
-    });
+  }
+  const free = uncoveredWeekdays(plan);
+  if (free.length && free.length < 7) {
+    warnings.push(`Sem dieta em: ${weekdaysText(free, "longo")}. O paciente não vê refeições ${free.length === 1 ? "nesse dia" : "nesses dias"}.`);
   }
   // Só alimentos sem dado: item com quantidade inválida já aparece como bloqueio.
-  const partialNames = new Set(resolved.meals.flatMap((m) => m.items.filter((i) => !i.invalid && i.missing.length > 0).map((i) => i.name)));
+  const meals = days.flatMap((d) => d.plan.meals);
+  const partialNames = new Set(meals.flatMap((m) => m.items.filter((i) => !i.invalid && i.missing.length > 0).map((i) => i.name)));
   if (partialNames.size) {
     warnings.push(`Totais parciais: ${Array.from(partialNames).join(", ")} sem todos os nutrientes informados.`);
   }
   if (unreviewed.size) warnings.push(`Medidas caseiras ainda não conferidas: ${Array.from(unreviewed).join("; ")}.`);
   if (removedIn.size) {
-    errors.push(`Troque ou remova os itens de alimento excluído do catálogo (${Array.from(removedIn).join(", ")}).`);
+    block(
+      `Troque ou remova os itens de alimento excluído do catálogo (${Array.from(removedIn.keys()).join(", ")}).`,
+      Array.from(removedIn.values())[0],
+    );
   }
-  return { errors, warnings };
+  return { errors, warnings, targets };
 }
 
 /** "+12 kcal", "−150 kcal", "0 kcal". */
@@ -266,18 +325,21 @@ function signedKcal(n: number): string {
   return `${r > 0 ? "+" : "−"}${num(Math.abs(r), 0)} kcal`;
 }
 
-/** Conferência antes de publicar: os bloqueios e avisos de `validateForPublish` mais os avisos da meta. */
-export function publishChecks(foods: Map<string, Food>, plan: Pick<Plan, "meals" | "goal">): PublishCheck {
+/** Conferência antes de publicar: os bloqueios e avisos de `validateForPublish` mais os avisos da meta, por dieta. */
+export function publishChecks(foods: Map<string, Food>, plan: Pick<Plan, "meals" | "days" | "goal">): PublishCheck {
   const result = validateForPublish(foods, plan);
   if (plan.meals.length === 0) return result;
   const warnings = [...result.warnings];
   if (!plan.goal) {
     warnings.push("Este plano não tem meta.");
   } else {
-    const cmp = compareToGoal(resolveMeals(foods, plan.meals).totals.totals.kcal, plan.goal.kcal);
-    if (cmp.status !== "na-faixa") {
-      warnings.push(`Energia ${num(Math.round(Math.abs(cmp.pct)), 0)}% ${cmp.status} da meta (${signedKcal(cmp.diff)}).`);
+    for (const day of resolveDays(foods, plan)) {
+      if (day.plan.meals.length === 0) continue;
+      const cmp = compareToGoal(day.plan.totals.totals.kcal, plan.goal.kcal);
+      if (cmp.status === "na-faixa") continue;
+      const text = `${num(Math.round(Math.abs(cmp.pct)), 0)}% ${cmp.status} da meta (${signedKcal(cmp.diff)}).`;
+      warnings.push(day.id ? `"${day.name}": energia ${text}` : `Energia ${text}`);
     }
   }
-  return { errors: result.errors, warnings };
+  return { ...result, warnings };
 }

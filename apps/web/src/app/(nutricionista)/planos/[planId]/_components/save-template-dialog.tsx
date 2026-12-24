@@ -34,13 +34,19 @@ function suggestedName(text: string, patient: Patient | null): string {
   return first && normalize(text).split(" ").includes(first) ? "" : text;
 }
 
-function guidanceOf(meals: Meal[], generalNotes: string): { where: string; text: string }[] {
+/** Com mais de uma dieta, diz de qual é a refeição: "Almoço (Proteica)". */
+function mealLabel(meal: Meal, plan: Plan): string {
+  const day = plan.days?.find((d) => d.id === meal.dayId);
+  return day ? `${meal.name} (${day.name})` : meal.name;
+}
+
+function guidanceOf(plan: Plan, meals: Meal[], generalNotes: string): { where: string; text: string }[] {
   const out: { where: string; text: string }[] = [];
   if (generalNotes.trim()) out.push({ where: "Orientações gerais", text: generalNotes });
   for (const m of meals) {
-    if (m.notes.trim()) out.push({ where: m.name, text: m.notes });
+    if (m.notes.trim()) out.push({ where: mealLabel(m, plan), text: m.notes });
     m.options.forEach((o, i) => {
-      if (o.notes.trim()) out.push({ where: `${m.name} · Opção ${i + 2}`, text: o.notes });
+      if (o.notes.trim()) out.push({ where: `${mealLabel(m, plan)} · Opção ${i + 2}`, text: o.notes });
     });
   }
   return out;
@@ -63,7 +69,7 @@ function SaveTemplateFlow({ onClose, plan, patient, mealId: initialMeal }: Props
 
   const meals = mode === "plano" ? plan.meals : meal ? [meal] : [];
   const foods = countFoods(meals);
-  const guidance = guidanceOf(meals, mode === "plano" ? plan.generalNotes : "");
+  const guidance = guidanceOf(plan, meals, mode === "plano" ? plan.generalNotes : "");
   const kind = mode === "plano" ? "plano" : "refeicao";
   const templates = useTemplates(kind);
   const duplicate = name.trim() !== "" && (templates.data ?? []).some((t) => normalize(t.name) === normalize(name));
@@ -139,7 +145,7 @@ function SaveTemplateFlow({ onClose, plan, patient, mealId: initialMeal }: Props
               <Select value={mealId} onChange={(e) => changeMeal(e.target.value)}>
                 {plan.meals.map((m) => (
                   <option key={m.id} value={m.id}>
-                    {m.name} ({m.time})
+                    {mealLabel(m, plan)} · {m.time}
                   </option>
                 ))}
               </Select>
@@ -168,6 +174,7 @@ function SaveTemplateFlow({ onClose, plan, patient, mealId: initialMeal }: Props
           <div className="flex flex-col gap-2">
             <h3 className="type-body-sm font-medium text-text">O que será copiado</h3>
             <p className="type-body-sm text-text-secondary">
+              {mode === "plano" && plan.days && `${plan.days.length} dietas com os dias da semana, `}
               {meals.length} {meals.length === 1 ? "refeição" : "refeições"}, {foods} {foods === 1 ? "alimento" : "alimentos"}, substituições e
               opções.
             </p>
@@ -177,8 +184,8 @@ function SaveTemplateFlow({ onClose, plan, patient, mealId: initialMeal }: Props
                 <>
                   <Alert tone="warning">Revise: orientações podem citar o paciente.</Alert>
                   <ul className="flex max-h-48 flex-col gap-2 overflow-y-auto rounded-sm border border-border p-2 type-body-sm">
-                    {guidance.map((g) => (
-                      <li key={g.where} className="flex flex-col">
+                    {guidance.map((g, i) => (
+                      <li key={i} className="flex flex-col">
                         <span className="type-caption text-text-tertiary">{g.where}</span>
                         <span className="break-words whitespace-pre-line text-text-secondary">{g.text}</span>
                       </li>

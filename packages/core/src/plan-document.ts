@@ -2,10 +2,14 @@
 // Validado em toda gravação. Os limites protegem o banco e o construtor de documentos gigantes.
 import { z } from "zod";
 import { KCAL_MAX, KCAL_MIN } from "./goals";
+import { MAX_DAYS, hasCoherentDays, mealsOfDay, planDays } from "./plan-days";
 import { MAX_EXTRA_OPTIONS } from "./plan-edit";
 
 export const PLAN_LIMITS = {
+  /** Refeições em cada dieta. */
   meals: 12,
+  days: MAX_DAYS,
+  dayName: 40,
   itemsPerOption: 40,
   substitutionsPerItem: 10,
   extraOptions: MAX_EXTRA_OPTIONS,
@@ -62,16 +66,32 @@ function contentSchema(kind: "published" | "draft") {
   const notes = z.string().max(PLAN_LIMITS.notes);
   const meal = z.object({
     id: localId,
+    dayId: localId.optional(),
     name: z.string().max(PLAN_LIMITS.name),
     time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Use o horário no formato HH:MM"),
     items,
     notes,
     options: z.array(z.object({ id: localId, items, notes })).max(PLAN_LIMITS.extraOptions),
   });
-  return z.object({
-    meals: z.array(meal).max(PLAN_LIMITS.meals),
-    generalNotes: z.string().max(PLAN_LIMITS.generalNotes),
+  // Nome vazio passa no rascunho (salva durante a digitação); a publicação bloqueia.
+  const day = z.object({
+    id: localId,
+    name: z.string().max(PLAN_LIMITS.dayName),
+    weekdays: z.array(z.number().int().min(0).max(6)).max(7),
   });
+  return z
+    .object({
+      days: z.array(day).min(2).max(PLAN_LIMITS.days).optional(),
+      meals: z.array(meal).max(PLAN_LIMITS.meals * PLAN_LIMITS.days),
+      generalNotes: z.string().max(PLAN_LIMITS.generalNotes),
+    })
+    .superRefine((content, ctx) => {
+      if (!hasCoherentDays(content)) {
+        ctx.addIssue({ code: "custom", path: ["days"], message: "As dietas do plano estão inconsistentes." });
+      } else if (planDays(content).some((d) => mealsOfDay(content, d.id).length > PLAN_LIMITS.meals)) {
+        ctx.addIssue({ code: "custom", path: ["meals"], message: `Cada dieta aceita até ${PLAN_LIMITS.meals} refeições.` });
+      }
+    });
 }
 
 /** Versão publicada (congelada). */

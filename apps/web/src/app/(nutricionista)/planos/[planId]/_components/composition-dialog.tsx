@@ -19,7 +19,7 @@ const TH = "px-2 py-2 text-left type-caption font-medium text-text-secondary";
 const TD = "px-2 py-2 type-body-sm tabular-nums";
 
 /** "Composição dos totais": cada item que soma, com "—" para dado ausente. */
-export function CompositionDialog({ open, onClose, resolved }: { open: boolean; onClose: () => void; resolved: ResolvedPlan }) {
+export function CompositionDialog({ open, onClose, resolved, dietName }: { open: boolean; onClose: () => void; resolved: ResolvedPlan; dietName: string | null }) {
   const { totals, missing } = resolved.totals;
   const rows = resolved.meals.flatMap((m) => m.items.map((i) => ({ meal: m.meal.name, item: i })));
   return (
@@ -27,7 +27,7 @@ export function CompositionDialog({ open, onClose, resolved }: { open: boolean; 
       open={open}
       onClose={onClose}
       size="lg"
-      title="Composição dos totais"
+      title={dietName ? `Composição dos totais · ${dietName}` : "Composição dos totais"}
       description="Só a Opção 1 de cada refeição entra na soma. Substituições e demais opções ficam de fora."
       footer={<Button onClick={onClose}>Fechar</Button>}
     >

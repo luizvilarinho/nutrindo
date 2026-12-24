@@ -58,6 +58,11 @@ export function daysBetween(isoA: string, isoB: string): number {
   return Math.round((utcDay(isoB) - utcDay(isoA)) / DAY_MS);
 }
 
+/** Dia da semana de uma data "AAAA-MM-DD": 0 = segunda … 6 = domingo. */
+export function weekdayIndex(isoDate: string): number {
+  return (new Date(utcDay(isoDate)).getUTCDay() + 6) % 7;
+}
+
 /** Idade em anos completos no dia de hoje (no fuso), ou null sem data. */
 export function ageFromBirth(birth: string | null | undefined, now: Date, tz: string): number | null {
   if (!birth) return null;

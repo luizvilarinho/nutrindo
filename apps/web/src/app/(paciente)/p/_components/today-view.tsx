@@ -4,17 +4,20 @@ import { ChevronDown } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ComponentProps } from "react";
 import { AdherenceDays } from "@/components/domain/adherence-days";
 import { PatientMealCard } from "@/components/domain/patient-meal-card";
-import { Button } from "@/components/ui/button";
+import Link from "next/link";
+import { Button, buttonClasses } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { EmptyState } from "@/components/ui/empty-state";
 import { Meter } from "@/components/ui/meter";
 import { cn } from "@/lib/cn";
 import { ErrorState } from "@/components/ui/error-state";
 import { usePatientProgress } from "@/lib/api/patient-area";
-import { firstName, fmtDateLong, fmtDayMonth, fmtTime, toISODate } from "@/lib/format";
-import { resolveMeals, type CheckIn } from "@nutrindo/core";
+import { addDays, firstName, fmtDateLong, fmtDayMonth, fmtTime, toISODate } from "@/lib/format";
+import { dayForDate, mealsForDate, nextDietDate, type Plan, planEnd, resolveMeals, type CheckIn, WEEKDAY_NAMES, weekdayIndex } from "@nutrindo/core";
 import { useMarkPlanRead, usePatientArea } from "../_lib/patient-area";
 import { CheckInControl } from "./check-in-control";
 import { NoLinkState, NoPlanState, NutritionistNote, PatientPageSkeleton, PlanEstimate } from "./plan-blocks";
+import { PlanEndNotice } from "./plan-end-notice";
 
 /** Antes disso (em minutos até o horário), a próxima refeição pede para registrar depois de comer. */
 const EARLY_MINUTES = 60;
@@ -81,6 +84,25 @@ function EarlyCheckIn(props: ComponentProps<typeof CheckInControl>) {
   );
 }
 
+/** Dia da semana sem dieta: diz qual é a próxima e quando. */
+function NoDietToday({ plan, today }: { plan: Plan; today: string }) {
+  const date = nextDietDate(plan, today);
+  const diet = date ? dayForDate(plan, date) : null;
+  const weekday = date ? weekdayIndex(date) : 0;
+  const when = date === addDays(today, 1) ? "amanhã" : `${weekday >= 5 ? "no" : "na"} ${WEEKDAY_NAMES[weekday]}`;
+  return (
+    <EmptyState
+      title="Hoje não tem dieta no seu plano"
+      description={diet ? `A próxima é "${diet.name}", ${when}.` : undefined}
+      actions={
+        <Link href="/p/plano" className={buttonClasses("secondary")}>
+          Ver plano completo
+        </Link>
+      }
+    />
+  );
+}
+
 /** `/p/hoje`: resumo do dia em uma linha, refeições em ordem de horário, check-in de um toque, recado e estimativa. */
 export function TodayView() {
   const home = usePatientArea();
@@ -94,7 +116,8 @@ export function TodayView() {
   const [weekOpen, setWeekOpen] = useState(false);
   const nextRef = useRef<HTMLDivElement>(null);
   const current = home.data?.plan ?? null;
-  const ready = home.isSuccess;
+  // Com o aviso de fim no topo, a tela não rola sozinha: ele sairia da vista.
+  const canScroll = home.isSuccess && planEnd(current?.endsOn ?? null, today) === null;
   useMarkPlanRead(current);
 
   // Na virada do dia, os registros de hoje vêm de novo do servidor.
@@ -106,8 +129,8 @@ export function TodayView() {
 
   // Quando o plano aparece, rola até a próxima refeição (só uma vez, para não pular a tela depois de um registro).
   useEffect(() => {
-    if (ready) nextRef.current?.scrollIntoView({ block: "start" });
-  }, [ready]);
+    if (canScroll) nextRef.current?.scrollIntoView({ block: "start" });
+  }, [canScroll]);
 
   if (home.isPending) return <PatientPageSkeleton />;
   if (home.isError) return <ErrorState onRetry={() => home.refetch()} />;
@@ -138,15 +161,16 @@ export function TodayView() {
   }
 
   // Versão publicada: os itens trazem a cópia do alimento, então não precisa do catálogo.
-  const plan = resolveMeals(new Map(), current.meals, { byTime: true });
-  const byMeal = new Map<string, CheckIn>(home.data.checkInsToday.map((c) => [c.mealId, c]));
+  const diet = dayForDate(current, today);
+  const plan = resolveMeals(new Map(), mealsForDate(current, today), { byTime: true });
+  const byMeal = new Map<string, CheckIn>(home.data.checkInsToday.filter((c) => c.date === today).map((c) => [c.mealId, c]));
   const nowHM = fmtTime(now);
   const nowMinutes = minutesOf(nowHM);
   const nextIdx = plan.meals.findIndex((m) => m.meal.time > nowHM);
   const registered = plan.meals.filter((m) => byMeal.has(m.meal.id)).length;
 
   const week = new Map((progress.data?.week ?? []).map((d) => [d.date, d.status]));
-  const weekDays = [...week.keys()].filter((d) => d <= today);
+  const weekDays = [...week.keys()].filter((d) => d <= today && week.get(d) !== "off");
   const daysWithRecord = weekDays.filter((d) => ["ok", "part", "miss"].includes(week.get(d)!)).length;
   const phrase =
     daysWithRecord === 0
@@ -155,11 +179,39 @@ export function TodayView() {
         ? "Você registrou todos os dias desta semana. Continue no seu ritmo."
         : `Cada registro ajuda ${nutriFirst} a acompanhar você.`;
 
+  const notice = (
+    <PlanEndNotice
+      endsOn={current.endsOn}
+      today={today}
+      patientName={patientName}
+      nutritionistName={nutritionistName}
+      nutritionistPhone={home.data.nutritionistPhone}
+    />
+  );
+  const note = <NutritionistNote nutritionistName={nutritionistName} firstName={nutriFirst} text={current.generalNotes} />;
+
+  if (!diet) {
+    return (
+      <>
+        {header}
+        {notice}
+        <NoDietToday plan={current} today={today} />
+        {note}
+      </>
+    );
+  }
+
   return (
     <>
       {header}
+      {notice}
 
       <Card aria-labelledby={dayTitleId}>
+        {diet.id && (
+          <p className="type-body text-text-secondary">
+            Dieta de hoje: <span className="font-medium text-text">{diet.name}</span>
+          </p>
+        )}
         <div className="flex items-center gap-4">
           <h2 id={dayTitleId} className="shrink-0 type-body font-semibold text-text">
             Seu dia
@@ -204,6 +256,7 @@ export function TodayView() {
           mealName: m.meal.name,
           checkIn,
           nutritionistFirstName: nutriFirst,
+          date: today,
         };
         const card = (
           <PatientMealCard key={m.meal.id} meal={m} next={isNext} status={checkIn?.status}>
@@ -220,7 +273,7 @@ export function TodayView() {
         );
       })}
 
-      <NutritionistNote nutritionistName={nutritionistName} firstName={nutriFirst} text={current.generalNotes} />
+      {note}
 
       {!home.data.hideNumbers && <PlanEstimate title="O plano de hoje soma cerca de" sum={plan.totals} />}
     </>

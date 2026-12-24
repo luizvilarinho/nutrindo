@@ -13,7 +13,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useAdherence, useAdherenceCalendar, useCheckIns } from "@/lib/api/follow-up";
 import { usePatient } from "@/lib/api/patients";
 import { daysSince, fmtDateLong, fmtDateShort, fmtNumber, fmtPercent, fmtTime } from "@/lib/format";
-import type { Adherence, CheckIn, DayStatus } from "@nutrindo/core";
+import { planDays, weekdaysText, type Adherence, type CheckIn, type DayStatus } from "@nutrindo/core";
 import { TabSkeleton } from "./tab-skeleton";
 
 const DAYS_PAGE = 14;
@@ -28,7 +28,7 @@ function dayTitle(date: string): string {
 /** Indicador de 7 ou 30 dias, com o próprio carregamento e erro. */
 function IndicatorCard({ title, days, patientId }: { title: string; days: 7 | 30; patientId: string }) {
   const q = useAdherence(patientId, days);
-  if (q.data) return <Indicator title={title} days={days} a={q.data} />;
+  if (q.data) return <Indicator title={title} a={q.data} />;
   return (
     <Card>
       <CardHeader title={title} />
@@ -37,11 +37,10 @@ function IndicatorCard({ title, days, patientId }: { title: string; days: 7 | 30
   );
 }
 
-function Indicator({ title, days, a }: { title: string; days: number; a: Adherence }) {
-  const newer = a.totalDays < days;
+function Indicator({ title, a }: { title: string; a: Adherence }) {
   return (
     <Card>
-      <CardHeader title={title} description={newer ? `Desde a publicação do plano, em ${fmtDateShort(a.since)}` : undefined} />
+      <CardHeader title={title} description={a.sinceFirstPlan ? `Desde a publicação do plano, em ${fmtDateShort(a.since)}` : undefined} />
       <div className="grid grid-cols-2 gap-6">
         <p className="flex flex-col">
           <span className="type-stat tabular-nums">{fmtPercent(a.coverage)}</span>
@@ -172,21 +171,34 @@ export function AdherenceTab({ patientId }: { patientId: string }) {
             }
           />
           {current ? (
-            <ul className="flex flex-col gap-4">
-              {byMeal.map(({ meal, total, pct }) => (
-                <li key={meal.id} className="flex flex-col gap-2">
-                  <div className="flex items-baseline justify-between gap-4 type-body-sm">
-                    <span className="min-w-0 truncate" title={meal.name}>
-                      <span className="tabular-nums text-text-tertiary">{meal.time}</span> {meal.name}
-                    </span>
-                    <span className="shrink-0 tabular-nums text-text-secondary">
-                      {pct == null ? "Sem check-ins" : `${fmtPercent(pct)} seguidas · ${fmtNumber(total)} ${total === 1 ? "check-in" : "check-ins"}`}
-                    </span>
-                  </div>
-                  <Meter value={pct ?? 0} max={100} label={`${meal.name}: ${pct == null ? "sem check-ins" : `${fmtPercent(pct)} seguidas`}`} />
-                </li>
+            <div className="flex flex-col gap-6">
+              {planDays({ days: overview.currentDays }).map((d) => (
+                <div key={d.id} className="flex flex-col gap-4">
+                  {d.id && (
+                    <h3 className="type-body-sm font-medium text-text">
+                      {d.name} <span className="font-normal text-text-tertiary">· {weekdaysText(d.weekdays, "curto")}</span>
+                    </h3>
+                  )}
+                  <ul className="flex flex-col gap-4">
+                    {byMeal
+                      .filter(({ meal }) => !d.id || meal.dayId === d.id)
+                      .map(({ meal, total, pct }) => (
+                        <li key={meal.id} className="flex flex-col gap-2">
+                          <div className="flex items-baseline justify-between gap-4 type-body-sm">
+                            <span className="min-w-0 truncate" title={meal.name}>
+                              <span className="tabular-nums text-text-tertiary">{meal.time}</span> {meal.name}
+                            </span>
+                            <span className="shrink-0 tabular-nums text-text-secondary">
+                              {pct == null ? "Sem check-ins" : `${fmtPercent(pct)} seguidas · ${fmtNumber(total)} ${total === 1 ? "check-in" : "check-ins"}`}
+                            </span>
+                          </div>
+                          <Meter value={pct ?? 0} max={100} label={`${meal.name}: ${pct == null ? "sem check-ins" : `${fmtPercent(pct)} seguidas`}`} />
+                        </li>
+                      ))}
+                  </ul>
+                </div>
               ))}
-            </ul>
+            </div>
           ) : (
             <p className="type-body-sm text-text-secondary">Sem plano vigente. Os check-ins abaixo são de versões anteriores.</p>
           )}

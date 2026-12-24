@@ -72,6 +72,7 @@ export function plan(meals: Meal[], extra: Partial<Plan> = {}): Plan {
     updatedAt: "2026-11-01T12:00:00.000Z",
     publishedAt: null,
     archivedAt: null,
+    endsOn: null,
     firstOpenedAt: null,
     basedOn: null,
     ...extra,
@@ -81,6 +82,7 @@ export function plan(meals: Meal[], extra: Partial<Plan> = {}): Plan {
 export function adherenceOf(values: Partial<Adherence> = {}): Adherence {
   return {
     since: "2026-11-25",
+    sinceFirstPlan: false,
     totalDays: 7,
     daysWithCheckIn: 0,
     expected: 0,

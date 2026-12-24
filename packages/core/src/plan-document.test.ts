@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { draftContentSchema, goalValuesSchema, planContentSchema, templateContentSchema } from "./plan-document";
+import type { DietDay } from "./domain";
 import { arroz, item, meal } from "./test-fixtures";
 
 const doc = (meals = [meal("ml-1", [item("it-1", arroz, 100)], "08:00")], generalNotes = "") => ({ meals, generalNotes });
@@ -38,6 +39,27 @@ describe("documento do plano", () => {
     const draft = draftContentSchema.parse(doc([meal("ml-1", [frozen])]));
     expect(draft.meals[0]!.items[0]).not.toHaveProperty("snapshot");
     expect(templateContentSchema).toBe(draftContentSchema);
+  });
+
+  it("dietas por dia: aceita o documento coerente e devolve o antigo sem `days`", () => {
+    expect(planContentSchema.parse(doc())).not.toHaveProperty("days");
+    const days: DietDay[] = [
+      { id: "a", name: "Proteica", weekdays: [0, 1] },
+      { id: "b", name: "", weekdays: [] },
+    ];
+    const of = (dayId: string, n: number) => Array.from({ length: n }, (_, i) => ({ ...meal(`${dayId}-${i}`, []), dayId }));
+    const parse = (content: unknown) => draftContentSchema.safeParse(content);
+    const full = { ...doc([...of("a", 12), ...of("b", 12)]), days };
+    expect(parse(full).data).toEqual(full);
+    expect(parse({ ...full, meals: of("a", 13) }).success).toBe(false);
+    expect(parse({ ...full, days: days.slice(0, 1), meals: of("a", 1) }).success).toBe(false);
+    expect(parse({ ...full, days: Array.from({ length: 8 }, (_, i) => ({ id: `d${i}`, name: "x", weekdays: [] })), meals: [] }).success).toBe(false);
+    expect(parse({ ...full, days: [days[0], { ...days[1]!, weekdays: [1] }] }).success).toBe(false);
+    expect(parse({ ...full, days: [days[0], { ...days[1]!, weekdays: [7] }] }).success).toBe(false);
+    expect(parse({ ...full, meals: of("c", 1) }).success).toBe(false);
+    expect(parse({ ...full, meals: [meal("x", [])] }).success).toBe(false);
+    // Aba com a versão antiga do app: manda as refeições marcadas, mas sem as dietas.
+    expect(parse(doc(of("a", 1))).success).toBe(false);
   });
 
   it("meta", () => {

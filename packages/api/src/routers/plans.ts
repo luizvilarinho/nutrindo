@@ -1,15 +1,22 @@
 import { TRPCError } from "@trpc/server";
 import {
+  APP_TIME_ZONE,
   cloneMeals,
+  contentOf,
   draftContentSchema,
   freezeMeals,
   goalValuesSchema,
-  isPartial,
+  insertMeals,
+  isValidPlanEnd,
+  kcalRange,
+  PLAN_LIMITS,
   planContentSchema,
   planGoalStatus,
   planSummary,
   publishChecks,
-  resolveMeals,
+  planDays,
+  resolveDays,
+  todayIn,
   validateForPublish,
   type DraftListItem,
   type Food,
@@ -19,7 +26,7 @@ import {
   type PlanListItem,
 } from "@nutrindo/core";
 import { schema, type PlanRow } from "@nutrindo/db";
-import { and, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, or, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { audit } from "../audit";
 import { lockNutritionist } from "../billing/subscriptions";
@@ -37,6 +44,7 @@ const { foods, householdMeasures, nutritionists, patientGoals, patients, planRea
 
 const CONFLICT_MESSAGE = "Este rascunho foi alterado em outra aba.";
 const ONLY_DRAFTS = "Só rascunhos podem ser editados.";
+const PUBLISHED_CONFLICT = "Este plano foi alterado em outra aba.";
 
 const planSourceSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("zero") }),
@@ -111,6 +119,32 @@ async function writeDraft(
   return row;
 }
 
+/** Fim do plano: de hoje (em São Paulo) até um ano. */
+function assertEndDate(endsOn: string | null): void {
+  if (endsOn && !isValidPlanEnd(endsOn, todayIn(APP_TIME_ZONE, new Date()))) badRequest("Escolha uma data de hoje em diante, em até 1 ano.");
+}
+
+/**
+ * Muda o que o plano publicado aceita (orientações e fim), sem nova versão: só se a revisão ainda é a mesma.
+ * Refeições, dietas e meta seguem travadas pela trigger.
+ */
+async function writePublished(
+  db: DbExecutor,
+  nutritionistId: string,
+  input: { id: string; revision: number },
+  values: { content: SQL } | { endsOn: string | null },
+): Promise<{ plan: PlanRow; revision: number }> {
+  const plan = await assertOwnPlan(db, nutritionistId, input.id);
+  if (plan.status !== "published") badRequest("Só o plano publicado pode ser alterado aqui.");
+  const [row] = await db
+    .update(plans)
+    .set({ ...values, revision: sql`${plans.revision} + 1` })
+    .where(and(eq(plans.id, plan.id), eq(plans.nutritionistId, nutritionistId), eq(plans.revision, input.revision), eq(plans.status, "published")))
+    .returning({ revision: plans.revision });
+  if (!row) throw new TRPCError({ code: "CONFLICT", message: PUBLISHED_CONFLICT });
+  return { plan, revision: row.revision };
+}
+
 /** Documento de rascunho validado; acima dos limites responde BAD_REQUEST. */
 function draftContent(content: unknown) {
   const parsed = draftContentSchema.safeParse(content);
@@ -129,20 +163,17 @@ async function createDraft(
   input: { patientId: string; source: z.infer<typeof planSourceSchema>; title?: string },
 ): Promise<string> {
   await assertOwnPatient(db, nutritionistId, input.patientId);
-  let meals: Plan["meals"] = [];
-  let generalNotes = "";
+  let content: ReturnType<typeof contentOf> = { meals: [], generalNotes: "" };
   let title = "Novo plano";
   let basedOn: PlanRow["basedOn"] = null;
   if (input.source.kind === "modelo") {
     const tpl = await assertOwnTemplate(db, nutritionistId, input.source.templateId);
-    meals = cloneMeals(tpl.content.meals);
-    generalNotes = tpl.content.generalNotes;
+    content = contentOf(tpl.content);
     title = tpl.name;
     basedOn = { kind: "modelo", name: tpl.name };
   } else if (input.source.kind === "plano") {
     const src = await assertOwnPlan(db, nutritionistId, input.source.planId);
-    meals = cloneMeals(src.content.meals);
-    generalNotes = src.content.generalNotes;
+    content = contentOf(src.content);
     title = src.title;
     // Sem o nome do paciente de origem: ele é montado só para a nutricionista (`originLabel`).
     basedOn = { kind: "plano", name: src.title, planId: src.id };
@@ -155,7 +186,7 @@ async function createDraft(
       title: input.title?.trim() || title,
       status: "draft",
       goal: await goalCopy(db, input.patientId),
-      content: draftContent({ meals, generalNotes }),
+      content: draftContent({ ...content, meals: cloneMeals(content.meals) }),
       basedOn,
     })
     .returning({ id: plans.id });
@@ -208,10 +239,10 @@ async function assertDocumentFoods(db: DbExecutor, nutritionistId: string, conte
   if (rows.length !== measureIds.length || rows.some((r) => used.get(r.id) !== r.foodId)) invalid();
 }
 
-/** Energia do documento (com os alimentos atuais nos rascunhos; versões publicadas usam o congelado). */
-function kcalOf(foodMap: Map<string, Food>, meals: Plan["meals"]) {
-  const totals = resolveMeals(foodMap, meals).totals;
-  return { kcal: totals.totals.kcal, kcalPartial: isPartial(totals.missing, "kcal") };
+/** Energia por dieta: a menor e a maior (com os alimentos atuais nos rascunhos; versões publicadas usam o congelado). */
+function kcalOf(foodMap: Map<string, Food>, content: Pick<Plan, "meals" | "days">) {
+  const days = resolveDays(foodMap, content);
+  return { dayCount: days.length, ...kcalRange(days) };
 }
 
 export const plansRouter = createTRPCRouter({
@@ -227,17 +258,18 @@ export const plansRouter = createTRPCRouter({
       currentGoalOf(ctx.db, input.patientId),
     ]);
     const draftFoodIds = rows.filter((r) => r.plan.status === "draft").flatMap((r) => contentFoodIds(r.plan.content));
-    const foodMap = await foodsMap(ctx.db, ctx.nutritionistId, draftFoodIds.slice(0, 300));
+    const foodMap = await foodsMap(ctx.db, ctx.nutritionistId, Array.from(new Set(draftFoodIds)).slice(0, 300));
     const items: PlanListItem[] = rows.map(({ plan, firstOpenedAt }) => {
       const domain = toDomainPlan(plan, firstOpenedAt);
-      const { meals: _m, generalNotes: _g, ...header } = domain;
+      const { meals: _m, generalNotes: _g, days: _d, ...header } = domain;
       void _m;
+      void _d;
       void _g;
       return {
         ...header,
         revision: plan.revision,
         mealCount: plan.content.meals.length,
-        ...kcalOf(foodMap, plan.content.meals),
+        ...kcalOf(foodMap, plan.content),
         goalStatus: planGoalStatus(domain, goal),
       };
     });
@@ -260,13 +292,14 @@ export const plansRouter = createTRPCRouter({
         updatedAt: plans.updatedAt,
         revision: plans.revision,
         mealCount: sql<number>`jsonb_array_length(${plans.content}->'meals')`.mapWith(Number),
+        days: sql<Plan["days"] | null>`${plans.content}->'days'`,
         patient: { id: patients.id, name: patients.name, active: patients.active },
       })
       .from(plans)
       .innerJoin(patients, eq(patients.id, plans.patientId))
       .where(and(eq(plans.nutritionistId, ctx.nutritionistId), eq(plans.status, "draft")))
       .orderBy(desc(plans.updatedAt));
-    return rows.map((r): DraftListItem => ({ ...r, updatedAt: r.updatedAt.toISOString() }));
+    return rows.map((r): DraftListItem => ({ ...r, days: r.days ? planDays({ days: r.days }).map(({ id, name }) => ({ id: id!, name })) : undefined, updatedAt: r.updatedAt.toISOString() }));
   }),
 
   create: nutritionistProcedure
@@ -325,11 +358,13 @@ export const plansRouter = createTRPCRouter({
     return { revision };
   }),
 
-  /** Soma as refeições do modelo ao fim do rascunho (não substitui as existentes). */
-  applyMealTemplate: nutritionistProcedure.input(z.object({ ...revisionInput, templateId: z.uuid() })).mutation(async ({ ctx, input }) => {
+  /** Soma as refeições do modelo ao fim do rascunho, na dieta escolhida (não substitui as existentes). */
+  applyMealTemplate: nutritionistProcedure.input(z.object({ ...revisionInput, templateId: z.uuid(), dayId: z.string().max(64).optional() })).mutation(async ({ ctx, input }) => {
     const plan = await assertDraft(ctx.db, ctx.nutritionistId, input.id, input.revision);
     const tpl = await assertOwnTemplate(ctx.db, ctx.nutritionistId, input.templateId);
-    const content = draftContent({ ...plan.content, meals: [...plan.content.meals, ...cloneMeals(tpl.content.meals)] });
+    const day = plan.content.days?.find((d) => d.id === input.dayId);
+    if (plan.content.days && !day) badRequest("Escolha em qual dieta a refeição entra.");
+    const content = draftContent(contentOf(insertMeals(toDomainPlan(plan, null), tpl.content.meals, day?.id ?? null).plan));
     const { revision } = await writeDraft(ctx.db, plan, { content });
     return { revision };
   }),
@@ -337,9 +372,9 @@ export const plansRouter = createTRPCRouter({
   /** Bloqueios e avisos antes de publicar, com os alimentos do banco. */
   publishChecks: nutritionistProcedure.input(z.object({ id: z.uuid() })).query(async ({ ctx, input }) => {
     const plan = await assertOwnPlan(ctx.db, ctx.nutritionistId, input.id);
-    if (plan.status !== "draft") return { errors: ["Só rascunhos podem ser publicados."], warnings: [] };
+    if (plan.status !== "draft") return { errors: ["Só rascunhos podem ser publicados."], warnings: [], targets: {} };
     const foodMap = await foodsMap(ctx.db, ctx.nutritionistId, contentFoodIds(plan.content));
-    return publishChecks(foodMap, { meals: plan.content.meals, goal: plan.goal });
+    return publishChecks(foodMap, { ...plan.content, goal: plan.goal });
   }),
 
   /**
@@ -347,7 +382,9 @@ export const plansRouter = createTRPCRouter({
    * (valores do banco), arquiva o vigente e audita. A versão publicada não muda mais (trigger).
    * O 1º plano publicado da nutricionista dispara o evento `ativacao`, depois do commit.
    */
-  publish: nutritionistProcedure.input(z.object(revisionInput)).mutation(async ({ ctx, input }) => {
+  publish: nutritionistProcedure.input(z.object({ ...revisionInput, endsOn: z.iso.date().nullish() })).mutation(async ({ ctx, input }) => {
+    const endsOn = input.endsOn ?? null;
+    assertEndDate(endsOn);
     const result = await ctx.db.transaction(async (tx) => {
       // Trava a nutricionista (primeiro, na mesma ordem das outras travas): duas publicações ao mesmo tempo
       // não contam as duas como a 1ª.
@@ -365,9 +402,9 @@ export const plansRouter = createTRPCRouter({
       if (plan.revision !== input.revision) throw new TRPCError({ code: "CONFLICT", message: CONFLICT_MESSAGE });
 
       const foodMap = await foodsMap(tx, ctx.nutritionistId, contentFoodIds(plan.content));
-      const { errors } = validateForPublish(foodMap, { meals: plan.content.meals });
+      const { errors } = validateForPublish(foodMap, plan.content);
       if (errors.length) return { ok: false as const, errors };
-      const frozen = planContentSchema.safeParse({ meals: freezeMeals(foodMap, plan.content.meals), generalNotes: plan.content.generalNotes });
+      const frozen = planContentSchema.safeParse({ ...plan.content, meals: freezeMeals(foodMap, plan.content.meals) });
       if (!frozen.success) return { ok: false as const, errors: ["Confira as quantidades do plano antes de publicar."] };
 
       const [published] = await tx
@@ -378,11 +415,12 @@ export const plansRouter = createTRPCRouter({
       const now = new Date();
       await tx
         .update(plans)
-        .set({ status: "archived", archivedAt: now })
+        // A revisão sobe para a tela aberta no plano antigo perceber que ele foi arquivado.
+        .set({ status: "archived", archivedAt: now, revision: sql`${plans.revision} + 1` })
         .where(and(eq(plans.patientId, plan.patientId), eq(plans.status, "published")));
       await tx
         .update(plans)
-        .set({ status: "published", content: frozen.data, publishedAt: now, revision: sql`${plans.revision} + 1` })
+        .set({ status: "published", content: frozen.data, publishedAt: now, endsOn, revision: sql`${plans.revision} + 1` })
         .where(eq(plans.id, plan.id));
       await audit(tx, {
         actor: { userId: ctx.user.id, area: "nutritionist" },
@@ -390,7 +428,7 @@ export const plansRouter = createTRPCRouter({
         resourceType: "plan",
         resourceId: plan.id,
         patientId: plan.patientId,
-        metadata: { planId: plan.id, revision: plan.revision },
+        metadata: { planId: plan.id, revision: plan.revision, hasEnd: endsOn !== null },
       });
       return { ok: true as const, id: plan.id, first: !published };
     });
@@ -402,6 +440,46 @@ export const plansRouter = createTRPCRouter({
       }));
     }
     return { ok: true as const, id: result.id };
+  }),
+
+  /**
+   * Orientações gerais do plano publicado, sem nova versão: o paciente vê na hora. A auditoria registra
+   * que mudou, nunca o texto.
+   */
+  updateNotes: nutritionistProcedure
+    .input(z.object({ ...revisionInput, generalNotes: z.string().max(PLAN_LIMITS.generalNotes) }))
+    .mutation(({ ctx, input }) =>
+      ctx.db.transaction(async (tx) => {
+        const { plan, revision } = await writePublished(tx, ctx.nutritionistId, input, {
+          content: sql`jsonb_set(${plans.content}, '{generalNotes}', to_jsonb(${input.generalNotes}::text))`,
+        });
+        await audit(tx, {
+          actor: { userId: ctx.user.id, area: "nutritionist" },
+          action: "plan.notes_updated",
+          resourceType: "plan",
+          resourceId: plan.id,
+          patientId: plan.patientId,
+          metadata: { planId: plan.id, revision },
+        });
+        return { revision };
+      }),
+    ),
+
+  /** Fim previsto do plano publicado, sem nova versão. `null` tira a data. */
+  setEndDate: nutritionistProcedure.input(z.object({ ...revisionInput, endsOn: z.iso.date().nullable() })).mutation(({ ctx, input }) => {
+    assertEndDate(input.endsOn);
+    return ctx.db.transaction(async (tx) => {
+      const { plan, revision } = await writePublished(tx, ctx.nutritionistId, input, { endsOn: input.endsOn });
+      await audit(tx, {
+        actor: { userId: ctx.user.id, area: "nutritionist" },
+        action: "plan.end_changed",
+        resourceType: "plan",
+        resourceId: plan.id,
+        patientId: plan.patientId,
+        metadata: { planId: plan.id, revision, hasEnd: input.endsOn !== null },
+      });
+      return { revision };
+    });
   }),
 
   /** Dados do PDF: qualquer versão, com o nome do paciente e o contato profissional. */

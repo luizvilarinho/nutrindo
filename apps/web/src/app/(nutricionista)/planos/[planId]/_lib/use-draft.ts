@@ -1,6 +1,6 @@
 "use client";
 
-import type { Plan } from "@nutrindo/core";
+import { contentOf, hasCoherentDays, type Plan } from "@nutrindo/core";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { errorCode, errorMessage, isConflict, isUnauthorized } from "@/lib/api/errors";
 import { useSaveDraft } from "@/lib/api/plans";
@@ -29,7 +29,7 @@ export type ServerDraft = { plan: Plan; revision: number };
 const DEBOUNCE_MS = 800;
 const RETRY_MS = 5000;
 
-type Stored = { baseRevision: number; title: string; content: Pick<Plan, "meals" | "generalNotes"> };
+type Stored = { baseRevision: number; title: string; content: ReturnType<typeof contentOf> };
 
 const storageKey = (planId: string) => `nutrindo:draft:${planId}`;
 
@@ -56,11 +56,13 @@ function restore(server: ServerDraft): Plan | null {
   if (typeof window === "undefined" || server.plan.status !== "rascunho") return null;
   const stored = readStored(server.plan.id);
   if (!stored) return null;
-  if (stored.baseRevision !== server.revision || !Array.isArray(stored.content?.meals)) {
+  if (stored.baseRevision !== server.revision || !Array.isArray(stored.content?.meals) || !hasCoherentDays(stored.content)) {
     writeStored(server.plan.id, null);
     return null;
   }
-  return { ...server.plan, title: stored.title, meals: stored.content.meals, generalNotes: stored.content.generalNotes };
+  const { days: _days, ...plan } = server.plan;
+  void _days;
+  return { ...plan, title: stored.title, ...contentOf(stored.content) };
 }
 
 export function useDraft(server: ServerDraft) {
@@ -94,7 +96,7 @@ export function useDraft(server: ServerDraft) {
 
   const persist = useCallback(() => {
     const p = planRef.current;
-    writeStored(planId, { baseRevision: revisionRef.current, title: p.title, content: { meals: p.meals, generalNotes: p.generalNotes } });
+    writeStored(planId, { baseRevision: revisionRef.current, title: p.title, content: contentOf(p) });
   }, [planId]);
 
   const run = useCallback(() => {
@@ -108,7 +110,7 @@ export function useDraft(server: ServerDraft) {
         id: planId,
         revision: revisionRef.current,
         title: snapshot.title,
-        content: { meals: snapshot.meals, generalNotes: snapshot.generalNotes },
+        content: contentOf(snapshot),
       })
       .then(
         (r) => {

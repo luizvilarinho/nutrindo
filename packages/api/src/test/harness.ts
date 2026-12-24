@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { AppArea, ConsentKind } from "@nutrindo/core";
+import type { AppArea, ConsentKind, PlanContent } from "@nutrindo/core";
 import { TERMS_VERSION } from "@nutrindo/core";
 import { createDb, schema, type Database, type NewSubscriptionRow, type SubscriptionRow } from "@nutrindo/db";
 import { eq, sql } from "drizzle-orm";
@@ -134,7 +134,7 @@ export async function createPlan(
   tx: Database,
   patient: { id: string },
   nutritionistId: string,
-  opts: { status?: "draft" | "published" | "archived"; publishedAt?: Date } = {},
+  opts: { status?: "draft" | "published" | "archived"; publishedAt?: Date; endsOn?: string; content?: PlanContent } = {},
 ): Promise<{ id: string }> {
   const status = opts.status ?? "published";
   const [plan] = await tx
@@ -146,7 +146,8 @@ export async function createPlan(
       status,
       publishedAt: status === "draft" ? null : (opts.publishedAt ?? new Date(Date.now() - 3 * 86_400_000)),
       archivedAt: status === "archived" ? new Date() : null,
-      content: {
+      endsOn: opts.endsOn ?? null,
+      content: opts.content ?? {
         generalNotes: "",
         meals: [
           { id: "m1", name: "Café da manhã", time: "00:00", items: [], notes: "", options: [] },

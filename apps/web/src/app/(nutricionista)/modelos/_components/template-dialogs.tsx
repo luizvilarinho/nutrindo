@@ -6,7 +6,7 @@ import { useState } from "react";
 import { NewPlanDialog } from "@/components/domain/new-plan-dialog";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
-import { Field, Input } from "@/components/ui/input";
+import { Field, Input, Select } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
 import { cn } from "@/lib/cn";
 import { type Food, matchesText, type Template } from "@nutrindo/core";
@@ -197,6 +197,8 @@ function AddMealDialog({ template, foods, onClose }: { template: Template; foods
   const router = useRouter();
   const toast = useToast();
   const [planId, setPlanId] = useState<string | null>(null);
+  /** Dieta que recebe a refeição, nos rascunhos com mais de uma. */
+  const [dayId, setDayId] = useState("");
   const [query, setQuery] = useState("");
   const draftsQuery = useDrafts();
   const apply = useApplyMealTemplate();
@@ -204,12 +206,13 @@ function AddMealDialog({ template, foods, onClose }: { template: Template; foods
   const summary = summarizeTemplate(foods, template);
   const drafts = (draftsQuery.data ?? []).filter((d) => d.patient.active);
   const shown = drafts.filter((d) => matchesText(d.patient.name, query));
+  const chosenDays = drafts.find((d) => d.id === planId)?.days;
 
   function add() {
     const draft = drafts.find((d) => d.id === planId);
     if (!draft || apply.isPending) return;
     apply.mutate(
-      { id: draft.id, revision: draft.revision, templateId: template.id },
+      { id: draft.id, revision: draft.revision, templateId: template.id, dayId: draft.days ? dayId : undefined },
       {
         onSuccess: () => {
           router.push(`/planos/${draft.id}`);
@@ -238,7 +241,7 @@ function AddMealDialog({ template, foods, onClose }: { template: Template; foods
           ) : drafts.length ? (
             <>
               <Button onClick={onClose}>Cancelar</Button>
-              <Button variant="primary" disabled={!planId || apply.isPending} onClick={add}>
+              <Button variant="primary" disabled={!planId || (chosenDays && !dayId) || apply.isPending} onClick={add}>
                 Adicionar
               </Button>
             </>
@@ -273,7 +276,7 @@ function AddMealDialog({ template, foods, onClose }: { template: Template; foods
         ) : (
           <>
             <p className="type-body-sm text-text-secondary">
-              A refeição entra no fim do plano, com o horário do modelo. Nada do que já existe é substituído.
+              A refeição entra no fim da lista, com o horário do modelo. Nada do que já existe é substituído.
             </p>
             {drafts.length > 8 && (
               <Field label="Buscar paciente">
@@ -288,7 +291,10 @@ function AddMealDialog({ template, foods, onClose }: { template: Template; foods
                     key={plan.id}
                     type="button"
                     aria-pressed={selected}
-                    onClick={() => setPlanId(plan.id)}
+                    onClick={() => {
+                      setPlanId(plan.id);
+                      setDayId("");
+                    }}
                     className={cn(
                       "flex min-h-12 w-full flex-col items-start rounded-sm border px-4 py-2 text-left transition-colors duration-150 ease-out",
                       selected ? "border-primary bg-primary-subtle" : "border-border bg-surface hover:bg-surface-muted",
@@ -305,6 +311,18 @@ function AddMealDialog({ template, foods, onClose }: { template: Template; foods
               })}
               {shown.length === 0 && <p className="type-body-sm text-text-secondary">Nenhum rascunho para &quot;{query}&quot;.</p>}
             </div>
+            {chosenDays && (
+              <Field label="Em qual dieta?" required>
+                <Select value={dayId} onChange={(e) => setDayId(e.target.value)}>
+                  <option value="">Escolha a dieta</option>
+                  {chosenDays.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.name}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            )}
           </>
         )}
       </Dialog>

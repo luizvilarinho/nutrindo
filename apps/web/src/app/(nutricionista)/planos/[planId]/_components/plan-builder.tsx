@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useMemo, useState } from "react";
 import { DraftGoalDialog, draftGoalChoice } from "@/components/domain/draft-goal-dialog";
+import { PlanEndDialog } from "@/components/domain/plan-end-dialog";
 import { NotFoundState } from "@/components/domain/not-found-state";
 import { PlanStatusBadge } from "@/components/domain/plan-status-badge";
 import { PageContainer } from "@/components/page-container";
@@ -31,6 +32,7 @@ import { whatsappUrl } from "@/lib/whatsapp";
 import {
   addBlankMeal,
   addStandardMeals,
+  contentOf,
   type Food,
   type GoalValues,
   isSortedByTime,
@@ -38,9 +40,10 @@ import {
   type Patient,
   type Plan,
   planGoalStatus,
-  resolveMeals,
+  resolveDays,
   sortMealsByTime,
   TACO_CITATION,
+  weekAverage,
 } from "@nutrindo/core";
 import { usePatientListHref } from "../../../pacientes/_components/list-href";
 import { currentGoal } from "../../../pacientes/[id]/_lib/patient";
@@ -49,6 +52,7 @@ import { type ServerDraft, useDraft } from "../_lib/use-draft";
 import { BuilderContext, type BuilderCtx, type ConfirmRequest, type MeasureRequest, type PublishResult } from "./builder-context";
 import { CompositionDialog } from "./composition-dialog";
 import { DayTotals } from "./day-totals";
+import { DietsCard } from "./diets-card";
 import { MealCard } from "./meal-card";
 import { MealTemplateDialog } from "./meal-template-dialog";
 import { MeasureDialog } from "./measure-dialog";
@@ -56,9 +60,10 @@ import { PatientAbout } from "./patient-about";
 import { PatientPreviewDialog } from "./patient-preview-dialog";
 import { PlanGoalDialog } from "./plan-goal-dialog";
 import { PublishDialog } from "./publish-dialog";
+import { PublishedNotes } from "./published-notes";
 import { SaveTemplateDialog } from "./save-template-dialog";
 import { TotalsBar } from "./totals-bar";
-import { TotalsPanel } from "./totals-panel";
+import { TotalsPanel, totalsTitle } from "./totals-panel";
 
 const SAVE_ERROR = "Não foi possível salvar. Tente de novo.";
 const UNSAVED = "O rascunho tem alterações que não foram salvas. Tente de novo em instantes.";
@@ -149,6 +154,10 @@ function LoadedBuilder({ server, patient, reload }: LoadedProps) {
   const [confirmReq, setConfirmReq] = useState<ConfirmRequest | null>(null);
   const [goalKept, setGoalKept] = useState(false);
   const [sessionNoticeClosed, setSessionNoticeClosed] = useState(false);
+  const [selectedDayId, setSelectedDayId] = useState<string | null>(null);
+  const [endOpen, setEndOpen] = useState(false);
+  /** Revisão com que a edição das orientações do publicado foi aberta; null = fechada. */
+  const [notesRevision, setNotesRevision] = useState<number | null>(null);
 
   // Os da lista do servidor valem mais que os guardados nesta sessão (medidas atualizadas).
   const foods = useMemo(() => new Map([...extraFoods, ...fetched.map]), [extraFoods, fetched.map]);
@@ -165,7 +174,12 @@ function LoadedBuilder({ server, patient, reload }: LoadedProps) {
   const locked = draft.state === "conflito" || draft.state === "sessao";
   const editable = isDraft && !locked;
   const recent = (recentQuery.data ?? []).filter((f) => f.status === "ativo");
-  const resolved = resolveMeals(foods, plan.meals);
+  const days = resolveDays(foods, plan);
+  // A dieta escolhida pode ter saído do plano: vale a primeira.
+  const day = days.find((d) => d.id === selectedDayId) ?? days[0];
+  const resolved = day.plan;
+  const dietName = plan.days ? day.name : null;
+  const average = plan.days ? weekAverage(days) : null;
   const patientGoal = patient ? currentGoal(patient) : null;
   const goalStatus = planGoalStatus(plan, patientGoal);
   const goalChanged =
@@ -180,15 +194,21 @@ function LoadedBuilder({ server, patient, reload }: LoadedProps) {
 
   const { edit, flush, adopt } = draft;
 
-  /** Remove e oferece "Desfazer": volta as refeições de antes da remoção. */
+  /** Remove e oferece "Desfazer": volta as refeições e dietas de antes da remoção. */
   function remove(recipe: (p: Plan) => Plan, message: string) {
-    let before = null as Plan["meals"] | null;
+    let before = null as Plan | null;
     edit((p) => {
-      before = p.meals;
+      before = p;
       return recipe(p);
     });
-    const meals = before;
-    if (meals) toast(message, "info", { label: "Desfazer", onAction: () => edit((p) => ({ ...p, meals })) });
+    const { meals, days: daysBefore } = before ?? {};
+    if (!meals) return;
+    const undo = (p: Plan): Plan => {
+      const { days: _days, ...rest } = p;
+      void _days;
+      return { ...rest, ...contentOf({ meals, days: daysBefore, generalNotes: p.generalNotes }) };
+    };
+    toast(message, "info", { label: "Desfazer", onAction: () => edit(undo) });
   }
 
   /** Recarrega do servidor e passa a valer essa versão. */
@@ -221,6 +241,8 @@ function LoadedBuilder({ server, patient, reload }: LoadedProps) {
   const ctx: BuilderCtx = {
     planId,
     readOnly: !editable,
+    dayId: day.id,
+    selectDay: setSelectedDayId,
     foods,
     recent,
     nutritionistName,
@@ -239,10 +261,10 @@ function LoadedBuilder({ server, patient, reload }: LoadedProps) {
     },
     setGoal: (values: GoalValues | null) => goalChange((revision) => setGoalMutation.mutateAsync({ id: planId, revision, values })),
     syncGoal: () => goalChange((revision) => syncGoalMutation.mutateAsync({ id: planId, revision })),
-    publish: async (): Promise<PublishResult | null> => {
+    publish: async (endsOn): Promise<PublishResult | null> => {
       if (!(await flushFirst())) return null;
       try {
-        const result = await publishMutation.mutateAsync({ id: planId, revision: draft.revision() });
+        const result = await publishMutation.mutateAsync({ id: planId, revision: draft.revision(), endsOn });
         if (result.ok) await reloadAndAdopt();
         return result;
       } catch (e) {
@@ -256,7 +278,7 @@ function LoadedBuilder({ server, patient, reload }: LoadedProps) {
   function addMeal() {
     let created = "";
     edit((p) => {
-      const r = addBlankMeal(p);
+      const r = addBlankMeal(p, day.id);
       created = r.mealId;
       return r.plan;
     });
@@ -462,6 +484,11 @@ function LoadedBuilder({ server, patient, reload }: LoadedProps) {
             tone="info"
             action={
               <>
+                {plan.status === "publicado" && (
+                  <Button size="sm" onClick={() => setEndOpen(true)} disabled={notesRevision !== null}>
+                    Alterar fim
+                  </Button>
+                )}
                 {patient?.active && (
                   <Button size="sm" onClick={startDraft} disabled={createDraftFrom.isPending}>
                     Criar rascunho a partir desta
@@ -482,7 +509,7 @@ function LoadedBuilder({ server, patient, reload }: LoadedProps) {
           >
             {plan.status === "arquivado"
               ? `Versão publicada em ${plan.publishedAt ? fmtDateFull(plan.publishedAt) : "—"} e substituída em ${plan.archivedAt ? fmtDateFull(plan.archivedAt) : "—"} · somente leitura.`
-              : `Versão publicada em ${plan.publishedAt ? fmtDateFull(plan.publishedAt) : "—"} · somente leitura. Para mudar, crie um novo rascunho.`}
+              : `Versão publicada em ${plan.publishedAt ? fmtDateFull(plan.publishedAt) : "—"}. ${plan.endsOn ? `Vai até ${fmtDateFull(plan.endsOn)}.` : "Sem data de fim."} Para mudar as refeições, crie um novo rascunho. As orientações gerais podem ser editadas aqui mesmo, no fim da página.`}
           </Alert>
         )}
 
@@ -528,11 +555,15 @@ function LoadedBuilder({ server, patient, reload }: LoadedProps) {
         {/* Abaixo de 1024px o painel de totais vem depois das refeições, com o resumo fixo no rodapé. */}
         <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_320px]">
           <div className="flex min-w-0 flex-col gap-6 lg:col-start-1 lg:row-start-1">
-            {editable && plan.meals.length > 1 && !isSortedByTime(plan) && (
+            <DietsCard plan={plan} />
+
+            {dietName && <h2 className="type-h4 break-words">Refeições · {dietName}</h2>}
+
+            {editable && resolved.meals.length > 1 && !isSortedByTime(plan, day.id) && (
               <Alert
                 tone="info"
                 action={
-                  <Button size="sm" onClick={() => edit(sortMealsByTime)}>
+                  <Button size="sm" onClick={() => edit((p) => sortMealsByTime(p, day.id))}>
                     Ordenar refeições por horário
                   </Button>
                 }
@@ -544,7 +575,7 @@ function LoadedBuilder({ server, patient, reload }: LoadedProps) {
             {resolved.meals.length === 0 ? (
               <Card>
                 {!editable ? (
-                  <EmptyState compact title="Plano sem refeições" />
+                  <EmptyState compact title={dietName ? "Dieta sem refeições" : "Plano sem refeições"} />
                 ) : (
                   <EmptyState
                     compact
@@ -552,7 +583,7 @@ function LoadedBuilder({ server, patient, reload }: LoadedProps) {
                     description="Use a estrutura padrão (café da manhã, almoço, lanche da tarde e jantar) ou crie uma refeição em branco."
                     actions={
                       <>
-                        <Button onClick={() => edit(addStandardMeals)}>Usar estrutura padrão</Button>
+                        <Button onClick={() => edit((p) => addStandardMeals(p, day.id))}>Usar estrutura padrão</Button>
                         <Button variant="ghost" onClick={addMeal}>
                           Refeição em branco
                         </Button>
@@ -580,10 +611,19 @@ function LoadedBuilder({ server, patient, reload }: LoadedProps) {
             )}
 
             <Card aria-labelledby="orientacoes-gerais">
-              <h2 id="orientacoes-gerais" className="type-h4">
-                Orientações gerais
-              </h2>
-              {!editable ? (
+              <div className="flex items-center justify-between gap-4">
+                <h2 id="orientacoes-gerais" className="type-h4">
+                  Orientações gerais
+                </h2>
+                {plan.status === "publicado" && notesRevision === null && (
+                  <Button size="sm" aria-label="Editar orientações gerais" onClick={() => setNotesRevision(draft.revision())}>
+                    Editar
+                  </Button>
+                )}
+              </div>
+              {plan.status === "publicado" && notesRevision !== null ? (
+                <PublishedNotes plan={plan} revision={notesRevision} onClose={() => setNotesRevision(null)} onReload={reloadAndAdopt} />
+              ) : !editable ? (
                 plan.generalNotes.trim() ? (
                   <p className="break-words whitespace-pre-line type-body text-text-secondary">{plan.generalNotes}</p>
                 ) : (
@@ -597,7 +637,7 @@ function LoadedBuilder({ server, patient, reload }: LoadedProps) {
             </Card>
 
             {/* Abaixo de 1024px vem logo antes do painel de totais, que nessa largura não repete estes números. */}
-            {resolved.meals.length > 0 && <DayTotals resolved={resolved} goal={plan.goal} />}
+            {resolved.meals.length > 0 && <DayTotals resolved={resolved} goal={plan.goal} dietName={dietName} />}
 
             <p className="type-caption text-text-tertiary">{TACO_CITATION}</p>
           </div>
@@ -606,6 +646,8 @@ function LoadedBuilder({ server, patient, reload }: LoadedProps) {
             <TotalsPanel
               resolved={resolved}
               goal={plan.goal}
+              dietName={dietName}
+              average={average}
               readOnly={!editable}
               onGoal={() => setGoalOpen(true)}
               onComposition={() => setCompositionOpen(true)}
@@ -613,14 +655,16 @@ function LoadedBuilder({ server, patient, reload }: LoadedProps) {
           </div>
         </div>
 
-        <TotalsBar resolved={resolved} goal={plan.goal} onOpen={() => setTotalsOpen(true)} />
+        <TotalsBar resolved={resolved} goal={plan.goal} dietName={dietName} onOpen={() => setTotalsOpen(true)} />
       </PageContainer>
 
-      <Dialog open={totalsOpen} onClose={() => setTotalsOpen(false)} title="Totais do dia" placement="bottom">
+      <Dialog open={totalsOpen} onClose={() => setTotalsOpen(false)} title={totalsTitle(dietName)} placement="bottom">
         <TotalsPanel
           embedded
           resolved={resolved}
           goal={plan.goal}
+          dietName={dietName}
+          average={average}
           readOnly={!editable}
           onGoal={openGoalFromTotals}
           onComposition={openCompositionFromTotals}
@@ -632,7 +676,8 @@ function LoadedBuilder({ server, patient, reload }: LoadedProps) {
       <SaveTemplateDialog open={template !== null} onClose={() => setTemplate(null)} plan={plan} patient={patient} mealId={template?.mealId ?? null} />
       <PatientPreviewDialog open={previewOpen} onClose={() => setPreviewOpen(false)} plan={plan} patient={patient} />
       <PlanGoalDialog open={goalOpen} onClose={() => setGoalOpen(false)} plan={plan} patient={patient} readOnly={!editable} />
-      <CompositionDialog open={compositionOpen} onClose={() => setCompositionOpen(false)} resolved={resolved} />
+      <CompositionDialog open={compositionOpen} onClose={() => setCompositionOpen(false)} resolved={resolved} dietName={dietName} />
+      <PlanEndDialog plan={endOpen ? { id: planId, revision: draft.revision(), endsOn: plan.endsOn } : null} onClose={() => setEndOpen(false)} />
       <MealTemplateDialog
         open={mealTplOpen}
         onClose={() => setMealTplOpen(false)}

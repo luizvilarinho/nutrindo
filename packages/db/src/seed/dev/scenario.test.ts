@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { draftContentSchema, planContentSchema, planGoalSchema, templateContentSchema, type Food, type PlanItem } from "@nutrindo/core";
+import { draftContentSchema, mealsForDate, planContentSchema, planDays, planGoalSchema, templateContentSchema, type Food, type PlanItem } from "@nutrindo/core";
 import { describe, expect, it } from "vitest";
 import { REFERENCE_FOODS, REFERENCE_TACO_CODES, referenceMeasureId } from "../reference-measures";
 import { CHECKIN_DAYS } from "./checkins";
@@ -54,15 +54,23 @@ describe("seed de desenvolvimento: planos", () => {
       const rows = p.meals.flatMap((m) => [...allRows(m.items), ...m.options.flatMap((o) => allRows(o.items))]);
       expect(rows.length).toBeGreaterThan(0);
       for (const r of rows) expect(r.snapshot, `${p.title}: ${r.foodId}`).toBeDefined();
-      expect(planContentSchema.safeParse({ meals: p.meals, generalNotes: p.generalNotes }).success).toBe(true);
+      expect(planContentSchema.safeParse(p).success).toBe(true);
     }
   });
 
   it("rascunhos e modelos passam no schema; metas copiadas passam no schema da meta", () => {
     for (const p of scenario.plans.filter((x) => x.status === "rascunho"))
-      expect(draftContentSchema.safeParse({ meals: p.meals, generalNotes: p.generalNotes }).success).toBe(true);
-    for (const t of scenario.templates) expect(templateContentSchema.safeParse({ meals: t.meals, generalNotes: t.generalNotes }).success).toBe(true);
+      expect(draftContentSchema.safeParse(p).success).toBe(true);
+    for (const t of scenario.templates) expect(templateContentSchema.safeParse(t).success).toBe(true);
     for (const p of scenario.plans) if (p.goal) expect(planGoalSchema.safeParse(p.goal).success, p.title).toBe(true);
+  });
+
+  it("Marina: ciclo de carboidratos com duas dietas, domingo livre e fim em 5 dias", () => {
+    const marina = scenario.patients.find((p) => p.accountKey === "marina")!;
+    const plan = scenario.plans.find((p) => p.patientId === marina.id && p.status === "publicado")!;
+    expect(planDays(plan).map((d) => [d.name, d.weekdays])).toEqual([["Proteica", [0, 1, 3, 4]], ["Carboidrato", [2, 5]]]);
+    expect(plan.endsOn).toBe("2026-12-06");
+    expect(scenario.plans.filter((p) => p.id !== plan.id).every((p) => !p.days && p.endsOn === null)).toBe(true);
   });
 
   it("nenhum paciente com dois planos vigentes", () => {
@@ -81,7 +89,7 @@ describe("seed de desenvolvimento: check-ins", () => {
       expect(c.at >= plan!.publishedAt!).toBe(true);
       expect(c.at <= now.toISOString()).toBe(true);
       expect(c.at >= oldest).toBe(true);
-      expect(plan!.meals.some((m) => m.id === c.mealId)).toBe(true);
+      expect(mealsForDate(plan!, c.date).some((m) => m.id === c.mealId)).toBe(true);
     }
     expect(CHECKIN_DAYS).toBe(30);
   });

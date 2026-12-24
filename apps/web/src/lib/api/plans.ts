@@ -1,6 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { contentOf } from "@nutrindo/core";
 import { useTRPC } from "@/trpc/client";
 
 /** Vigente, rascunhos e histórico do paciente, com energia e situação da meta. */
@@ -30,7 +31,7 @@ export function usePdfData(id: string) {
 }
 
 /** Criar, excluir ou publicar muda as listas de planos, o resumo dos pacientes e o Início. */
-function useInvalidatePlans() {
+export function useInvalidatePlans() {
   const trpc = useTRPC();
   const queryClient = useQueryClient();
   return () =>
@@ -71,6 +72,20 @@ export function usePublishPlan() {
   return useMutation(trpc.plans.publish.mutationOptions({ onSuccess }));
 }
 
+/** Orientações gerais do plano publicado, sem nova versão. */
+export function useUpdatePlanNotes() {
+  const trpc = useTRPC();
+  const onSuccess = useInvalidatePlans();
+  return useMutation(trpc.plans.updateNotes.mutationOptions({ onSuccess }));
+}
+
+/** Fim do plano publicado, sem nova versão. */
+export function useSetPlanEnd() {
+  const trpc = useTRPC();
+  const onSuccess = useInvalidatePlans();
+  return useMutation(trpc.plans.setEndDate.mutationOptions({ onSuccess }));
+}
+
 /** Aplica um modelo de refeição a um rascunho (tela de Modelos). */
 export function useApplyMealTemplate() {
   const trpc = useTRPC();
@@ -90,20 +105,21 @@ export function useSaveDraft() {
     trpc.plans.saveDraft.mutationOptions({
       meta: { handlesAuth: true },
       onSuccess: (saved, input) => {
-        queryClient.setQueryData(trpc.plans.get.queryKey({ id: input.id }), (old) =>
-          old
-            ? {
-                revision: saved.revision,
-                plan: {
-                  ...old.plan,
-                  title: input.title.trim() || "Novo plano",
-                  meals: input.content.meals,
-                  generalNotes: input.content.generalNotes,
-                  updatedAt: saved.updatedAt.toISOString(),
-                },
-              }
-            : old,
-        );
+        queryClient.setQueryData(trpc.plans.get.queryKey({ id: input.id }), (old) => {
+          if (!old) return old;
+          // As dietas vêm só do que foi gravado: o plano pode ter voltado a ter uma só.
+          const { days: _days, ...plan } = old.plan;
+          void _days;
+          return {
+            revision: saved.revision,
+            plan: {
+              ...plan,
+              ...contentOf(input.content),
+              title: input.title.trim() || "Novo plano",
+              updatedAt: saved.updatedAt.toISOString(),
+            },
+          };
+        });
         void queryClient.invalidateQueries({ queryKey: trpc.plans.listByPatient.pathKey(), refetchType: "none" });
         void queryClient.invalidateQueries({ queryKey: trpc.plans.drafts.pathKey(), refetchType: "none" });
         void queryClient.invalidateQueries({ queryKey: trpc.patients.pathKey(), refetchType: "none" });

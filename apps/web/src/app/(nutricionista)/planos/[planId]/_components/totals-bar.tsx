@@ -9,7 +9,7 @@ import type { PlanGoal, ResolvedPlan } from "@nutrindo/core";
  * Resumo fixo dos totais abaixo de 1024px ("1.564 / 1.600 kcal · P 119 / 120 g"), acima da navegação inferior.
  * Fica no fim da página e gruda no rodapé da tela enquanto se rola; abre o painel completo.
  */
-export function TotalsBar({ resolved, goal, onOpen }: { resolved: ResolvedPlan; goal: PlanGoal | null; onOpen: () => void }) {
+export function TotalsBar({ resolved, goal, dietName, onOpen }: { resolved: ResolvedPlan; goal: PlanGoal | null; dietName: string | null; onOpen: () => void }) {
   const { totals, missing } = resolved.totals;
   const kcal = fmtNumber(Math.round(totals.kcal));
   const protein = fmtNumber(Math.round(totals.proteinG));
@@ -26,6 +26,7 @@ export function TotalsBar({ resolved, goal, onOpen }: { resolved: ResolvedPlan; 
         className="flex min-h-12 w-full items-center justify-between gap-4 rounded-md border border-border bg-surface px-4 py-2 text-left shadow-md"
       >
         <span className="flex min-w-0 flex-wrap items-center gap-x-2 type-body-sm tabular-nums">
+          {dietName && <span className="w-full truncate type-caption text-text-secondary">{dietName}</span>}
           <span className="font-medium text-text">{energyText}</span>
           <MacroLabel macro="proteinG" letter>
             {proteinText}

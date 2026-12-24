@@ -6,7 +6,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { and, inArray, isNull } from "drizzle-orm";
-import { TERMS_VERSION, type Food } from "@nutrindo/core";
+import { contentOf, TERMS_VERSION, type Food } from "@nutrindo/core";
 import { createDb } from "../../client";
 import {
   anamneses,
@@ -288,7 +288,7 @@ try {
         kind: t.kind === "plano" ? ("plan" as const) : ("meal" as const),
         name: t.name,
         description: t.description,
-        content: { meals: t.meals, generalNotes: t.generalNotes },
+        content: contentOf(t),
         createdAt: new Date(t.createdAt),
         updatedAt: new Date(t.createdAt),
       })),
@@ -302,8 +302,9 @@ try {
           title: p.title,
           status: PLAN_STATUS[p.status],
           goal: p.goal,
-          content: { meals: p.meals, generalNotes: p.generalNotes },
+          content: contentOf(p),
           basedOn: p.basedOn,
+          endsOn: p.endsOn,
           publishedAt: p.publishedAt ? new Date(p.publishedAt) : null,
           archivedAt: p.archivedAt ? new Date(p.archivedAt) : null,
           createdAt: new Date(p.createdAt),

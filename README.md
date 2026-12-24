@@ -68,7 +68,7 @@ Senha de todas as contas: `nutrindo-local-2026`
 |---|---|---|
 | Nutricionista principal | `nutri@nutrindo.test` | 48 pacientes (46 ativos), planos publicados, arquivados e rascunhos, 7 modelos, 4 alimentos próprios com medida própria, check-ins. Faixa Essencial, com assinatura fictícia (veja "Assinatura") |
 | Segunda nutricionista | `nutri2@nutrindo.test` | 2 pacientes e 1 modelo (para conferir que uma nutricionista não vê os dados da outra) |
-| Paciente (Marina) | `marina@nutrindo.test` | Vínculo aceito com a principal, atendimento remoto (LGPD e TCLE), plano vigente, rascunho em edição e check-ins |
+| Paciente (Marina) | `marina@nutrindo.test` | Vínculo aceito com a principal, atendimento remoto (LGPD e TCLE), plano vigente com duas dietas na semana (Proteica e Carboidrato, domingo sem dieta) e fim em 5 dias, rascunho em edição e check-ins |
 | Paciente (Rafael) | `rafael@nutrindo.test` | Vínculo aceito, plano publicado ainda não lido |
 | Paciente (Tiago) | `tiago@nutrindo.test` | Vínculo aceito, sem plano |
 | Paciente sem nutricionista | `paciente@nutrindo.test` | Conta de paciente sem vínculo |
@@ -185,6 +185,8 @@ O funil de aquisição é medido de duas formas, sem custo de plano: eventos per
 **Origem no banco:** as páginas públicas (landing, cadastro, entrada e páginas legais) leem `utm_source`, `utm_medium`, `utm_campaign` e `utm_content` da URL, normalizam (minúsculas, sem acento, só `[a-z0-9_-]`, até 64 caracteres; sem `utm_source` válido nada é guardado) e guardam no `localStorage` (`nutrindo:origem`) por 30 dias; vale a última origem não vazia. No cadastro por e-mail a origem vai junto no `user_metadata`, porque o link de confirmação pode abrir em outro navegador (o do Instagram, por exemplo). O onboarding (`/continuar` ou `/boas-vindas`, no Google) grava a origem em `nutritionists.utm_source`, `utm_medium`, `utm_campaign`, `utm_content` e `utm_captured_at` (migration `0012`). Nutricionistas anteriores ficam com a origem vazia e contam como `direto`.
 
 **Antes do deploy:** aplique a migration `0012_nutritionists_origin` no banco de produção (`pnpm db:migrate` com o `DIRECT_URL` de produção e `?sslmode=require`). Ela só acrescenta colunas que aceitam nulo: o código anterior continua funcionando com ela.
+
+**Dietas por dia, fim do plano e orientações editáveis:** aplique a migration `0013_plan_days_and_end` antes do deploy, do mesmo jeito. Ela acrescenta `plans.ends_on` (aceita nulo) e troca a função da trigger dos planos: no publicado passam a mudar só as orientações gerais e a data de fim. O código anterior continua funcionando com ela. Depois que alguém publicar um plano com mais de uma dieta, não volte para uma versão anterior do app: ela mostraria todas as dietas juntas e as apagaria ao salvar um rascunho.
 
 **Anúncios no Meta:** no Gerenciador de Anúncios, em cada anúncio, campo "Parâmetros de URL" (seção Rastreamento), use:
 

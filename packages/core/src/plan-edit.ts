@@ -1,6 +1,7 @@
 // Funções puras de edição do rascunho: receitas `(plan) => plan` usadas pelo construtor.
-import type { Food, HouseholdMeasure, Meal, MealOption, Plan, PlanItem, Substitution } from "./domain";
+import type { DietDay, Food, HouseholdMeasure, Meal, MealOption, Plan, PlanItem, Substitution } from "./domain";
 import { newLocalId } from "./ids";
+import { MAX_DAYS, mealsOfDay } from "./plan-days";
 import { isValidGrams, parseDecimal } from "./schemas";
 
 /** Alternativas por refeição além da Opção 1 (limite de 5 opções no total). */
@@ -141,8 +142,8 @@ function moveIn<T>(list: T[], index: number, delta: number): T[] {
 
 // ---------- refeições ----------
 
-function nextTime(plan: Plan): string {
-  const last = [...plan.meals].map((m) => m.time).sort().pop();
+function nextTime(meals: Meal[]): string {
+  const last = meals.map((m) => m.time).sort().pop();
   if (!last) return "12:00";
   const [h = 0, min = 0] = last.split(":").map(Number);
   const total = Math.min(23 * 60 + 30, h * 60 + min + 180);
@@ -153,26 +154,106 @@ function blankMeal(name: string, time: string): Meal {
   return { id: newLocalId("ml"), name, time, items: [], notes: "", options: [] };
 }
 
-/** Acrescenta uma refeição em branco no fim. Devolve o plano e o id da refeição. */
-export function addBlankMeal(plan: Plan): { plan: Plan; mealId: string } {
-  const meal = blankMeal("Nova refeição", nextTime(plan));
+/** Põe a refeição na dieta; sem `dayId`, tira a marca (plano de dieta única). */
+function withDay(meal: Meal, dayId: string | null | undefined): Meal {
+  const { dayId: _d, ...rest } = meal;
+  void _d;
+  return dayId ? { ...rest, dayId } : rest;
+}
+
+/** Acrescenta uma refeição em branco no fim da dieta. Devolve o plano e o id da refeição. */
+export function addBlankMeal(plan: Plan, dayId: string | null = null): { plan: Plan; mealId: string } {
+  const meal = withDay(blankMeal("Nova refeição", nextTime(mealsOfDay(plan, dayId))), dayId);
   return { plan: { ...plan, meals: [...plan.meals, meal] }, mealId: meal.id };
 }
 
-export function addStandardMeals(plan: Plan): Plan {
-  return { ...plan, meals: [...plan.meals, ...STANDARD_MEALS.map(([name, time]) => blankMeal(name, time))] };
+export function addStandardMeals(plan: Plan, dayId: string | null = null): Plan {
+  return { ...plan, meals: [...plan.meals, ...STANDARD_MEALS.map(([name, time]) => withDay(blankMeal(name, time), dayId))] };
+}
+
+/** Cópia de refeições (de um modelo) no fim da dieta, com ids novos. */
+export function insertMeals(plan: Plan, meals: Meal[], dayId: string | null = null): { plan: Plan; mealIds: string[] } {
+  const copies = cloneMeals(meals).map((m) => withDay(m, dayId));
+  return { plan: { ...plan, meals: [...plan.meals, ...copies] }, mealIds: copies.map((m) => m.id) };
 }
 
 export function removeMeal(plan: Plan, mealId: string): Plan {
   return { ...plan, meals: plan.meals.filter((m) => m.id !== mealId) };
 }
 
-export function sortMealsByTime(plan: Plan): Plan {
-  return { ...plan, meals: [...plan.meals].sort((a, b) => a.time.localeCompare(b.time)) };
+/** Ordena só as refeições da dieta, sem mexer no lugar das outras. */
+export function sortMealsByTime(plan: Plan, dayId: string | null = null): Plan {
+  const own = mealsOfDay(plan, dayId);
+  const ids = new Set(own.map((m) => m.id));
+  const sorted = [...own].sort((a, b) => a.time.localeCompare(b.time));
+  return { ...plan, meals: plan.meals.map((m) => (ids.has(m.id) ? sorted.shift()! : m)) };
 }
 
-export function isSortedByTime(plan: Plan): boolean {
-  return plan.meals.every((m, i) => i === 0 || plan.meals[i - 1]!.time.localeCompare(m.time) <= 0);
+export function isSortedByTime(plan: Plan, dayId: string | null = null): boolean {
+  const meals = mealsOfDay(plan, dayId);
+  return meals.every((m, i) => i === 0 || meals[i - 1]!.time.localeCompare(m.time) <= 0);
+}
+
+// ---------- dietas ----------
+
+/**
+ * Nova dieta, sem dia marcado. `copyFrom` ausente: em branco; id (ou null, a dieta única): cópia das refeições.
+ * Na primeira vez, a dieta que já existia vira a "Dieta 1" e continua valendo todos os dias.
+ */
+export function addDay(plan: Plan, options: { copyFrom?: string | null } = {}): { plan: Plan; dayId: string } {
+  let days = plan.days;
+  let meals = plan.meals;
+  let copyFrom = options.copyFrom;
+  if (!days) {
+    const first: DietDay = { id: newLocalId("dt"), name: "Dieta 1", weekdays: [0, 1, 2, 3, 4, 5, 6] };
+    days = [first];
+    meals = meals.map((m) => withDay(m, first.id));
+    if (copyFrom === null) copyFrom = first.id;
+  }
+  if (days.length >= MAX_DAYS) return { plan, dayId: days.at(-1)!.id };
+  const dayId = newLocalId("dt");
+  const source = copyFrom === undefined ? [] : meals.filter((m) => m.dayId === copyFrom);
+  return {
+    plan: {
+      ...plan,
+      days: [...days, { id: dayId, name: freeDayName(days), weekdays: [] }],
+      meals: [...meals, ...cloneMeals(source).map((m) => withDay(m, dayId))],
+    },
+    dayId,
+  };
+}
+
+/** "Dieta N", com o menor N livre. */
+export function freeDayName(days: DietDay[]): string {
+  let n = 1;
+  while (days.some((d) => d.name.trim() === `Dieta ${n}`)) n += 1;
+  return `Dieta ${n}`;
+}
+
+function mapDays(plan: Plan, fn: (day: DietDay) => DietDay): Plan {
+  return plan.days ? { ...plan, days: plan.days.map(fn) } : plan;
+}
+
+export function renameDay(plan: Plan, dayId: string, name: string): Plan {
+  return mapDays(plan, (d) => (d.id === dayId ? { ...d, name } : d));
+}
+
+/** Tira a dieta e as refeições dela. Sobrando uma, ela volta a valer todos os dias. */
+export function removeDay(plan: Plan, dayId: string): Plan {
+  if (!plan.days) return plan;
+  const { days: all, ...rest } = plan;
+  const days = all.filter((d) => d.id !== dayId);
+  const meals = plan.meals.filter((m) => m.dayId !== dayId);
+  return days.length > 1 ? { ...rest, days, meals } : { ...rest, meals: meals.map((m) => withDay(m, null)) };
+}
+
+/** Marca o dia da semana na dieta (tirando-o da outra); se já era dela, desmarca. */
+export function toggleWeekday(plan: Plan, dayId: string, weekday: number): Plan {
+  return mapDays(plan, (d) => {
+    const others = d.weekdays.filter((w) => w !== weekday);
+    const add = d.id === dayId && !d.weekdays.includes(weekday);
+    return { ...d, weekdays: add ? [...others, weekday].sort((a, b) => a - b) : others };
+  });
 }
 
 // ---------- itens e substituições ----------
@@ -256,8 +337,13 @@ export function cloneMeals(meals: Meal[], keepNotes = true): Meal[] {
   }));
 }
 
+/** Troca de lugar com a refeição vizinha da mesma dieta. */
 export function moveMeal(plan: Plan, mealId: string, delta: -1 | 1): Plan {
-  return { ...plan, meals: moveIn(plan.meals, plan.meals.findIndex((m) => m.id === mealId), delta) };
+  const dayId = plan.meals.find((m) => m.id === mealId)?.dayId ?? null;
+  const own = mealsOfDay(plan, dayId);
+  const ids = new Set(own.map((m) => m.id));
+  const moved = [...moveIn(own, own.findIndex((m) => m.id === mealId), delta)];
+  return { ...plan, meals: plan.meals.map((m) => (ids.has(m.id) ? moved.shift()! : m)) };
 }
 
 /** Cópia da refeição logo abaixo dela, com "(cópia)" no nome. */

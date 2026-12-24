@@ -29,6 +29,7 @@ import { assertOwnPatient } from "../ownership";
 import {
   adherenceOf,
   buildOverview,
+  dietScheduleOf,
   loadCheckInsSince,
   loadLastCheckIns,
   loadLatestInvites,
@@ -144,6 +145,7 @@ export async function loadPatientRows(db: DbExecutor, nutritionistId: string, no
       lastCheckInAt: x.lastCheckIn?.at ?? null,
       adherence7: x.adherence7,
       firstPublishedAt: firstPublishedAt(x.plans),
+      hasDietOn: dietScheduleOf(x.plans).hasDietOn,
       invite: x.patient.invite,
     })),
     { inactivityDays: settings.inactivityDays, now, tz: APP_TIME_ZONE },

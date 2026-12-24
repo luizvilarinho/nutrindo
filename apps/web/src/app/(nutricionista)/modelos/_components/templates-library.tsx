@@ -20,7 +20,7 @@ import { mealFoodIds, normalize, type Template } from "@nutrindo/core";
 import { useFoodsMap } from "@/lib/api/foods";
 import { useDrafts } from "@/lib/api/plans";
 import { useTemplates } from "@/lib/api/templates";
-import { fmtDateFull, fmtKcal, fmtNumber, plural } from "@/lib/format";
+import { fmtDateFull, fmtKcalRange, fmtNumber, plural } from "@/lib/format";
 import { summarizeTemplate, type TemplateSummary } from "../_lib/template-summary";
 import { TemplateDialogs, type TemplateAction } from "./template-dialogs";
 
@@ -40,7 +40,7 @@ function sortSummaries(list: TemplateSummary[], sort: SortKey): TemplateSummary[
 function Energy({ s }: { s: TemplateSummary }) {
   return (
     <span className="inline-flex items-center justify-end gap-2">
-      <span className="tabular-nums">{fmtKcal(s.kcal)}</span>
+      <span className="tabular-nums">{fmtKcalRange(s.kcal, s.kcalMax)}</span>
       {s.partial && (
         <Badge tone="warning" icon={TriangleAlert} title={s.partialText ?? undefined}>
           parcial
@@ -48,6 +48,12 @@ function Energy({ s }: { s: TemplateSummary }) {
       )}
     </span>
   );
+}
+
+/** "8 refeições" ou "2 dietas · 8 refeições". */
+function mealsText(s: TemplateSummary): string {
+  const meals = plural(s.template.meals.length, "refeição", "refeições");
+  return s.days.length > 1 ? `${s.days.length} dietas · ${meals}` : meals;
 }
 
 function macros(s: TemplateSummary): string {
@@ -209,7 +215,7 @@ export function TemplatesLibrary() {
                     </span>
                     <span className="flex flex-wrap items-center gap-2 type-body-sm text-text-secondary">
                       <span className="tabular-nums">
-                        {kind === "plano" ? plural(t.meals.length, "refeição", "refeições") : plural(s.itemCount, "alimento", "alimentos")}
+                        {kind === "plano" ? mealsText(s) : plural(s.itemCount, "alimento", "alimentos")}
                       </span>
                       <span aria-hidden="true">·</span>
                       <Energy s={s} />
@@ -272,7 +278,7 @@ export function TemplatesLibrary() {
                         )}
                       </td>
                       <td className="px-4 py-2 text-right whitespace-nowrap tabular-nums text-text-secondary">
-                        {kind === "plano" ? plural(t.meals.length, "refeição", "refeições") : (s.time ?? "—")}
+                        {kind === "plano" ? mealsText(s) : (s.time ?? "—")}
                       </td>
                       {kind === "refeicao" && (
                         <td className="hidden px-4 py-2 text-right whitespace-nowrap tabular-nums text-text-secondary lg:table-cell">

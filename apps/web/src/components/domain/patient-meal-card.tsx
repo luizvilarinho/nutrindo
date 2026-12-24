@@ -69,6 +69,8 @@ type Props = {
   status?: CheckInStatus;
   /** Mostra a estimativa de kcal da opção visível. */
   showEstimate?: boolean;
+  /** Nível do título: `h3` quando a refeição fica dentro da seção de uma dieta. */
+  heading?: "h2" | "h3";
   /** Área do check-in. */
   children?: ReactNode;
 };
@@ -77,7 +79,7 @@ type Props = {
  * Refeição como o paciente vê: horário, alimentos com medida caseira e gramas,
  * substituições, opções em controle segmentado e a orientação da opção visível.
  */
-export function PatientMealCard({ meal, next = false, status, showEstimate = false, children }: Props) {
+export function PatientMealCard({ meal, next = false, status, showEstimate = false, heading: Heading = "h2", children }: Props) {
   const titleId = useId();
   const [optionIndex, setOptionIndex] = useState(0);
   const views = [
@@ -97,9 +99,9 @@ export function PatientMealCard({ meal, next = false, status, showEstimate = fal
             {meal.meal.time}
             {next && " · próxima"}
           </span>
-          <h2 id={titleId} className="type-h4 break-words">
+          <Heading id={titleId} className="type-h4 break-words">
             {meal.meal.name}
-          </h2>
+          </Heading>
         </div>
         {status && <CheckInBadge status={status} />}
       </div>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { freezeMeals, planGoalStatus, planSummary, publishChecks, resolveMeals, validateForPublish } from "./plan";
+import { freezeMeals, planGoalStatus, planSummary, publishChecks, resolveDays, resolveMeals, validateForPublish, weekAverage } from "./plan";
 import { arroz, aveia, foodMap, item, legumes, meal, ovo, plan } from "./test-fixtures";
 
 const foods = foodMap(arroz, ovo, aveia, legumes);
@@ -58,6 +58,50 @@ describe("validateForPublish", () => {
     expect(publishChecks(foods, p).warnings).toEqual(["Este plano não tem meta."]);
     expect(publishChecks(foods, { ...p, goal }).warnings).toEqual(["Energia 68% abaixo da meta (−1.360 kcal)."]);
     expect(publishChecks(foods, { ...p, goal: { ...goal, kcal: 640 } }).warnings).toEqual([]);
+  });
+});
+
+describe("publicar com dietas por dia", () => {
+  const inDay = (dayId: string, m: ReturnType<typeof meal>) => ({ ...m, dayId });
+  const twoDiets = plan([inDay("a", meal("ml-1", [item("it-1", arroz, 1000)], "12:00", "Almoço")), inDay("b", meal("ml-2", [item("it-2", arroz, 1600)], "12:00", "Almoço"))], {
+    days: [
+      { id: "a", name: "Proteica", weekdays: [0, 1, 3, 4] },
+      { id: "b", name: "Carboidrato", weekdays: [2, 5] },
+    ],
+  });
+
+  it("dia livre só avisa, e a meta é conferida por dieta", () => {
+    const check = publishChecks(foods, { ...twoDiets, goal });
+    expect(check.errors).toEqual([]);
+    expect(check.warnings).toEqual([
+      "Sem dieta em: domingo. O paciente não vê refeições nesse dia.",
+      '"Proteica": energia 36% abaixo da meta (−720 kcal).',
+    ]);
+  });
+
+  it("bloqueia dieta sem nome, sem dia e sem refeições, e diz onde corrigir", () => {
+    const bad = {
+      ...twoDiets,
+      days: [{ id: "a", name: " ", weekdays: [0] }, { id: "b", name: "Carboidrato", weekdays: [] }, { id: "c", name: "Livre", weekdays: [6] }],
+      meals: [inDay("a", meal("ml-1", [item("it-1", arroz, 0)], "12:00", "Almoço")), inDay("b", meal("ml-2", [], "12:00", "Almoço"))],
+    };
+    const { errors, targets } = validateForPublish(foods, bad);
+    expect(errors).toEqual([
+      "Dê um nome a cada dieta.",
+      'Quantidade inválida em "Arroz, tipo 1, cozido" (Almoço, Dieta 1).',
+      'A dieta "Carboidrato" não tem dia da semana.',
+      'A refeição "Almoço" (Carboidrato) não tem alimentos.',
+      'A dieta "Livre" não tem refeições.',
+    ]);
+    expect(targets[errors[1]!]).toEqual({ dayId: "a", mealId: "ml-1" });
+    expect(targets[errors[2]!]).toEqual({ dayId: "b" });
+  });
+
+  it("total de cada dieta e média ponderada pelos dias", () => {
+    const days = resolveDays(foods, twoDiets);
+    expect(days.map((d) => Math.round(d.plan.totals.totals.kcal))).toEqual([1280, 2048]);
+    expect(weekAverage(days)!.totals.kcal).toBeCloseTo((1280 * 4 + 2048 * 2) / 6);
+    expect(weekAverage(days.map((d) => ({ ...d, weekdays: [] })))).toBeNull();
   });
 });
 

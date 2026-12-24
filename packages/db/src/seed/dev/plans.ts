@@ -1,6 +1,6 @@
 // Planos do seed de desenvolvimento (adaptado de apps/web/src/lib/mock/seed/plans.ts).
-import { freezeMeals, type Food, type Meal, type Plan, type PlanGoal, type Template } from "@nutrindo/core";
-import { DEFAULT_GENERAL_NOTES, type ItemSpec, type SeedBuilders } from "./catalog";
+import { freezeMeals, type DietDay, type Food, type Meal, type Plan, type PlanGoal, type Template } from "@nutrindo/core";
+import { DEFAULT_GENERAL_NOTES, type SeedBuilders } from "./catalog";
 import type { DevPatient } from "./patients";
 import type { SeedClock, SeedIds } from "./random";
 
@@ -8,7 +8,7 @@ import type { SeedClock, SeedIds } from "./random";
 export type MealSource = "marina-nov" | "marina-dez" | "marina-out" | "lucas" | "lucas-draft" | "helena-draft" | "nutri2" | number;
 
 export type PlanScenario = {
-  current?: { source: MealSource; title: string; publishedDaysAgo: number; openedAt: string | null };
+  current?: { source: MealSource; title: string; publishedDaysAgo: number; openedAt: string | null; endsInDays?: number };
   draft?: { source: MealSource; title: string; editedAt: string };
   archived?: { source: MealSource; title: string; publishedDaysAgo: number; archivedDaysAgo: number }[];
   /** Fração de check-ins "segui". */
@@ -19,12 +19,34 @@ export type PlanScenario = {
   lastCheckInDaysAgo?: number;
 };
 
-function studyMeals(b: SeedBuilders, variant: "nov" | "dez" | "out"): Meal[] {
+/** Ciclo de carboidratos da Marina: duas dietas na semana, domingo livre. */
+const CYCLE_DAYS: DietDay[] = [
+  { id: "dt-proteica", name: "Proteica", weekdays: [0, 1, 3, 4] },
+  { id: "dt-carboidrato", name: "Carboidrato", weekdays: [2, 5] },
+];
+
+function cycleMeals(b: SeedBuilders): Meal[] {
   const { meal } = b;
-  const arroz: ItemSpec = variant === "nov" ? [3, 6, "m", [[40, 1]]] : [3, 6];
+  const protein = [
+    meal("Café da manhã", "07:00", [[488, 3], [461, 1], [226, 1]]),
+    meal("Almoço", "12:30", [[3, 3], [561, 0.5], [410, 1.5, "m", [[377, 1.5]]], [78, 1], [260, 1]], "Monte o prato começando pela salada."),
+    meal("Lanche da tarde", "16:00", [[448, 1], [461, 1], [589, 3]]),
+    meal("Jantar", "19:30", [[318, 3], [488, 1], [100, 4], ["legumes", 1]]),
+  ];
+  const carbs = [
+    meal("Café da manhã", "07:00", [[53, 2], [488, 1], [182, 1], [7, 2]]),
+    meal("Almoço", "12:30", [[3, 6, "m", [[88, 5]]], [561, 1], [410, 1], [78, 1], [260, 1]]),
+    meal("Lanche pré-treino", "16:00", [[448, 1], [182, 1], [7, 3]]),
+    meal("Jantar", "19:30", [[88, 4], [377, 1], ["legumes", 1]]),
+  ];
+  return [...protein.map((m) => ({ ...m, dayId: CYCLE_DAYS[0]!.id })), ...carbs.map((m) => ({ ...m, dayId: CYCLE_DAYS[1]!.id }))];
+}
+
+function studyMeals(b: SeedBuilders, variant: "dez" | "out"): Meal[] {
+  const { meal } = b;
   return [
     meal("Café da manhã", "07:00", [[53, variant === "out" ? 2 : 1], [488, 2], [461, 1], [226, 1]]),
-    meal("Almoço", "12:30", [arroz, [561, 1], [410, 1], [78, 1], [260, 1]], variant === "nov" ? "Monte o prato começando pela salada." : ""),
+    meal("Almoço", "12:30", [[3, 6], [561, 1], [410, 1], [78, 1], [260, 1]]),
     meal("Lanche da tarde", "16:00", [[448, 1], [182, 1], [7, 2]]),
     meal("Jantar", "19:30", variant === "out" ? [[318, 2], [1, 4], [78, 1]] : [[318, 2], [1, 4], ["legumes", 1]]),
   ];
@@ -38,7 +60,7 @@ function planTemplate(templates: Template[], index: number): Template {
 }
 
 function mealsFor(source: MealSource, b: SeedBuilders, templates: Template[]): Meal[] {
-  if (source === "marina-nov") return studyMeals(b, "nov");
+  if (source === "marina-nov") return cycleMeals(b);
   if (source === "marina-dez") return studyMeals(b, "dez");
   if (source === "marina-out") return studyMeals(b, "out");
   if (source === "nutri2") {
@@ -104,6 +126,7 @@ export function buildPlansFor(
       updatedAt: publishedAt,
       publishedAt,
       archivedAt: clock.at(a.archivedDaysAgo, "10:00"),
+      endsOn: null,
       firstOpenedAt: clock.at(a.publishedDaysAgo, "20:00"),
       basedOn: basedOn(a.source),
     });
@@ -118,12 +141,14 @@ export function buildPlansFor(
       title: c.title,
       status: "publicado",
       goal: goalAt(patient, createdAt),
+      ...(c.source === "marina-nov" ? { days: CYCLE_DAYS } : {}),
       meals: freezeMeals(foods, mealsFor(c.source, b, templates)),
       generalNotes: notesFor(c.source, templates),
       createdAt,
       updatedAt: publishedAt,
       publishedAt,
       archivedAt: null,
+      endsOn: c.endsInDays === undefined ? null : clock.date(-c.endsInDays),
       firstOpenedAt: c.openedAt,
       basedOn: basedOn(c.source),
     });
@@ -142,6 +167,7 @@ export function buildPlansFor(
       updatedAt: d.editedAt,
       publishedAt: null,
       archivedAt: null,
+      endsOn: null,
       firstOpenedAt: null,
       basedOn: basedOn(d.source),
     });

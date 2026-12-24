@@ -1,4 +1,4 @@
-import { addDays, APP_TIME_ZONE, todayIn } from "@nutrindo/core";
+import { addDays, APP_TIME_ZONE, todayIn, weekdayIndex, type Meal } from "@nutrindo/core";
 import { schema, type Database } from "@nutrindo/db";
 import { and, eq } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
@@ -70,6 +70,54 @@ describe.skipIf(!hasDb)("patientArea", () => {
       expect(progress.checkIns.map((c) => c.date)).toContain(yesterday);
       expect(progress.days.find((d) => d.date === yesterday)?.status).toBe("miss");
       expect(progress.adherence30.checkIns).toBe(2);
+    }));
+
+  it("dietas por dia: só registra a refeição da dieta daquele dia; dia sem dieta fica neutro", () =>
+    withRollback(async (tx) => {
+      const { nutri, patient, plan: old, caller } = await setup(tx);
+      await tx.update(schema.plans).set({ status: "archived", archivedAt: new Date() }).where(eq(schema.plans.id, old.id));
+      const today = todayIn(APP_TIME_ZONE, new Date());
+      const [d1, d2] = [addDays(today, -1), addDays(today, -2)];
+      const meal = (id: string, dayId: string): Meal => ({ id, dayId, name: id, time: "00:00", items: [], notes: "", options: [] });
+      const endsOn = addDays(today, 5);
+      // Hoje: dieta "a"; ontem: dieta "b"; anteontem: sem dieta.
+      const plan = await createPlan(tx, patient, nutri.id, {
+        endsOn,
+        content: {
+          days: [
+            { id: "a", name: "A", weekdays: [weekdayIndex(today)] },
+            { id: "b", name: "B", weekdays: [weekdayIndex(d1)] },
+          ],
+          meals: [meal("ma", "a"), meal("mb", "b")],
+          generalNotes: "",
+        },
+      });
+      const upsert = (mealId: string, date?: string) => caller.patientArea.checkIn.upsert({ planId: plan.id, mealId, status: "segui", date });
+      await upsert("ma");
+      await expect(upsert("mb")).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      await upsert("mb", d1);
+      await expect(upsert("ma", d1)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      await expect(upsert("ma", d2)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+
+      expect((await caller.patientArea.home()).plan).toMatchObject({ endsOn, days: [{ id: "a" }, { id: "b" }] });
+      const { days } = await caller.patientArea.progress({ month: d2.slice(0, 7) });
+      expect(days.find((d) => d.date === d2)?.status).toBe("off");
+      const calendar = await callerFor(tx, nutri).followUp.calendar({ patientId: patient.id, month: d2.slice(0, 7) });
+      expect(calendar.find((d) => d.date === d2)?.status).toBe("off");
+      const { overview } = await callerFor(tx, nutri).patients.get({ id: patient.id });
+      expect(overview.currentDays).toHaveLength(2);
+      expect(overview.currentMeals).toMatchObject([{ id: "ma", dayId: "a" }, { id: "mb", dayId: "b" }]);
+      expect(overview.adherence7).toMatchObject({ expected: 2, totalDays: 2, daysWithCheckIn: 2 });
+    }));
+
+  it("telefone do nutricionista vai para o paciente; sem telefone, nulo", () =>
+    withRollback(async (tx) => {
+      const { nutri, caller } = await setup(tx);
+      const set = (contactPhone: string | null) => tx.update(schema.nutritionists).set({ contactPhone }).where(eq(schema.nutritionists.userId, nutri.id));
+      await set("11987654321");
+      expect((await caller.patientArea.home()).nutritionistPhone).toBe("11987654321");
+      await set(null);
+      expect((await caller.patientArea.home()).nutritionistPhone).toBeNull();
     }));
 
   it("recusa refeição inexistente, dia fora da janela e plano arquivado", () =>

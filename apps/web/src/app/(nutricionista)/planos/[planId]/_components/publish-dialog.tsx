@@ -3,14 +3,15 @@
 import { Check, Copy, FileText, MessageCircle } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
+import { isPlanEndReady, PlanEndField } from "@/components/domain/plan-end-field";
 import { Alert } from "@/components/ui/alert";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { useToast } from "@/components/ui/toast";
 import { useCreateInvite } from "@/lib/api/invites";
 import { usePlanList } from "@/lib/api/plans";
-import { firstName, fmtDateShort, fmtKcal } from "@/lib/format";
-import { accessStatus, type Food, type Patient, type Plan, publishChecks, resolveMeals, validateForPublish } from "@nutrindo/core";
+import { firstName, fmtDateFull, fmtDateShort, fmtKcal, plural } from "@/lib/format";
+import { accessStatus, type Patient, type Plan, publishChecks, type PublishCheck, type PublishTarget, resolveDays, weekdaysText } from "@nutrindo/core";
 import { inviteShareText, planShareText, whatsappUrl } from "@/lib/whatsapp";
 import { isEmptyMeal } from "../_lib/plan-view";
 import { planShare, type PlanShare } from "../_lib/share";
@@ -52,22 +53,14 @@ function publishedNote(patient: Patient, share: PlanShare): string | null {
   return null;
 }
 
-/** Bloqueio → refeição que o causa (mesma regra do core, refeição por refeição), para o atalho até ela. */
-function blockingMeals(foods: Map<string, Food>, plan: Plan): Map<string, string> {
-  const byError = new Map<string, string>();
-  for (const meal of plan.meals) {
-    for (const error of validateForPublish(foods, { meals: [meal] }).errors) {
-      if (!byError.has(error)) byError.set(error, meal.id);
-    }
-  }
-  return byError;
-}
-
-/** Depois que o diálogo fecha (e devolve o foco ao botão Publicar): rola até a refeição e foca a busca de alimento dela. */
-function goToMeal(mealId: string) {
+/**
+ * Depois que o diálogo fecha (e devolve o foco ao botão Publicar): rola até a refeição e foca a busca de
+ * alimento dela. Sem refeição, o problema é da dieta: rola até o cartão das dietas.
+ */
+function goTo({ mealId }: PublishTarget) {
   requestAnimationFrame(() =>
     requestAnimationFrame(() => {
-      const section = document.getElementById(`meal-${mealId}`);
+      const section = document.getElementById(mealId ? `meal-${mealId}` : "dietas");
       section?.scrollIntoView({ behavior: "smooth", block: "start" });
       section?.querySelector<HTMLElement>('input[role="combobox"]')?.focus({ preventScroll: true });
     }),
@@ -75,7 +68,7 @@ function goToMeal(mealId: string) {
 }
 
 function PublishFlow({ onClose, plan, patient }: Props) {
-  const { foods, nutritionistName, publish: publishDraft, remove } = useBuilder();
+  const { foods, nutritionistName, publish: publishDraft, remove, selectDay } = useBuilder();
   const toast = useToast();
   const createInvite = useCreateInvite();
   const planList = usePlanList(patient?.id ?? null);
@@ -83,13 +76,18 @@ function PublishFlow({ onClose, plan, patient }: Props) {
   const [copied, setCopied] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
   const [publishing, setPublishing] = useState(false);
+  // Sem escolha ainda, vale o fim do plano vigente: publicar um ajuste não apaga a data.
+  const [pickedEnd, setPickedEnd] = useState<string | null | undefined>(undefined);
+  const currentEnd = planList.data?.current?.endsOn ?? null;
+  const inheritedEnd = currentEnd && isPlanEndReady(currentEnd) ? currentEnd : null;
+  const endsOn = pickedEnd === undefined ? inheritedEnd : pickedEnd;
 
   // Conferência com os dados do construtor; o servidor confere de novo ao publicar.
-  const check = step === "conferir" ? publishChecks(foods, plan) : { errors: [], warnings: [] };
+  const check: PublishCheck = step === "conferir" ? publishChecks(foods, plan) : { errors: [], warnings: [], targets: {} };
   const blocking = [...check.errors, ...errors.filter((e) => !check.errors.includes(e))];
-  const mealOf = blocking.length > 0 ? blockingMeals(foods, plan) : new Map<string, string>();
   const emptyMeals = step === "conferir" ? plan.meals.filter(isEmptyMeal) : [];
-  const resolved = resolveMeals(foods, plan.meals);
+  const days = resolveDays(foods, plan);
+  const totals = days[0].plan.totals;
   const previous = planList.data?.current ?? null;
   const note = patient ? accessNote(patient) : null;
   const share = patient ? planShare(patient, nutritionistName) : null;
@@ -98,7 +96,7 @@ function PublishFlow({ onClose, plan, patient }: Props) {
   async function publish() {
     if (publishing) return;
     setPublishing(true);
-    const result = await publishDraft();
+    const result = await publishDraft(endsOn);
     setPublishing(false);
     if (!result) return;
     if (result.ok) setStep("publicado");
@@ -165,7 +163,7 @@ function PublishFlow({ onClose, plan, patient }: Props) {
         step === "conferir" ? (
           <>
             <Button onClick={onClose}>Cancelar</Button>
-            <Button variant="primary" disabled={blocking.length > 0 || publishing} onClick={() => void publish()}>
+            <Button variant="primary" disabled={blocking.length > 0 || publishing || !isPlanEndReady(endsOn)} onClick={() => void publish()}>
               {publishing ? "Publicando…" : "Publicar plano"}
             </Button>
           </>
@@ -175,6 +173,7 @@ function PublishFlow({ onClose, plan, patient }: Props) {
       {step === "publicado" ? (
         <>
           {shareNote && <Alert tone="info">{shareNote}</Alert>}
+          {plan.endsOn && <p className="type-body-sm text-text-secondary">Vai até {fmtDateFull(plan.endsOn)}. Você pode mudar a data depois, sem publicar de novo.</p>}
           <div className="flex flex-col gap-2">
             {message ? (
               <a href={whatsappUrl(patient?.phone ?? null, message.text)} target="_blank" rel="noopener noreferrer" className={buttonClasses("primary")}>
@@ -220,30 +219,53 @@ function PublishFlow({ onClose, plan, patient }: Props) {
             <dd className="min-w-0 break-words text-text">{patient?.name ?? "—"}</dd>
             <dt className="text-text-tertiary">Plano</dt>
             <dd className="min-w-0 break-words text-text">{plan.title}</dd>
-            <dt className="text-text-tertiary">Refeições</dt>
-            <dd className="tabular-nums text-text">{plan.meals.length}</dd>
-            <dt className="text-text-tertiary">Energia</dt>
-            <dd className="tabular-nums text-text">
-              {fmtKcal(resolved.totals.totals.kcal)}
-              {resolved.totals.missing.kcal.length > 0 && " (parcial)"}
-              {goalKcal != null ? ` · meta ${fmtKcal(goalKcal)}` : " · sem meta definida"}
-            </dd>
+            {plan.days ? (
+              <>
+                <dt className="text-text-tertiary">Dietas</dt>
+                <dd className="flex min-w-0 flex-col gap-2 tabular-nums text-text">
+                  {days.map((d) => (
+                    <span key={d.id} className="flex flex-col">
+                      <span className="break-words font-medium">{d.name}</span>
+                      <span className="text-text-secondary">
+                        {d.weekdays.length > 0 ? weekdaysText(d.weekdays, "curto") : "sem dia"} ·{" "}
+                        {plural(d.plan.meals.length, "refeição", "refeições")} · {fmtKcal(d.plan.totals.totals.kcal)}
+                        {d.plan.totals.missing.kcal.length > 0 && " (parcial)"}
+                      </span>
+                    </span>
+                  ))}
+                </dd>
+                <dt className="text-text-tertiary">Meta</dt>
+                <dd className="tabular-nums text-text">{goalKcal != null ? fmtKcal(goalKcal) : "Sem meta definida"}</dd>
+              </>
+            ) : (
+              <>
+                <dt className="text-text-tertiary">Refeições</dt>
+                <dd className="tabular-nums text-text">{plan.meals.length}</dd>
+                <dt className="text-text-tertiary">Energia</dt>
+                <dd className="tabular-nums text-text">
+                  {fmtKcal(totals.totals.kcal)}
+                  {totals.missing.kcal.length > 0 && " (parcial)"}
+                  {goalKcal != null ? ` · meta ${fmtKcal(goalKcal)}` : " · sem meta definida"}
+                </dd>
+              </>
+            )}
           </dl>
 
           {blocking.length > 0 && (
             <Alert tone="danger" title="Antes de publicar, resolva:">
               <ul className="list-disc pl-4">
                 {blocking.map((e) => {
-                  const mealId = mealOf.get(e);
+                  const target = Object.hasOwn(check.targets, e) ? check.targets[e] : undefined;
                   return (
                     <li key={e}>
-                      {mealId ? (
+                      {target ? (
                         <button
                           type="button"
-                          className="text-left underline underline-offset-4 hover:no-underline"
+                          className="inline text-left align-top underline underline-offset-4 hover:no-underline"
                           onClick={() => {
                             onClose();
-                            goToMeal(mealId);
+                            if (target.dayId) selectDay(target.dayId);
+                            goTo(target);
                           }}
                         >
                           {e}
@@ -272,6 +294,9 @@ function PublishFlow({ onClose, plan, patient }: Props) {
               )}
             </Alert>
           )}
+          <PlanEndField key={inheritedEnd} value={endsOn} onChange={setPickedEnd} />
+          {inheritedEnd && endsOn === inheritedEnd && <p className="type-body-sm text-text">Mesma data do plano vigente. Mude se este plano for até outro dia.</p>}
+
           {check.warnings.length > 0 && (
             <Alert tone="warning" title="Avisos (não impedem a publicação)">
               <ul className="list-disc pl-4">

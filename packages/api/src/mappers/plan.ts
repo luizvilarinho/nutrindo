@@ -1,4 +1,4 @@
-import type { Plan, PlanHeader, PlanStatus } from "@nutrindo/core";
+import { contentOf, type Plan, type PlanHeader, type PlanStatus } from "@nutrindo/core";
 import type { PlanRow } from "@nutrindo/db";
 
 const STATUS = { draft: "rascunho", published: "publicado", archived: "arquivado" } as const;
@@ -19,15 +19,16 @@ export function toDomainPlanHeader(row: Omit<PlanRow, "content" | "nutritionistI
     updatedAt: row.updatedAt.toISOString(),
     publishedAt: row.publishedAt?.toISOString() ?? null,
     archivedAt: row.archivedAt?.toISOString() ?? null,
+    endsOn: row.endsOn,
     firstOpenedAt: firstOpenedAt?.toISOString() ?? null,
     // O id do plano de origem fica só no banco.
     basedOn: row.basedOn ? { kind: row.basedOn.kind, name: row.basedOn.name } : null,
   };
 }
 
-/** Plano com o documento (`meals` e `generalNotes` vêm do `content`). */
+/** Plano com o documento (refeições, dietas e orientações vêm do `content`). */
 export function toDomainPlan(row: PlanRow, firstOpenedAt: Date | null): Plan {
-  return { ...toDomainPlanHeader(row, firstOpenedAt), meals: row.content.meals, generalNotes: row.content.generalNotes };
+  return { ...toDomainPlanHeader(row, firstOpenedAt), ...contentOf(row.content) };
 }
 
 /** Plano que sai para o paciente (área do paciente e PDF): sem a origem, que pode citar outro paciente. */
