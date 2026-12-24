@@ -116,8 +116,8 @@ export function PatientForm({ initial, showInviteOptions = false, onSubmit, onCa
         name="remoteCare"
         checked={values.remoteCare}
         onChange={(e) => set("remoteCare", e.target.checked)}
-        label="Atendimento remoto"
-        description="O paciente vai aceitar o TCLE de telenutrição no primeiro acesso."
+        label="Atendo este paciente a distância"
+        description="Por vídeo, telefone ou mensagem, fora do Nutrindo. No primeiro acesso, o paciente aceita o termo que o conselho exige."
       />
       {showInviteOptions && (
         <RadioGroup
