@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { draftContentSchema, mealsForDate, planContentSchema, planDays, planGoalSchema, templateContentSchema, type Food, type PlanItem } from "@nutrindo/core";
+import { buildCarePackage, careSummary, draftContentSchema, mealsForDate, planContentSchema, planDays, planGoalSchema, templateContentSchema, type Food, type PlanItem } from "@nutrindo/core";
 import { describe, expect, it } from "vitest";
 import { REFERENCE_FOODS, REFERENCE_TACO_CODES, referenceMeasureId } from "../reference-measures";
 import { CHECKIN_DAYS } from "./checkins";
@@ -130,5 +130,43 @@ describe("seed de desenvolvimento: pacientes e contas", () => {
     expect(again.patients.map((p) => p.name)).toEqual(scenario.patients.map((p) => p.name));
     expect(again.checkIns.length).toBe(scenario.checkIns.length);
     expect(again.plans.length).toBe(scenario.plans.length);
+  });
+});
+
+describe("seed de desenvolvimento: contratações", () => {
+  const { packages, payments, sessions } = scenario.care;
+  const of = (name: string) => {
+    const patient = scenario.patients.find((p) => p.nutritionistKey === "nutri" && p.name === name)!;
+    return packages
+      .filter((p) => p.patientId === patient.id)
+      .map((p) => {
+        const paid = payments.filter((e) => e.packageId === p.id && !e.voidedAt);
+        const sum = (kind: string) => paid.filter((e) => e.kind === kind).reduce((total, e) => total + e.amountCents, 0);
+        return buildCarePackage(p, {
+          paidCents: sum("pagamento"),
+          refundedCents: sum("devolucao"),
+          usedSessions: sessions.filter((s) => s.packageId === p.id && !s.voidedAt).length,
+        });
+      });
+  };
+
+  it("cada caso com o saldo esperado", () => {
+    expect(careSummary(of("Marina Costa"))).toEqual({ remaining: 2, total: 4, dueCents: 0 });
+    expect(careSummary(of("Lucas Ferreira"))).toEqual({ remaining: 3, total: 4, dueCents: 30000 });
+    expect(of("Lucas Ferreira")[0]!.paymentDueOn).toBe("2026-12-08");
+    expect(careSummary(of("Carla Lima"))).toEqual({ remaining: 0, total: null, dueCents: 20000 });
+    expect(of("João Souza")).toMatchObject([{ remaining: 0, dueCents: 0, state: "concluida" }]);
+    expect(of("Paulo Azevedo")).toMatchObject([{ remaining: 2, dueCents: 0, validUntil: "2026-11-21" }]);
+    expect(of("Helena Prado")).toMatchObject([
+      { state: "encerrada", paidCents: 60000, refundedCents: 30000, unreceivedCents: 0 },
+      { state: "andamento", remaining: 3, dueCents: 0 },
+    ]);
+    expect(careSummary(of("Gustavo Ramos"))).toEqual({ remaining: 0, total: null, dueCents: 18000 });
+    expect(scenario.patients.find((p) => p.name === "Gustavo Ramos")!.active).toBe(false);
+    expect(payments.filter((p) => p.voidedAt)).toHaveLength(1);
+  });
+
+  it("não muda os check-ins sorteados", () => {
+    expect(scenario.checkIns).toHaveLength(1756);
   });
 });

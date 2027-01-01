@@ -5,6 +5,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import {
   callerFor,
   closeTestDb,
+  createCarePackage,
   createNutritionist,
   createPatient,
   createProfile,
@@ -84,6 +85,28 @@ describe.skipIf(!hasDb)("patients", () => {
       const semConvite = await caller.patients.list({ access: "sem-convite" });
       expect(semConvite.rows).toHaveLength(2);
       expect(await caller.patients.count()).toEqual({ total: 3, active: 2 });
+    }));
+
+  it("list e get trazem o valor a receber e as consultas restantes só das contratações abertas", () =>
+    withRollback(async (tx) => {
+      const nutri = await createNutritionist(tx);
+      const debtor = await createPatient(tx, nutri.id, { name: "Ana" });
+      const clean = await createPatient(tx, nutri.id, { name: "Bia" });
+      const inactive = await createPatient(tx, nutri.id, { name: "Caio", active: false });
+      await createCarePackage(tx, debtor, { paidCents: 30000, sessions: 1 });
+      await createCarePackage(tx, debtor, { kind: "single", sessionCount: 1, priceCents: 20000, sessions: 1 });
+      await createCarePackage(tx, debtor, { closedAt: new Date() });
+      await createCarePackage(tx, debtor, { voidedAt: new Date() });
+      await createCarePackage(tx, inactive, { priceCents: 18000 });
+
+      const caller = callerFor(tx, nutri);
+      const all = await caller.patients.list({ situation: "todos" });
+      expect(all.rows.map((r) => [r.name, r.dueCents])).toEqual([["Ana", 50000], ["Bia", 0], ["Caio", 18000]]);
+      expect((await caller.patients.list({ focus: "a-receber" })).rows.map((r) => r.name)).toEqual(["Ana"]);
+      expect((await caller.patients.list({ focus: "a-receber", situation: "todos" })).rows.map((r) => r.name)).toEqual(["Ana", "Caio"]);
+
+      expect((await caller.patients.get({ id: debtor.id })).care).toEqual({ remaining: 3, total: 4, dueCents: 50000 });
+      expect((await caller.patients.get({ id: clean.id })).care).toEqual({ remaining: 0, total: null, dueCents: 0 });
     }));
 
   it("get, update, setActive e setHideNumbers de paciente de outra nutricionista respondem NOT_FOUND", () =>

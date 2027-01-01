@@ -17,11 +17,13 @@ import { errorCode } from "@/lib/api/errors";
 import { useExportAll, useRecentExports } from "@/lib/api/exports";
 import { useSettings, useUpdateSettings } from "@/lib/api/settings";
 import { useSignOut } from "@/lib/api/viewer";
+import { confirmPassword } from "@/lib/auth/confirm-password";
 import { fmtDateFull, fmtPhone, fmtTime } from "@/lib/format";
 import { SELLER } from "@/lib/legal";
-import { createClient } from "@/lib/supabase/client";
 import { fieldErrors, nutritionistSchema, passwordSchema, settingsSchema, type Nutritionist, type Settings } from "@nutrindo/core";
+import { PixCard } from "./pix-card";
 import { PlanCard } from "./plan-card";
+import { SignInAgainDialog } from "./sign-in-again-dialog";
 
 const CRN_REGIONS = Array.from({ length: 11 }, (_, i) => i + 1);
 
@@ -34,6 +36,8 @@ const EXPORT_CONTENTS = [
   "Check-ins",
   "Modelos",
   "Alimentos próprios",
+  "Contratações, pagamentos e consultas",
+  "Dados para receber",
 ];
 
 function Saved({ show, children }: { show: boolean; children: ReactNode }) {
@@ -47,7 +51,7 @@ function Saved({ show, children }: { show: boolean; children: ReactNode }) {
 /** O perfil é validado sem o e-mail: ele é o de acesso e não muda aqui. */
 const profileSchema = nutritionistSchema.omit({ email: true });
 
-/** Configurações: perfil, acompanhamento, exportação e conta. */
+/** Configurações: perfil, dados para receber, acompanhamento, exportação e conta. */
 export function SettingsPage() {
   const query = useSettings();
   if (query.isPending) return <PageSkeleton />;
@@ -65,6 +69,7 @@ export function SettingsPage() {
       <PageHeader title="Configurações" />
       <div className="flex w-full max-w-[880px] flex-col gap-6">
         <ProfileCard nutritionist={nutritionist} />
+        <PixCard email={nutritionist.email} hasPassword={hasPassword} defaultName={nutritionist.name} />
         <PlanCard />
         <PreferencesCard settings={settings} />
         <ExportCard email={nutritionist.email} hasPassword={hasPassword} />
@@ -260,7 +265,9 @@ function downloadZip(filename: string, files: { path: string; content: string }[
 }
 
 function ExportCard({ email, hasPassword }: { email: string; hasPassword: boolean }) {
-  const [open, setOpen] = useState(false);
+  const [dialog, setDialog] = useState<"exportar" | "entrar" | null>(null);
+  /** Fecha só o próprio diálogo: ao ser trocado por "Entre de novo", o anterior avisa que fechou depois da troca. */
+  const close = (which: typeof dialog) => () => setDialog((current) => (current === which ? null : current));
   const recent = useRecentExports();
   const exports = recent.data ?? [];
   return (
@@ -278,7 +285,7 @@ function ExportCard({ email, hasPassword }: { email: string; hasPassword: boolea
         Formato: CSV e JSON em arquivo compactado.
       </p>
       <div>
-        <Button onClick={() => setOpen(true)}>
+        <Button onClick={() => setDialog("exportar")}>
           <Download aria-hidden="true" className="size-4" />
           Exportar tudo
         </Button>
@@ -301,22 +308,27 @@ function ExportCard({ email, hasPassword }: { email: string; hasPassword: boolea
           </ul>
         )}
       </div>
-      {open && <ExportDialog email={email} hasPassword={hasPassword} onClose={() => setOpen(false)} />}
+      {dialog === "exportar" && (
+        <ExportDialog email={email} hasPassword={hasPassword} onClose={close("exportar")} onNeedsSignIn={() => setDialog("entrar")} />
+      )}
+      {dialog === "entrar" && (
+        <SignInAgainDialog description="Para exportar, entre de novo. Depois, volte aqui e clique em Exportar tudo." onClose={close("entrar")} />
+      )}
     </Card>
   );
 }
+
+type ExportDialogProps = { email: string; hasPassword: boolean; onClose: () => void; onNeedsSignIn: () => void };
 
 /**
  * Com senha: confirma a senha (entra de novo) e exporta. Sem senha (conta Google): a API aceita se a
  * entrada for recente; se não for, pede para sair e entrar de novo.
  */
-function ExportDialog({ email, hasPassword, onClose }: { email: string; hasPassword: boolean; onClose: () => void }) {
+function ExportDialog({ email, hasPassword, onClose, onNeedsSignIn }: ExportDialogProps) {
   const toast = useToast();
-  const signOut = useSignOut();
   const exportAll = useExportAll();
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [needsSignIn, setNeedsSignIn] = useState(false);
   const [busy, setBusy] = useState(false);
 
   async function confirm() {
@@ -328,44 +340,21 @@ function ExportDialog({ email, hasPassword, onClose }: { email: string; hasPassw
     setBusy(true);
     setError(null);
     try {
-      if (hasPassword) {
-        const { error: signInError } = await createClient().auth.signInWithPassword({ email, password });
-        if (signInError) {
-          setError("Senha incorreta.");
-          document.getElementById("export-password")?.focus();
-          return;
-        }
+      if (hasPassword && !(await confirmPassword(email, password))) {
+        setError("Senha incorreta.");
+        document.getElementById("export-password")?.focus();
+        return;
       }
       const { filename, files } = await exportAll.mutateAsync();
       downloadZip(filename, files);
       onClose();
       toast(`Exportação gerada: ${filename}.`);
     } catch (e) {
-      if (errorCode(e) === "PRECONDITION_FAILED") setNeedsSignIn(true);
+      if (errorCode(e) === "PRECONDITION_FAILED") onNeedsSignIn();
       else setError("Não foi possível exportar. Tente de novo.");
     } finally {
       setBusy(false);
     }
-  }
-
-  if (needsSignIn) {
-    return (
-      <Dialog
-        open
-        onClose={onClose}
-        size="sm"
-        title="Entre de novo"
-        description="Para exportar, entre de novo. Depois, volte aqui e clique em Exportar tudo."
-        footer={
-          <>
-            <Button onClick={onClose}>Cancelar</Button>
-            <Button variant="primary" onClick={() => void signOut(`/entrar?next=${encodeURIComponent("/configuracoes")}`)}>
-              Entrar de novo
-            </Button>
-          </>
-        }
-      />
-    );
   }
 
   return (

@@ -66,12 +66,14 @@ Senha de todas as contas: `nutrindo-local-2026`
 
 | Papel | E-mail | O que tem |
 |---|---|---|
-| Nutricionista principal | `nutri@nutrindo.test` | 48 pacientes (46 ativos), planos publicados, arquivados e rascunhos, 7 modelos, 4 alimentos próprios com medida própria, check-ins. Faixa Essencial, com assinatura fictícia (veja "Assinatura") |
-| Segunda nutricionista | `nutri2@nutrindo.test` | 2 pacientes e 1 modelo (para conferir que uma nutricionista não vê os dados da outra) |
+| Nutricionista principal | `nutri@nutrindo.test` | 48 pacientes (46 ativos), planos publicados, arquivados e rascunhos, 7 modelos, 4 alimentos próprios com medida própria, check-ins. Faixa Essencial, com assinatura fictícia (veja "Assinatura"). Contratações e pagamentos em 7 pacientes e chave Pix fictícia (veja abaixo) |
+| Segunda nutricionista | `nutri2@nutrindo.test` | 2 pacientes e 1 modelo (para conferir que uma nutricionista não vê os dados da outra). Sem chave Pix cadastrada |
 | Paciente (Marina) | `marina@nutrindo.test` | Vínculo aceito com a principal, atendimento remoto (LGPD e TCLE), plano vigente com duas dietas na semana (Proteica e Carboidrato, domingo sem dieta) e fim em 5 dias, rascunho em edição e check-ins |
 | Paciente (Rafael) | `rafael@nutrindo.test` | Vínculo aceito, plano publicado ainda não lido |
 | Paciente (Tiago) | `tiago@nutrindo.test` | Vínculo aceito, sem plano |
 | Paciente sem nutricionista | `paciente@nutrindo.test` | Conta de paciente sem vínculo |
+
+Contratações da principal (aba "Consultas" do paciente): Marina (pacote pago, restam 2 de 4), Lucas Ferreira (metade paga e uma falta que não descontou), Carla Lima (avulsa feita, pagamento vencido), João Souza (pacote concluído), Paulo Azevedo (pacote com validade vencida), Helena Prado (pacote encerrado com devolução, pagamento anulado e pacote novo) e Gustavo Ramos (inativo com valor a receber). A chave Pix da conta é o exemplo do manual do Banco Central: **não pague** as cobranças geradas com ela.
 
 Os demais pacientes da principal não têm conta (e-mails `@exemplo.test`, que não existem). Convite pendente de teste (Beatriz, atendimento remoto): http://127.0.0.1:3200/convite/demo-beatriz — para aceitar, crie a conta com `beatriz@nutrindo.test` (o próximo `pnpm db:seed:dev` apaga essa conta).
 
@@ -106,6 +108,7 @@ O SMTP embutido do Supabase limita a 2 e-mails por hora e não serve para o pilo
 
 - **Auth** (link de acesso, confirmação, recuperação): configure um SMTP próprio no painel (Authentication > Emails > SMTP Settings) e copie os templates de `supabase/templates/` para Authentication > Emails > Templates.
 - **Convites do app:** preencha `SMTP_URL` e `EMAIL_FROM` na Vercel com o mesmo provedor. Sem `SMTP_URL`, o convite funciona só por link (copiar ou WhatsApp).
+- **Aviso da chave Pix:** o mesmo SMTP do app avisa o nutricionista quando a chave que recebe os pagamentos é cadastrada, trocada ou removida (a chave não vai no e-mail). Sem `SMTP_URL`, a mudança vale do mesmo jeito, sem aviso.
 - **Remetente `@nutrindo.app.br`:** o provedor de SMTP só entrega com os registros SPF e DKIM dele no DNS do domínio (onde o DNS estiver: Registro.br ou Vercel).
 
 ### Assinatura (Mercado Pago)
@@ -162,6 +165,16 @@ Cobrança real só depois de aprovada: troque `MP_ACCESS_TOKEN`, `NEXT_PUBLIC_MP
 
 Limitações conhecidas: quem cancela e assina de novo dentro do período pago começa a pagar na hora, e as duas cobranças se sobrepõem até o fim do período antigo. Um pagamento de cartão que fica em análise, ou um Pix pago, que só é aprovado depois de a troca expirar não libera a faixa e precisa de estorno manual. Cartão que exige confirmação do banco (3DS) é recusado na diferença; a pessoa usa outro cartão ou Pix. Uma assinatura autorizada ou uma order aprovada no Mercado Pago com referência do Nutrindo, mas sem registro no banco (criação que estourou o tempo ou gravação desfeita), aparece no log como `... sem registro no Nutrindo` (ou `sem troca no Nutrindo`): cancele e estorne no painel.
 
+### Pagamentos dos pacientes
+
+O nutricionista registra na aba "Consultas" do paciente o que foi contratado (consulta avulsa ou pacote), os pagamentos, as devoluções e as consultas. O Nutrindo só registra: não recebe nem confere dinheiro. Saldo e valor a receber são calculados na leitura, nunca gravados.
+
+- **Cobrança por Pix:** com a chave cadastrada em Configurações > "Dados para receber", "Cobrar no WhatsApp" gera um link `/pagar/[token]` com o código copia e cola e o QR Code. O Pix é estático e cai direto na conta do nutricionista, que confere no banco e registra o pagamento à mão.
+- **O link deixa de valer** quando: outra cobrança é gerada para a mesma contratação, um pagamento é registrado, uma devolução é anulada, o valor da contratação é editado, a contratação é encerrada ou anulada, ou a chave Pix é trocada ou removida. A página não diz o motivo. O código já copiado continua pagável no banco: o Nutrindo não consegue cancelá-lo.
+- **Privacidade:** a página é pública para quem tem o link e não mostra o nome do paciente. `/pagar/[token]` fica fora da busca (`noindex` e `robots.txt`), e o token é retirado da URL antes do Analytics.
+- **Trocar a chave** exige a senha (ou entrada recente, nas contas Google) e gera um aviso por e-mail.
+- **Antes de publicar:** faça um Pix real de valor baixo com uma chave própria, pelo copia e cola e pelo QR Code, em mais de um banco.
+
 ## Eventos de conversão e origem dos cadastros
 
 O funil de aquisição é medido de duas formas, sem custo de plano: eventos personalizados no Vercel Web Analytics (incluídos no Pro, até 2 propriedades por evento) e a origem de cada nutricionista gravada no banco, que é a fonte de verdade.
@@ -187,6 +200,8 @@ O funil de aquisição é medido de duas formas, sem custo de plano: eventos per
 **Antes do deploy:** aplique a migration `0012_nutritionists_origin` no banco de produção (`pnpm db:migrate` com o `DIRECT_URL` de produção e `?sslmode=require`). Ela só acrescenta colunas que aceitam nulo: o código anterior continua funcionando com ela.
 
 **Dietas por dia, fim do plano e orientações editáveis:** aplique a migration `0013_plan_days_and_end` antes do deploy, do mesmo jeito. Ela acrescenta `plans.ends_on` (aceita nulo) e troca a função da trigger dos planos: no publicado passam a mudar só as orientações gerais e a data de fim. O código anterior continua funcionando com ela. Depois que alguém publicar um plano com mais de uma dieta, não volte para uma versão anterior do app: ela mostraria todas as dietas juntas e as apagaria ao salvar um rascunho.
+
+**Contratações, pagamentos e Pix:** aplique a migration `0014_care_and_pix` **antes** do deploy, do mesmo jeito (`?sslmode=require`). Ela só cria tabelas e tipos: o código anterior continua funcionando com ela. Sem ela, o código novo quebra a lista e a página de pacientes, o Início e a exportação.
 
 **Anúncios no Meta:** no Gerenciador de Anúncios, em cada anúncio, campo "Parâmetros de URL" (seção Rastreamento), use:
 

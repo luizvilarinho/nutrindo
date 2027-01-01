@@ -14,9 +14,20 @@ export type AuditAction =
   | "consent.granted"
   | "export.downloaded"
   | "import.completed"
-  | "billing.card_attempt";
+  | "billing.card_attempt"
+  | "care.package_created"
+  | "care.package_updated"
+  | "care.package_closed"
+  | "care.package_voided"
+  | "care.payment_created"
+  | "care.payment_voided"
+  | "care.session_created"
+  | "care.session_voided"
+  | "care.charge_created"
+  | "pix.saved"
+  | "pix.removed";
 
-/** Só ids, contagens e enums. Nunca dado clínico, nome ou e-mail. */
+/** Só ids, contagens e enums. Nunca dado clínico, nome, e-mail, valor em dinheiro, chave Pix ou token. */
 export type AuditMetadata = Record<string, string | number | boolean | null>;
 
 export type AuditEvent = {

@@ -8,6 +8,7 @@ const PRIVATE_PATHS = [
   ...AREA_PREFIXES.nutritionist,
   "/p/",
   "/convite/",
+  "/pagar/",
   "/continuar",
   "/boas-vindas",
   "/recuperar-acesso/nova-senha",

@@ -11,6 +11,9 @@ import { createDb } from "../../client";
 import {
   anamneses,
   assessments,
+  carePackages,
+  carePayments,
+  careSessions,
   checkIns,
   consents,
   foods,
@@ -19,6 +22,7 @@ import {
   nutritionists,
   patientGoals,
   patients,
+  pixSettings,
   planReads,
   plans,
   profiles,
@@ -26,6 +30,7 @@ import {
   templates,
 } from "../../schema";
 import { REFERENCE_TACO_CODES } from "../reference-measures";
+import { DEV_PIX } from "./care";
 import { generateDevScenario } from "./scenario";
 import { DEV_EMAIL_DOMAIN, DEV_PASSWORD, DEV_USERS, type DevUserKey } from "./users";
 
@@ -150,6 +155,11 @@ async function loadTacoFoods(): Promise<Map<number, Food>> {
 }
 
 const PLAN_STATUS = { rascunho: "draft", publicado: "published", arquivado: "archived" } as const;
+const PACKAGE_KIND = { avulsa: "single", pacote: "package" } as const;
+const PAYMENT_KIND = { pagamento: "payment", devolucao: "refund" } as const;
+const PAYMENT_METHOD = { pix: "pix", dinheiro: "cash", cartao: "card", transferencia: "transfer", outro: "other" } as const;
+const SESSION_OUTCOME = { realizada: "done", falta: "missed" } as const;
+const PIX_KEY_TYPE = { aleatoria: "random", cpf: "cpf", cnpj: "cnpj", telefone: "phone", email: "email" } as const;
 const CHECKIN_STATUS = { segui: "followed", parcial: "partial", nao: "missed" } as const;
 
 try {
@@ -281,6 +291,44 @@ try {
       ),
     );
 
+    // Contratações, pagamentos e consultas. Só a principal tem chave Pix (fictícia).
+    const { packages, payments, sessions } = scenario.care;
+    await tx.insert(pixSettings).values({ nutritionistId: nutriId("nutri"), ...DEV_PIX, keyType: PIX_KEY_TYPE[DEV_PIX.keyType] });
+    await tx.insert(carePackages).values(
+      packages.map((p) => ({
+        ...p,
+        kind: PACKAGE_KIND[p.kind],
+        createdAt: new Date(p.createdAt),
+        updatedAt: new Date(p.createdAt),
+        closedAt: p.closedAt ? new Date(p.closedAt) : null,
+        voidedAt: p.voidedAt ? new Date(p.voidedAt) : null,
+      })),
+    );
+    await tx.insert(carePayments).values(
+      payments.map((p) => ({
+        id: p.id,
+        packageId: p.packageId,
+        kind: PAYMENT_KIND[p.kind],
+        amountCents: p.amountCents,
+        paidOn: p.date,
+        method: PAYMENT_METHOD[p.method],
+        note: p.note,
+        voidedAt: p.voidedAt ? new Date(p.voidedAt) : null,
+        createdAt: new Date(p.createdAt),
+      })),
+    );
+    await tx.insert(careSessions).values(
+      sessions.map((s) => ({
+        id: s.id,
+        patientId: s.patientId,
+        packageId: s.packageId,
+        occurredOn: s.date,
+        outcome: SESSION_OUTCOME[s.result],
+        voidedAt: s.voidedAt ? new Date(s.voidedAt) : null,
+        createdAt: new Date(s.createdAt),
+      })),
+    );
+
     await tx.insert(templates).values(
       scenario.templates.map((t) => ({
         id: t.id,
@@ -338,7 +386,8 @@ try {
   console.log(
     `Criados: ${scenario.patients.length} pacientes, ${scenario.patients.filter((p) => p.invite).length} convites, ` +
       `${count("publicado")} planos publicados, ${count("arquivado")} arquivados, ${count("rascunho")} rascunhos, ` +
-      `${scenario.templates.length} modelos, ${scenario.ownFoods.length} alimentos próprios, ${scenario.checkIns.length} check-ins.`,
+      `${scenario.templates.length} modelos, ${scenario.ownFoods.length} alimentos próprios, ${scenario.checkIns.length} check-ins, ` +
+      `${scenario.care.packages.length} contratações, ${scenario.care.payments.length} pagamentos e devoluções, ${scenario.care.sessions.length} consultas.`,
   );
 } catch (error) {
   console.error(error instanceof Error ? error.message : error);

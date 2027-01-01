@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm";
 import {
   bigserial,
   boolean,
+  check,
   date,
   index,
   integer,
@@ -60,6 +61,11 @@ export const appArea = pgEnum("app_area", ["nutritionist", "patient"]);
 export const subscriptionStatus = pgEnum("subscription_status", ["pending", "active", "canceled"]);
 export const planChangeStatus = pgEnum("plan_change_status", ["pending", "applied", "canceled"]);
 export const planChangeMethod = pgEnum("plan_change_method", ["card", "pix"]);
+export const carePackageKind = pgEnum("care_package_kind", ["single", "package"]);
+export const carePaymentKind = pgEnum("care_payment_kind", ["payment", "refund"]);
+export const carePaymentMethod = pgEnum("care_payment_method", ["pix", "cash", "card", "transfer", "other"]);
+export const careSessionOutcome = pgEnum("care_session_outcome", ["done", "missed"]);
+export const pixKeyType = pgEnum("pix_key_type", ["random", "cpf", "cnpj", "phone", "email"]);
 
 const createdAt = () => timestamp("created_at", { withTimezone: true }).notNull().defaultNow();
 const updatedAt = () =>
@@ -531,6 +537,125 @@ export const planChanges = pgTable(
   (t) => [index("plan_changes_nutritionist_idx").on(t.nutritionistId, t.status)],
 ).enableRLS();
 
+/*
+ * O que o paciente contrata e paga ao nutricionista (o Nutrindo só registra; o dinheiro não passa por aqui).
+ * Saldo e valor a receber são calculados na leitura. Não há `nutritionist_id`: o dono é conferido pelo paciente.
+ * Ids sem default: vêm da tela, para o envio repetido não gravar duas vezes.
+ */
+
+/** Contratação: consulta avulsa (pacote de 1) ou pacote. */
+export const carePackages = pgTable(
+  "care_packages",
+  {
+    id: uuid("id").primaryKey(),
+    patientId: uuid("patient_id")
+      .notNull()
+      .references(() => patients.id, { onDelete: "cascade" }),
+    kind: carePackageKind("kind").notNull(),
+    description: text("description").notNull(),
+    sessionCount: smallint("session_count").notNull(),
+    /** Consultas feitas antes do cadastro. */
+    usedBefore: smallint("used_before").notNull().default(0),
+    priceCents: integer("price_cents").notNull(),
+    contractedOn: date("contracted_on").notNull(),
+    paymentDueOn: date("payment_due_on"),
+    validUntil: date("valid_until"),
+    /** Encerrada (desistência): sai do saldo e do valor a receber. */
+    closedAt: timestamp("closed_at", { withTimezone: true }),
+    /** Anulada (erro de lançamento): continua no histórico. */
+    voidedAt: timestamp("voided_at", { withTimezone: true }),
+    createdAt: createdAt(),
+    updatedAt: updatedAt(),
+  },
+  (t) => [
+    index("care_packages_patient_idx").on(t.patientId),
+    check("care_packages_count_check", sql`${t.sessionCount} between 1 and 100`),
+    check("care_packages_used_check", sql`${t.usedBefore} between 0 and ${t.sessionCount}`),
+    check("care_packages_single_check", sql`${t.kind} <> 'single' or (${t.sessionCount} = 1 and ${t.usedBefore} = 0)`),
+    check("care_packages_price_check", sql`${t.priceCents} between 0 and 10000000`),
+  ],
+).enableRLS();
+
+/** Pagamento ou devolução de uma contratação. O valor é sempre positivo. */
+export const carePayments = pgTable(
+  "care_payments",
+  {
+    id: uuid("id").primaryKey(),
+    packageId: uuid("package_id")
+      .notNull()
+      .references(() => carePackages.id, { onDelete: "cascade" }),
+    kind: carePaymentKind("kind").notNull(),
+    amountCents: integer("amount_cents").notNull(),
+    paidOn: date("paid_on").notNull(),
+    method: carePaymentMethod("method").notNull(),
+    note: text("note").notNull().default(""),
+    voidedAt: timestamp("voided_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("care_payments_package_idx").on(t.packageId),
+    check("care_payments_amount_check", sql`${t.amountCents} between 1 and 10000000`),
+  ],
+).enableRLS();
+
+/**
+ * Consulta realizada ou falta. Desconta do saldo se, e só se, tem `package_id`: realizada sem contratação é
+ * cortesia; falta sem contratação é falta que não desconta.
+ */
+export const careSessions = pgTable(
+  "care_sessions",
+  {
+    id: uuid("id").primaryKey(),
+    patientId: uuid("patient_id")
+      .notNull()
+      .references(() => patients.id, { onDelete: "cascade" }),
+    packageId: uuid("package_id").references(() => carePackages.id, { onDelete: "cascade" }),
+    occurredOn: date("occurred_on").notNull(),
+    outcome: careSessionOutcome("outcome").notNull(),
+    voidedAt: timestamp("voided_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [index("care_sessions_patient_idx").on(t.patientId), index("care_sessions_package_idx").on(t.packageId)],
+).enableRLS();
+
+/** Link de cobrança por Pix (`/pagar/[token]`). Uma aberta por contratação; revogada não volta a valer. */
+export const careCharges = pgTable(
+  "care_charges",
+  {
+    id: uuid("id").primaryKey(),
+    packageId: uuid("package_id")
+      .notNull()
+      .references(() => carePackages.id, { onDelete: "cascade" }),
+    token: text("token").notNull().unique(),
+    /** Identificador que vai no código Pix. Não deriva do token. */
+    txid: text("txid").notNull(),
+    amountCents: integer("amount_cents").notNull(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    createdAt: createdAt(),
+  },
+  (t) => [
+    index("care_charges_package_idx").on(t.packageId),
+    uniqueIndex("care_charges_open_key")
+      .on(t.packageId)
+      .where(sql`${t.revokedAt} is null`),
+    check("care_charges_amount_check", sql`${t.amountCents} between 1 and 10000000`),
+  ],
+).enableRLS();
+
+/** Dados para receber do nutricionista. Tabela própria: a chave não vai junto nas leituras de `nutritionists`. */
+export const pixSettings = pgTable("pix_settings", {
+  nutritionistId: uuid("nutritionist_id")
+    .primaryKey()
+    .references(() => nutritionists.userId, { onDelete: "cascade" }),
+  keyType: pixKeyType("key_type").notNull(),
+  /** Normalizada no formato do Banco Central. */
+  key: text("key").notNull(),
+  holderName: text("holder_name").notNull(),
+  city: text("city").notNull(),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}).enableRLS();
+
 export type Profile = typeof profiles.$inferSelect;
 export type NewProfile = typeof profiles.$inferInsert;
 export type Food = typeof foods.$inferSelect;
@@ -567,3 +692,13 @@ export type SubscriptionRow = typeof subscriptions.$inferSelect;
 export type NewSubscriptionRow = typeof subscriptions.$inferInsert;
 export type PlanChangeRow = typeof planChanges.$inferSelect;
 export type NewPlanChangeRow = typeof planChanges.$inferInsert;
+export type CarePackageRow = typeof carePackages.$inferSelect;
+export type NewCarePackageRow = typeof carePackages.$inferInsert;
+export type CarePaymentRow = typeof carePayments.$inferSelect;
+export type NewCarePaymentRow = typeof carePayments.$inferInsert;
+export type CareSessionRow = typeof careSessions.$inferSelect;
+export type NewCareSessionRow = typeof careSessions.$inferInsert;
+export type CareChargeRow = typeof careCharges.$inferSelect;
+export type NewCareChargeRow = typeof careCharges.$inferInsert;
+export type PixSettingsRow = typeof pixSettings.$inferSelect;
+export type NewPixSettingsRow = typeof pixSettings.$inferInsert;

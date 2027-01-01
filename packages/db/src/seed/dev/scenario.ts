@@ -2,6 +2,7 @@
 // (com ids reais) e devolve tudo em tipos do domínio. run-dev.ts grava no banco.
 import type { CheckIn, Food, Plan, Template } from "@nutrindo/core";
 import { buildOwnFoods, buildTemplates, makeBuilders, type OwnFoodKey } from "./catalog";
+import { buildCare, type DevCare } from "./care";
 import { applyMarinaToday, buildCheckIns } from "./checkins";
 import { buildPatients, type DevPatient, type NutriKey } from "./patients";
 import { buildPlansFor } from "./plans";
@@ -17,6 +18,7 @@ export type DevScenario = {
   templates: DevTemplate[];
   ownFoods: DevOwnFood[];
   checkIns: CheckIn[];
+  care: DevCare;
 };
 
 export type ScenarioInput = {
@@ -60,8 +62,9 @@ export function generateDevScenario({ now, tacoFoods, uuid, token }: ScenarioInp
     }
   }
 
+  const patients = seedPatients.map((s) => s.patient);
   return {
-    patients: seedPatients.map((s) => s.patient),
+    patients,
     plans,
     templates: [
       ...mainTemplates.map((t) => ({ ...t, nutritionistKey: "nutri" as const })),
@@ -69,5 +72,6 @@ export function generateDevScenario({ now, tacoFoods, uuid, token }: ScenarioInp
     ],
     ownFoods: (Object.keys(own) as OwnFoodKey[]).map((k) => ({ ...own[k], nutritionistKey: "nutri" as const })),
     checkIns,
+    care: buildCare(patients, { clock, ids }),
   };
 }

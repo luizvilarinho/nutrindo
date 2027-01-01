@@ -9,7 +9,7 @@ export type ListParams = {
   sort: NonNullable<PatientListFilter["sort"]>;
 };
 
-const FOCUS: ListParams["focus"][] = ["todos", "atencao", "sem-checkin", "pouco-registro", "nao-lido", "sem-plano"];
+const FOCUS: ListParams["focus"][] = ["todos", "atencao", "sem-checkin", "pouco-registro", "nao-lido", "sem-plano", "a-receber"];
 const ACCESS: ListParams["access"][] = ["todos", "sem-convite", "convite-pendente", "convite-expirado", "ativo"];
 const PLAN: ListParams["plan"][] = ["todos", "publicado", "rascunho", "sem-plano", "nao-lido"];
 const SORT: ListParams["sort"][] = ["nome", "adesao", "checkin"];

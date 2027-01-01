@@ -11,6 +11,7 @@ import {
   type TextareaHTMLAttributes,
 } from "react";
 import { cn } from "@/lib/cn";
+import { HelpTip } from "./help-tip";
 
 type FieldCtx = { id: string; invalid: boolean; describedBy: string | undefined; required: boolean };
 
@@ -21,6 +22,8 @@ type FieldProps = {
   /** Id do controle. Sem ele, o Field gera um. */
   htmlFor?: string;
   hint?: ReactNode;
+  /** Explicação que abre no ícone (?) ao lado do rótulo. Para o que todos precisam ler, use `hint`. */
+  help?: ReactNode;
   error?: string | null;
   required?: boolean;
   className?: string;
@@ -31,7 +34,7 @@ type FieldProps = {
  * Rótulo visível + controle + ajuda/erro. O controle filho (Input, Textarea, Select)
  * recebe id, aria-invalid e aria-describedby automaticamente.
  */
-export function Field({ label, htmlFor, hint, error, required = false, className, children }: FieldProps) {
+export function Field({ label, htmlFor, hint, help, error, required = false, className, children }: FieldProps) {
   const auto = useId();
   const id = htmlFor ?? auto;
   const hintId = hint ? `${id}-hint` : undefined;
@@ -40,18 +43,21 @@ export function Field({ label, htmlFor, hint, error, required = false, className
   return (
     <FieldContext.Provider value={{ id, invalid: Boolean(error), describedBy, required }}>
       <div className={cn("flex min-w-0 flex-col gap-2", className)}>
-        <label htmlFor={id} className="type-body-sm font-medium text-text">
-          {label}
-          {required && (
-            <>
-              <span aria-hidden="true" className="text-text-tertiary">
-                {" "}
-                *
-              </span>
-              <span className="sr-only"> (obrigatório)</span>
-            </>
-          )}
-        </label>
+        <div className="flex items-center gap-1">
+          <label htmlFor={id} className="type-body-sm font-medium text-text">
+            {label}
+            {required && (
+              <>
+                <span aria-hidden="true" className="text-text-tertiary">
+                  {" "}
+                  *
+                </span>
+                <span className="sr-only"> (obrigatório)</span>
+              </>
+            )}
+          </label>
+          {help && <HelpTip label={typeof label === "string" ? label : "este campo"}>{help}</HelpTip>}
+        </div>
         {children}
         {error && (
           <p id={errorId} className="type-body-sm text-danger">
