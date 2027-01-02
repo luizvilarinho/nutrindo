@@ -203,6 +203,8 @@ O funil de aquisição é medido de duas formas, sem custo de plano: eventos per
 
 **Contratações, pagamentos e Pix:** aplique a migration `0014_care_and_pix` **antes** do deploy, do mesmo jeito (`?sslmode=require`). Ela só cria tabelas e tipos: o código anterior continua funcionando com ela. Sem ela, o código novo quebra a lista e a página de pacientes, o Início e a exportação.
 
+**Editar plano e suplementação:** aplique a migration `0015_plan_supplements` antes do deploy, do mesmo jeito. Ela só troca a função da trigger dos planos: no publicado, a suplementação (texto) também passa a mudar. O código anterior continua funcionando com ela. Depois que alguém publicar um plano com suplementação, não volte o site à versão anterior: ela descarta esse campo.
+
 **Anúncios no Meta:** no Gerenciador de Anúncios, em cada anúncio, campo "Parâmetros de URL" (seção Rastreamento), use:
 
 ```
