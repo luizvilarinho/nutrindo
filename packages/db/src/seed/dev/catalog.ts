@@ -143,6 +143,7 @@ export function buildTemplates(b: SeedBuilders, ids: SeedIds, createdAt: (daysAg
   const t = (kind: Template["kind"], name: string, description: string, meals: Meal[], daysAgo: number, generalNotes = ""): Template => ({
     id: ids.uuid(),
     kind,
+    builtIn: false,
     name,
     description,
     meals,

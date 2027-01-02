@@ -93,9 +93,12 @@ export type ResolvedItem = {
 
 export type ResolvedPlanItem = ResolvedItem & { substitutions: ResolvedItem[] };
 
+/** "0,5 fatia" e "1 fatia": só acima de 1 a medida vai para o plural. */
+const isSingular = (quantity: number) => quantity <= 1;
+
 function friendlyTextOf(friendly: string, friendlyPlural: string | undefined, measure: HouseholdMeasure | null, quantity: number, grams: number): string {
   if (!measure) return `${fmtGrams(grams)} de ${friendly}`;
-  const one = quantity === 1;
+  const one = isSingular(quantity);
   const q = fmtQuantity(quantity);
   if (measure.label.startsWith("unidade")) {
     const suffix = (one ? measure.label : measure.plural).replace(/^unidades?/, "");
@@ -123,7 +126,7 @@ export function resolveItem(foods: Map<string, Food>, item: Substitution): Resol
     quantity: item.quantity,
     grams: item.grams,
     measure,
-    measureText: measure ? `${fmtQuantity(item.quantity)} ${item.quantity === 1 ? measure.label : measure.plural}` : null,
+    measureText: measure ? `${fmtQuantity(item.quantity)} ${isSingular(item.quantity) ? measure.label : measure.plural}` : null,
     source: snap?.source ?? food?.source ?? null,
     nutrients,
     missing: NUTRIENT_KEYS.filter((k) => per100g[k] == null),

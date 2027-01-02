@@ -214,7 +214,7 @@ const PROCEDURES: Record<string, Entry> = {
   "foods.measures.review": { kind: "nutritionist", call: (c, ids) => c.foods.measures.review({ id: ids.measureB, grams: 30 }) },
   "foods.measures.remove": { kind: "nutritionist", call: (c, ids) => c.foods.measures.remove({ id: ids.measureB }) },
 
-  "templates.list": { kind: "nutritionist", call: (c) => c.templates.list({}), own: (r: unknown[]) => expect(r).toEqual([]) },
+  "templates.list": { kind: "nutritionist", call: (c) => c.templates.list({}), own: (r: { builtIn: boolean }[]) => expect(r.filter((t) => !t.builtIn)).toEqual([]) },
   "templates.get": { kind: "nutritionist", call: (c, ids) => c.templates.get({ id: ids.templateB }) },
   "templates.saveFromPlan": {
     kind: "nutritionist",

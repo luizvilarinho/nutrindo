@@ -105,6 +105,15 @@ describe("publicar com dietas por dia", () => {
   });
 });
 
+describe("texto da medida", () => {
+  it("meia unidade fica no singular; acima de 1, no plural", () => {
+    const text = (quantity: number) => resolveMeals(foods, [meal("ml-1", [item("it-1", ovo, quantity * 50, "m-ovo", quantity)])]).meals[0]!.items[0]!;
+    expect(text(0.5)).toMatchObject({ measureText: "0,5 unidade", friendlyText: "0,5 ovo cozido" });
+    expect(text(1).measureText).toBe("1 unidade");
+    expect(text(1.5)).toMatchObject({ measureText: "1,5 unidades", friendlyText: "1,5 ovos cozidos" });
+  });
+});
+
 describe("freezeMeals", () => {
   it("guarda nome e valores da época: mudar o alimento depois não muda a versão publicada", () => {
     const frozen = freezeMeals(foods, [meal("ml-1", [item("it-1", ovo, 100, "m-ovo", 2)])]);

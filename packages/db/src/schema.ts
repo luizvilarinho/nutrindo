@@ -384,14 +384,15 @@ export const planReads = pgTable(
   (t) => [primaryKey({ columns: [t.planId, t.patientId] })],
 ).enableRLS();
 
-/** Modelos de plano inteiro ou de refeição. Sem dados de paciente. */
+/**
+ * Modelos de plano inteiro ou de refeição. Sem dados de paciente.
+ * Sem dono (`nutritionist_id` nulo) = modelo pronto do Nutrindo, visível a todos (seed/default-templates.ts).
+ */
 export const templates = pgTable(
   "templates",
   {
     id: uuid("id").primaryKey().defaultRandom(),
-    nutritionistId: uuid("nutritionist_id")
-      .notNull()
-      .references(() => nutritionists.userId, { onDelete: "cascade" }),
+    nutritionistId: uuid("nutritionist_id").references(() => nutritionists.userId, { onDelete: "cascade" }),
     kind: templateKind("kind").notNull(),
     name: text("name").notNull(),
     description: text("description").notNull().default(""),

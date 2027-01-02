@@ -1,0 +1,1 @@
+ALTER TABLE "templates" ALTER COLUMN "nutritionist_id" DROP NOT NULL;

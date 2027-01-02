@@ -1,6 +1,6 @@
 /**
  * Nomes amigáveis e medidas caseiras de referência (owner_id nulo, visíveis a todos)
- * dos alimentos da TACO usados nos planos de exemplo. Roda depois da TACO (pnpm db:seed).
+ * dos alimentos da TACO usados nos planos de exemplo e nos modelos prontos. Roda depois da TACO (pnpm db:seed).
  *
  * Idempotente: apaga e recria as medidas de referência desses alimentos. Os ids são
  * derivados do código TACO e da posição, então continuam os mesmos a cada execução
@@ -24,7 +24,7 @@ export const REFERENCE_FOODS: Record<number, ReferenceFood> = {
   3: { friendly: "arroz", measures: [["colher de sopa", "colheres de sopa", 25]] },
   40: { friendly: "macarrão", measures: [["xícara (cozido)", "xícaras (cozido)", 50, false]] },
   561: { friendly: "feijão", measures: [["concha média", "conchas médias", 100]] },
-  410: { friendly: "frango grelhado", measures: [["filé médio", "filés médios", 120]] },
+  410: { friendly: "frango grelhado", measures: [["filé médio", "filés médios", 120], ["filé pequeno", "filés pequenos", 80, false]] },
   78: { friendly: "salada de alface", measures: [["prato raso", "pratos rasos", 50]] },
   260: { friendly: "azeite", measures: [["colher de chá", "colheres de chá", 5]] },
   448: { friendly: "iogurte natural", measures: [["pote", "potes", 170]] },
@@ -35,7 +35,7 @@ export const REFERENCE_FOODS: Record<number, ReferenceFood> = {
   551: { friendly: "tapioca com manteiga", friendlyPlural: "tapiocas com manteiga", measures: [["unidade", "unidades", 80, false]] },
   88: { friendly: "batata-doce", measures: [["colher de servir", "colheres de servir", 50]] },
   52: { friendly: "pão integral", measures: [["fatia", "fatias", 25]] },
-  377: { friendly: "patinho grelhado", measures: [["bife médio", "bifes médios", 100]] },
+  377: { friendly: "patinho grelhado", measures: [["bife médio", "bifes médios", 100], ["bife pequeno", "bifes pequenos", 60, false]] },
   100: { friendly: "brócolis", measures: [["ramo", "ramos", 20]] },
   567: { friendly: "feijão preto", measures: [["concha média", "conchas médias", 100]] },
   577: { friendly: "lentilha", measures: [["concha média", "conchas médias", 100]] },
@@ -48,6 +48,27 @@ export const REFERENCE_FOODS: Record<number, ReferenceFood> = {
   533: { friendly: "cuscuz de milho", measures: [["pedaço médio", "pedaços médios", 100]] },
   317: { friendly: "salmão grelhado", measures: [["posta média", "postas médias", 120]] },
   468: { friendly: "requeijão", measures: [["colher de sopa", "colheres de sopa", 30]] },
+  // Usados nos modelos prontos (default-templates.ts).
+  64: { friendly: "abóbora cabotiá", measures: [["colher de servir", "colheres de servir", 50, false]] },
+  70: { friendly: "abobrinha cozida", measures: [["colher de sopa", "colheres de sopa", 30, false]] },
+  91: { friendly: "batata cozida", measures: [["colher de servir", "colheres de servir", 50, false]] },
+  109: { friendly: "cenoura cozida", measures: [["colher de sopa", "colheres de sopa", 25, false]] },
+  112: { friendly: "chuchu cozido", measures: [["colher de sopa", "colheres de sopa", 25, false]] },
+  116: { friendly: "couve refogada", measures: [["colher de sopa", "colheres de sopa", 20, false]] },
+  129: { friendly: "mandioca cozida", measures: [["pedaço médio", "pedaços médios", 50, false]] },
+  207: { friendly: "kiwi", friendlyPlural: "kiwis", measures: [["unidade média", "unidades médias", 80, false]] },
+  214: { friendly: "laranja", friendlyPlural: "laranjas", measures: [["unidade média", "unidades médias", 130, false]] },
+  301: { friendly: "merluza assada", measures: [["filé médio", "filés médios", 100, false]] },
+  326: { friendly: "carne moída", measures: [["colher de sopa", "colheres de sopa", 25, false]] },
+  408: { friendly: "frango cozido", measures: [["filé médio", "filés médios", 100, false]] },
+  449: { friendly: "iogurte desnatado", measures: [["pote", "potes", 170, false]] },
+  456: { friendly: "leite em pó desnatado", measures: [["colher de sopa", "colheres de sopa", 10, false]] },
+  459: { friendly: "leite em pó integral", measures: [["colher de sopa", "colheres de sopa", 10, false]] },
+  469: { friendly: "ricota", measures: [["fatia média", "fatias médias", 30, false]] },
+  582: { friendly: "bebida de soja natural", measures: [["copo", "copos", 200, false]] },
+  588: { friendly: "castanha-de-caju", friendlyPlural: "castanhas-de-caju", measures: [["unidade", "unidades", 2.5, false]] },
+  593: { friendly: "gergelim", measures: [["colher de sopa", "colheres de sopa", 10, false]] },
+  594: { friendly: "linhaça", measures: [["colher de sopa", "colheres de sopa", 10, false]] },
 };
 
 export const REFERENCE_TACO_CODES = Object.keys(REFERENCE_FOODS).map(Number);

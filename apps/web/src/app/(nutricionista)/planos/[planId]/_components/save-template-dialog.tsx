@@ -72,7 +72,7 @@ function SaveTemplateFlow({ onClose, plan, patient, mealId: initialMeal }: Props
   const guidance = guidanceOf(plan, meals, mode === "plano" ? plan.generalNotes : "");
   const kind = mode === "plano" ? "plano" : "refeicao";
   const templates = useTemplates(kind);
-  const duplicate = name.trim() !== "" && (templates.data ?? []).some((t) => normalize(t.name) === normalize(name));
+  const duplicate = name.trim() !== "" && (templates.data ?? []).some((t) => !t.builtIn && normalize(t.name) === normalize(name));
 
   function changeMode(next: Mode) {
     setMode(next);

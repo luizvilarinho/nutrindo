@@ -18,6 +18,7 @@ import { Field, Input, RadioGroup } from "../ui/input";
 import { Skeleton } from "../ui/skeleton";
 import { useToast } from "../ui/toast";
 import { DietTabs } from "@/components/domain/diet-tabs";
+import { BuiltInBadge } from "@/components/domain/built-in-badge";
 import { MacroLabel } from "./macro-label";
 import { PlanStatusBadge } from "./plan-status-badge";
 
@@ -275,8 +276,11 @@ function NewPlanFlow({ onClose, patientId: fixedPatient, templateId: fixedTempla
                     return (
                       <Choice key={t.id} selected={t.id === templateId} onSelect={() => setTemplateId(t.id)}>
                         <span className="flex min-w-0 flex-1 flex-col">
-                          <span className="truncate font-medium" title={t.name}>
-                            {t.name}
+                          <span className="flex min-w-0 items-center gap-2">
+                            <span className="truncate font-medium" title={t.name}>
+                              {t.name}
+                            </span>
+                            {t.builtIn && <BuiltInBadge />}
                           </span>
                           {t.description && <span className="truncate type-body-sm text-text-tertiary">{t.description}</span>}
                         </span>
