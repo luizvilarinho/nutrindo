@@ -17,7 +17,16 @@ import { isEmptyMeal } from "../_lib/plan-view";
 import { planShare, type PlanShare } from "../_lib/share";
 import { useBuilder } from "./builder-context";
 
-type Props = { open: boolean; onClose: () => void; plan: Plan; patient: Patient | null };
+type Props = {
+  open: boolean;
+  onClose: () => void;
+  plan: Plan;
+  patient: Patient | null;
+  /** Edição do plano que está no ar. */
+  isEdit: boolean;
+  /** Avisos do construtor, além dos da conferência. */
+  notices: string[];
+};
 
 export function PublishDialog(props: Props) {
   return props.open ? <PublishFlow {...props} /> : null;
@@ -67,7 +76,7 @@ function goTo({ mealId }: PublishTarget) {
   );
 }
 
-function PublishFlow({ onClose, plan, patient }: Props) {
+function PublishFlow({ onClose, plan, patient, isEdit, notices }: Props) {
   const { foods, nutritionistName, publish: publishDraft, remove, selectDay } = useBuilder();
   const toast = useToast();
   const createInvite = useCreateInvite();
@@ -78,13 +87,15 @@ function PublishFlow({ onClose, plan, patient }: Props) {
   const [publishing, setPublishing] = useState(false);
   // Sem escolha ainda, vale o fim do plano vigente: publicar um ajuste não apaga a data.
   const [pickedEnd, setPickedEnd] = useState<string | null | undefined>(undefined);
-  const currentEnd = planList.data?.current?.endsOn ?? null;
+  // Plano tirado do ar e publicado de novo: vale o fim da última versão.
+  const currentEnd = (planList.data?.current ?? planList.data?.history[0])?.endsOn ?? null;
   const inheritedEnd = currentEnd && isPlanEndReady(currentEnd) ? currentEnd : null;
   const endsOn = pickedEnd === undefined ? inheritedEnd : pickedEnd;
 
   // Conferência com os dados do construtor; o servidor confere de novo ao publicar.
   const check: PublishCheck = step === "conferir" ? publishChecks(foods, plan) : { errors: [], warnings: [], targets: {} };
   const blocking = [...check.errors, ...errors.filter((e) => !check.errors.includes(e))];
+  const warnings = [...notices, ...check.warnings];
   const emptyMeals = step === "conferir" ? plan.meals.filter(isEmptyMeal) : [];
   const days = resolveDays(foods, plan);
   const totals = days[0].plan.totals;
@@ -134,6 +145,7 @@ function PublishFlow({ onClose, plan, patient }: Props) {
     );
   }
 
+  const action = isEdit ? "Publicar alterações" : "Publicar plano";
   const goalKcal = plan.goal?.kcal ?? null;
   const hasPhone = Boolean(patient?.phone);
   // Texto e link a enviar; null quando ainda não há o que enviar (gerar convite ou paciente inativo).
@@ -157,14 +169,14 @@ function PublishFlow({ onClose, plan, patient }: Props) {
     <Dialog
       open
       onClose={onClose}
-      title={step === "publicado" ? "Plano publicado" : "Publicar plano"}
+      title={step === "publicado" ? "Plano publicado" : action}
       description={publishedDescription}
       footer={
         step === "conferir" ? (
           <>
             <Button onClick={onClose}>Cancelar</Button>
             <Button variant="primary" disabled={blocking.length > 0 || publishing || !isPlanEndReady(endsOn)} onClick={() => void publish()}>
-              {publishing ? "Publicando…" : "Publicar plano"}
+              {publishing ? "Publicando…" : action}
             </Button>
           </>
         ) : undefined
@@ -295,12 +307,12 @@ function PublishFlow({ onClose, plan, patient }: Props) {
             </Alert>
           )}
           <PlanEndField key={inheritedEnd} value={endsOn} onChange={setPickedEnd} />
-          {inheritedEnd && endsOn === inheritedEnd && <p className="type-body-sm text-text">Mesma data do plano vigente. Mude se este plano for até outro dia.</p>}
+          {inheritedEnd && endsOn === inheritedEnd && <p className="type-body-sm text-text">Mesma data do {previous ? "plano vigente" : "último plano publicado"}. Mude se este plano for até outro dia.</p>}
 
-          {check.warnings.length > 0 && (
+          {warnings.length > 0 && (
             <Alert tone="warning" title="Avisos (não impedem a publicação)">
               <ul className="list-disc pl-4">
-                {check.warnings.map((w) => (
+                {warnings.map((w) => (
                   <li key={w}>{w}</li>
                 ))}
               </ul>
@@ -309,6 +321,7 @@ function PublishFlow({ onClose, plan, patient }: Props) {
 
           <ul className="flex list-disc flex-col gap-2 pl-6 type-body-sm text-text-secondary">
             {previous && previous.publishedAt && <li>O plano publicado em {fmtDateShort(previous.publishedAt)} vai para o histórico.</li>}
+            {isEdit && <li>Os registros que {patient ? firstName(patient.name) : "o paciente"} já fez continuam guardados, até os de refeições que saíram do plano.</li>}
             <li>Os alimentos, quantidades e valores nutricionais ficam guardados como estão agora.</li>
             {note && <li>{note}</li>}
             {patient && !note && <li>{firstName(patient.name)} passa a ver este plano no Nutrindo assim que você publicar.</li>}

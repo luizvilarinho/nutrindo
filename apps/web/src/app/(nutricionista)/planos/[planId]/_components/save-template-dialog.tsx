@@ -195,7 +195,7 @@ function SaveTemplateFlow({ onClose, plan, patient, mealId: initialMeal }: Props
               ) : (
                 <p className="type-body-sm text-text-tertiary">Nenhuma orientação em texto para copiar.</p>
               ))}
-            <p className="type-body-sm text-text-tertiary">A meta, o paciente e o histórico de publicação não vão para o modelo.</p>
+            <p className="type-body-sm text-text-tertiary">A meta, {plan.supplements?.trim() && "a suplementação, "}o paciente e o histórico de publicação não vão para o modelo.</p>
           </div>
         </>
       )}

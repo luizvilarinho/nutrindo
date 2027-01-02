@@ -8,9 +8,13 @@ import { useToast } from "@/components/ui/toast";
 import { errorMessage, isConflict } from "@/lib/api/errors";
 import { useUpdatePlanNotes } from "@/lib/api/plans";
 import { fmtNumber } from "@/lib/format";
-import { type Plan, PLAN_LIMITS } from "@nutrindo/core";
+import { type Plan, PLAN_LIMITS, type PlanTextField } from "@nutrindo/core";
 
 type Props = {
+  field: PlanTextField;
+  title: string;
+  label: string;
+  hint?: string;
   plan: Plan;
   /** Revisão conhecida ao abrir a edição (trava contra outra aba). */
   revision: number;
@@ -19,11 +23,11 @@ type Props = {
   onReload: () => Promise<void>;
 };
 
-/** Edição das orientações gerais de um plano já publicado, sem nova versão. */
-export function PublishedNotes({ plan, revision, onClose, onReload }: Props) {
+/** Edição de um texto do plano já publicado, sem nova versão. */
+export function PublishedText({ field, title, label, hint, plan, revision, onClose, onReload }: Props) {
   const toast = useToast();
   const updateNotes = useUpdatePlanNotes();
-  const [text, setText] = useState(plan.generalNotes);
+  const [text, setText] = useState(plan[field] ?? "");
   const [conflict, setConflict] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -31,10 +35,10 @@ export function PublishedNotes({ plan, revision, onClose, onReload }: Props) {
     if (updateNotes.isPending) return;
     setError(null);
     updateNotes.mutate(
-      { id: plan.id, revision, generalNotes: text },
+      { id: plan.id, revision, [field]: text },
       {
         onSuccess: () => {
-          toast("Orientações atualizadas.");
+          toast(`${title}: texto atualizado.`);
           onClose();
         },
         onError: (e) => {
@@ -48,17 +52,17 @@ export function PublishedNotes({ plan, revision, onClose, onReload }: Props) {
   return (
     <>
       <Field
-        label="Texto que o paciente vê no plano"
+        label={label}
         hint={
           <span className="flex justify-between gap-4">
-            <span>A mudança aparece para o paciente na hora, sem publicar de novo.</span>
+            <span>{hint && `${hint} `}A mudança aparece para o paciente na hora, sem publicar de novo.</span>
             <span className="shrink-0 tabular-nums">
-              {fmtNumber(text.length)}/{fmtNumber(PLAN_LIMITS.generalNotes)}
+              {fmtNumber(text.length)}/{fmtNumber(PLAN_LIMITS[field])}
             </span>
           </span>
         }
       >
-        <Textarea autoFocus rows={5} maxLength={PLAN_LIMITS.generalNotes} value={text} onChange={(e) => setText(e.target.value)} />
+        <Textarea autoFocus rows={5} maxLength={PLAN_LIMITS[field]} value={text} onChange={(e) => setText(e.target.value)} />
       </Field>
       {conflict && (
         <Alert
@@ -74,7 +78,7 @@ export function PublishedNotes({ plan, revision, onClose, onReload }: Props) {
       )}
       {error && <Alert tone="danger">{error}</Alert>}
       <div className="flex gap-2">
-        <Button variant="primary" onClick={save} disabled={conflict || updateNotes.isPending || text === plan.generalNotes}>
+        <Button variant="primary" onClick={save} disabled={conflict || updateNotes.isPending || text === (plan[field] ?? "")}>
           {updateNotes.isPending ? "Salvando…" : "Salvar"}
         </Button>
         <Button onClick={onClose}>Cancelar</Button>

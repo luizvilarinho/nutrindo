@@ -333,19 +333,180 @@ describe.skipIf(!hasDb)("plans", () => {
       await expect(stranger.plans.setEndDate({ id, revision: 3, endsOn: null })).rejects.toMatchObject({ code: "NOT_FOUND" });
     }));
 
-  it("trigger: no publicado só passam orientações e fim; no arquivado, nada", () =>
+  it("editar: uma edição por plano, com as mesmas refeições e a meta do plano; publicar substitui", () =>
+    withRollback(async (tx) => {
+      const { nutri, patient, caller } = await setup(tx);
+      const { food } = await feijao(tx);
+      const { id } = await caller.plans.create({ patientId: patient.id, source: { kind: "zero" } });
+      await caller.plans.saveDraft({ id, revision: 0, title: "Plano", content: { ...doc([{ foodId: food.id, quantity: 100, grams: 100 }]), supplements: "Creatina 3 g" } });
+      await caller.plans.setGoal({ id, revision: 1, values: GOAL });
+      await expect(caller.plans.edit({ planId: id })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      await caller.plans.publish({ id, revision: 2 });
+
+      // Uma cópia comum do mesmo plano não é confundida com a edição.
+      const copy = await caller.plans.createDraftFrom({ planId: id });
+      const edit = await caller.plans.edit({ planId: id });
+      expect(edit.resumed).toBe(false);
+      expect(edit.id).not.toBe(copy.id);
+      expect(await caller.plans.edit({ planId: id })).toEqual({ id: edit.id, resumed: true });
+
+      const opened = await caller.plans.get({ id: edit.id });
+      expect(opened.origin).toEqual({ isEdit: true, newerTexts: [] });
+      expect(opened.plan).toMatchObject({ supplements: "Creatina 3 g", goal: { kcal: 1800 }, meals: [{ id: "ml-1" }] });
+      expect((await caller.plans.get({ id: copy.id })).origin).toBeNull();
+      const before = await caller.plans.listByPatient({ patientId: patient.id });
+      expect(before.current?.id).toBe(id);
+      expect(Object.fromEntries(before.drafts.map((d) => [d.id, d.editOf]))).toEqual({ [edit.id]: id, [copy.id]: null });
+
+      await caller.plans.publish({ id: edit.id, revision: 0 });
+      const after = await caller.plans.listByPatient({ patientId: patient.id });
+      expect(after.current?.id).toBe(edit.id);
+      expect(after.history.map((h) => h.id)).toEqual([id]);
+
+      // Outro paciente: refeições com id novo e sem a suplementação. Modelo: sem a suplementação.
+      const other = await createPatient(tx, nutri.id);
+      const { id: dup } = await caller.plans.duplicateToPatient({ planId: edit.id, patientId: other.id });
+      const { plan: dupPlan } = await caller.plans.get({ id: dup });
+      expect(dupPlan.meals[0]!.id).not.toBe("ml-1");
+      expect(dupPlan).not.toHaveProperty("supplements");
+      const { id: viaDialog } = await caller.plans.create({ patientId: other.id, source: { kind: "plano", planId: edit.id } });
+      expect((await caller.plans.get({ id: viaDialog })).plan).not.toHaveProperty("supplements");
+      const { id: tpl } = await caller.templates.saveFromPlan({ planId: edit.id, name: "Base", includeGuidance: true });
+      expect(JSON.stringify(await caller.templates.get({ id: tpl }))).not.toContain("Creatina");
+    }));
+
+  it("texto mudado no publicado chega aos rascunhos copiados dele; rascunho com texto próprio só avisa", () =>
+    withRollback(async (tx) => {
+      const { nutri, patient, caller } = await setup(tx);
+      const { id } = await createPlan(tx, patient, nutri.id);
+      const { id: untouched } = await caller.plans.edit({ planId: id });
+      const { id: own } = await caller.plans.createDraftFrom({ planId: id });
+      const ownDoc = (await caller.plans.get({ id: own })).plan;
+      await caller.plans.saveDraft({ id: own, revision: 0, title: "Próximo", content: { meals: ownDoc.meals, generalNotes: "Do rascunho" } });
+      const unrelated = await caller.plans.create({ patientId: patient.id, source: { kind: "zero" } });
+
+      await caller.plans.updateNotes({ id, revision: 0, generalNotes: "Nova" });
+      await caller.plans.updateNotes({ id, revision: 1, supplements: 'Ômega 3: 1 "cápsula"' });
+      const published = await caller.plans.get({ id });
+      expect(published.plan).toMatchObject({ generalNotes: "Nova", supplements: 'Ômega 3: 1 "cápsula"' });
+
+      const a = await caller.plans.get({ id: untouched });
+      expect(a.plan).toMatchObject({ generalNotes: "Nova", supplements: 'Ômega 3: 1 "cápsula"' });
+      expect(a).toMatchObject({ revision: 2, origin: { newerTexts: [] } });
+      const b = await caller.plans.get({ id: own });
+      expect(b.plan).toMatchObject({ generalNotes: "Do rascunho", supplements: 'Ômega 3: 1 "cápsula"' });
+      expect(b.origin).toEqual({ isEdit: false, newerTexts: [{ field: "generalNotes", text: "Nova" }] });
+      expect((await caller.plans.get({ id: unrelated.id })).plan.generalNotes).toBe("");
+
+      // Igualar ao publicado encerra o aviso.
+      await caller.plans.saveDraft({ id: own, revision: b.revision, title: "Próximo", content: { meals: ownDoc.meals, generalNotes: "Nova" } });
+      const same = await caller.plans.get({ id: own });
+      expect(same.origin?.newerTexts ?? []).toEqual([]);
+      await caller.plans.saveDraft({ id: own, revision: same.revision, title: "Próximo", content: { meals: ownDoc.meals, generalNotes: "Nova!" } });
+      expect((await caller.plans.get({ id: own })).origin?.newerTexts ?? []).toEqual([]);
+
+      // Apagar a suplementação tira a chave do documento, no publicado e nas cópias.
+      await caller.plans.updateNotes({ id, revision: 2, supplements: "  " });
+      expect((await caller.plans.get({ id })).plan).not.toHaveProperty("supplements");
+      expect((await caller.plans.get({ id: untouched })).plan).not.toHaveProperty("supplements");
+
+      const bad = { code: "BAD_REQUEST" };
+      await expect(caller.plans.updateNotes({ id, revision: 3 })).rejects.toMatchObject(bad);
+      await expect(caller.plans.updateNotes({ id, revision: 3, generalNotes: "x", supplements: "y" })).rejects.toMatchObject(bad);
+      await expect(caller.plans.updateNotes({ id, revision: 3, supplements: "x".repeat(2001) })).rejects.toMatchObject(bad);
+      const events = await tx.select().from(auditEvents).where(eq(auditEvents.resourceId, id));
+      expect(JSON.stringify(events)).not.toContain("cápsula");
+    }));
+
+  it("rascunho com texto próprio: publicar sem ter visto o texto novo responde CONFLICT", () =>
+    withRollback(async (tx) => {
+      const { patient, caller } = await setup(tx);
+      const { food } = await feijao(tx);
+      const { id } = await caller.plans.create({ patientId: patient.id, source: { kind: "zero" } });
+      await caller.plans.saveDraft({ id, revision: 0, title: "Plano", content: doc([{ foodId: food.id, quantity: 100, grams: 100 }], "Tomar o ferro") });
+      await caller.plans.publish({ id, revision: 1 });
+      const edit = await caller.plans.edit({ planId: id });
+      const { plan } = await caller.plans.get({ id: edit.id });
+      await caller.plans.saveDraft({ id: edit.id, revision: 0, title: "Plano", content: { meals: plan.meals, generalNotes: "Ferro 15 mg" } });
+      let published = (await caller.plans.get({ id })).revision;
+      for (const generalNotes of ["Suspender o ferro", "Suspender o ferro e o zinco"]) {
+        const seen = (await caller.plans.get({ id: edit.id })).revision;
+        await caller.plans.updateNotes({ id, revision: published++, generalNotes });
+        await expect(caller.plans.publish({ id: edit.id, revision: seen })).rejects.toMatchObject({ code: "CONFLICT" });
+        expect((await caller.plans.get({ id: edit.id })).origin?.newerTexts).toEqual([{ field: "generalNotes", text: generalNotes }]);
+      }
+    }));
+
+  it("versão nova publicada: os outros rascunhos copiados da anterior passam a acompanhar os textos dela", () =>
+    withRollback(async (tx) => {
+      const { nutri, patient, caller } = await setup(tx);
+      const { food } = await feijao(tx);
+      const { id } = await caller.plans.create({ patientId: patient.id, source: { kind: "zero" } });
+      await caller.plans.saveDraft({ id, revision: 0, title: "Plano", content: doc([{ foodId: food.id, quantity: 100, grams: 100 }], "Ferro 15 mg") });
+      await caller.plans.publish({ id, revision: 1 });
+      const { id: copy } = await caller.plans.createDraftFrom({ planId: id });
+      const { id: own } = await caller.plans.createDraftFrom({ planId: id });
+      const meals = (await caller.plans.get({ id: own })).plan.meals;
+      await caller.plans.saveDraft({ id: own, revision: 0, title: "Próximo", content: { meals, generalNotes: "Do rascunho" } });
+      // Cópia para outro paciente não acompanha o plano de origem.
+      const other = await createPatient(tx, nutri.id);
+      const { id: dup } = await caller.plans.duplicateToPatient({ planId: id, patientId: other.id });
+      const dupBefore = (await caller.plans.get({ id: dup })).plan.generalNotes;
+
+      const edit = await caller.plans.edit({ planId: id });
+      await caller.plans.saveDraft({ id: edit.id, revision: 0, title: "Plano", content: { meals, generalNotes: "Suspender o ferro" } });
+      await caller.plans.publish({ id: edit.id, revision: 1 });
+      expect((await caller.plans.get({ id: copy })).plan.generalNotes).toBe("Suspender o ferro");
+      expect((await caller.plans.get({ id: own })).origin).toEqual({ isEdit: false, newerTexts: [{ field: "generalNotes", text: "Suspender o ferro" }] });
+
+      const { revision } = await caller.plans.get({ id: edit.id });
+      await caller.plans.updateNotes({ id: edit.id, revision, supplements: "Creatina 3 g" });
+      expect((await caller.plans.get({ id: copy })).plan.supplements).toBe("Creatina 3 g");
+      expect((await caller.plans.get({ id: own })).plan).toMatchObject({ generalNotes: "Do rascunho", supplements: "Creatina 3 g" });
+      const { plan: dupPlan } = await caller.plans.get({ id: dup });
+      expect(dupPlan.generalNotes).toBe(dupBefore);
+      expect(dupPlan).not.toHaveProperty("supplements");
+    }));
+
+  it("tirar do ar: vai para o histórico, sem apagar registros nem leitura", () =>
+    withRollback(async (tx) => {
+      const { nutri, patient, caller } = await setup(tx);
+      const { id } = await createPlan(tx, patient, nutri.id);
+      const today = todayIn(APP_TIME_ZONE, new Date());
+      await tx.insert(schema.checkIns).values({ patientId: patient.id, planId: id, mealId: "m1", mealName: "Café", date: today, status: "followed" });
+      await tx.insert(schema.planReads).values({ patientId: patient.id, planId: id });
+      const stranger = callerFor(tx, await createNutritionist(tx));
+      await expect(stranger.plans.unpublish({ id, revision: 0 })).rejects.toMatchObject({ code: "NOT_FOUND" });
+      await expect(caller.plans.unpublish({ id, revision: 5 })).rejects.toMatchObject({ code: "CONFLICT" });
+
+      await caller.plans.unpublish({ id, revision: 0 });
+      const list = await caller.plans.listByPatient({ patientId: patient.id });
+      expect(list.current).toBeNull();
+      expect(list.history).toMatchObject([{ id, status: "arquivado" }]);
+      expect(list.history[0]!.firstOpenedAt).not.toBeNull();
+      expect(await tx.select().from(schema.checkIns).where(eq(schema.checkIns.planId, id))).toHaveLength(1);
+      const events = await tx.select().from(auditEvents).where(eq(auditEvents.resourceId, id));
+      expect(events.map((e) => e.action)).toEqual(["plan.unpublished"]);
+      await expect(caller.plans.unpublish({ id, revision: 1 })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    }));
+
+  it("trigger: no publicado só passam textos e fim; no arquivado, nada", () =>
     withRollback(async (tx) => {
       const { nutri, patient } = await setup(tx);
       const content = cycle("f-1");
       const { id } = await createPlan(tx, patient, nutri.id, { content });
       const write = (values: Partial<typeof plans.$inferInsert>, planId = id) => tx.transaction((sp) => sp.update(plans).set(values).where(eq(plans.id, planId)));
       await write({ content: { ...content, generalNotes: "nova" } });
+      await write({ content: { ...content, supplements: "Creatina" } });
+      await expect(tx.transaction((sp) => sp.execute(sql`update plans set content = jsonb_set(content, '{supplements}', '5') where id = ${id}`))).rejects.toThrow();
+      await write({ content });
       await write({ endsOn: "2027-01-31" });
       await expect(write({ content: { ...content, meals: content.meals.slice(0, 1) } })).rejects.toThrow();
       await expect(write({ content: { ...content, days: content.days!.map((d) => ({ ...d, weekdays: [] })) } })).rejects.toThrow();
       await expect(write({ goal: { ...GOAL, createdAt: "x", inheritedFromGoalId: null, editedInPlan: true } })).rejects.toThrow();
       await expect(tx.transaction((sp) => sp.execute(sql`update plans set content = content - 'generalNotes' where id = ${id}`))).rejects.toThrow();
       await expect(write({ status: "archived", content: { ...content, generalNotes: "junto" } })).rejects.toThrow();
+      await expect(write({ status: "archived", content: { ...content, supplements: "junto" } })).rejects.toThrow();
       await write({ status: "archived", archivedAt: new Date() });
       await expect(write({ content: { ...content, generalNotes: "depois" } })).rejects.toThrow();
       await expect(write({ endsOn: null })).rejects.toThrow();

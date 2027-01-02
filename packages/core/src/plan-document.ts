@@ -16,6 +16,7 @@ export const PLAN_LIMITS = {
   name: 80,
   notes: 2000,
   generalNotes: 5000,
+  supplements: 2000,
   grams: 5000,
   /** Teto do rascunho: só protege o banco (o construtor bloqueia a publicação acima de 5.000 g). */
   draftAmount: 1_000_000,
@@ -84,6 +85,7 @@ function contentSchema(kind: "published" | "draft") {
       days: z.array(day).min(2).max(PLAN_LIMITS.days).optional(),
       meals: z.array(meal).max(PLAN_LIMITS.meals * PLAN_LIMITS.days),
       generalNotes: z.string().max(PLAN_LIMITS.generalNotes),
+      supplements: z.string().max(PLAN_LIMITS.supplements).optional(),
     })
     .superRefine((content, ctx) => {
       if (!hasCoherentDays(content)) {

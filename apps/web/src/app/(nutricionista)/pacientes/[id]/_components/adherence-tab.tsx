@@ -59,7 +59,8 @@ function Indicator({ title, a }: { title: string; a: Adherence }) {
         <div className="flex flex-col">
           <dt className="text-text-tertiary">Registradas</dt>
           <dd className="tabular-nums">
-            {fmtNumber(a.checkIns)} de {fmtNumber(a.expected)}
+            {fmtNumber(a.checkIns)}
+            {a.expected > 0 && ` de ${fmtNumber(a.expected)}`}
           </dd>
         </div>
         <div className="flex flex-col">
@@ -125,7 +126,8 @@ export function AdherenceTab({ patientId }: { patientId: string }) {
     ? [...overview.currentMeals]
         .sort((x, y) => x.time.localeCompare(y.time))
         .map((m) => {
-          const list = all.filter((c) => c.planId === current.id && c.mealId === m.id);
+          // A refeição mantém o id quando o plano é editado: conta também as versões anteriores.
+          const list = all.filter((c) => c.mealId === m.id);
           // Mesma conta das seguidas: em parte conta como meia.
           const followed = list.filter((c) => c.status === "segui").length + 0.5 * list.filter((c) => c.status === "parcial").length;
           return { meal: m, total: list.length, pct: list.length ? (followed / list.length) * 100 : null };
@@ -166,7 +168,7 @@ export function AdherenceTab({ patientId }: { patientId: string }) {
             title="Por refeição"
             description={
               current
-                ? `Plano vigente: ${current.title}${current.publishedAt ? ` · conta desde a publicação desta versão, em ${fmtDateShort(current.publishedAt)}` : ""}`
+                ? `Plano vigente: ${current.title} · inclui os registros de antes das edições do plano`
                 : undefined
             }
           />

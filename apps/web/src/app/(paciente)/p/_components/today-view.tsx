@@ -16,7 +16,7 @@ import { addDays, firstName, fmtDateLong, fmtDayMonth, fmtTime, toISODate } from
 import { dayForDate, mealsForDate, nextDietDate, type Plan, planEnd, resolveMeals, type CheckIn, WEEKDAY_NAMES, weekdayIndex } from "@nutrindo/core";
 import { useMarkPlanRead, usePatientArea } from "../_lib/patient-area";
 import { CheckInControl } from "./check-in-control";
-import { NoLinkState, NoPlanState, NutritionistNote, PatientPageSkeleton, PlanEstimate } from "./plan-blocks";
+import { NoLinkState, NoPlanState, NutritionistNote, PatientPageSkeleton, PlanEstimate, SupplementsCard } from "./plan-blocks";
 import { PlanEndNotice } from "./plan-end-notice";
 
 /** Antes disso (em minutos até o horário), a próxima refeição pede para registrar depois de comer. */
@@ -155,7 +155,7 @@ export function TodayView() {
     return (
       <>
         {header}
-        <NoPlanState nutritionistFirstName={nutriFirst} />
+        <NoPlanState nutritionistFirstName={nutriFirst} hadPlan={home.data.hadPlan} />
       </>
     );
   }
@@ -188,7 +188,12 @@ export function TodayView() {
       nutritionistPhone={home.data.nutritionistPhone}
     />
   );
-  const note = <NutritionistNote nutritionistName={nutritionistName} firstName={nutriFirst} text={current.generalNotes} />;
+  const note = (
+    <>
+      <SupplementsCard text={current.supplements} />
+      <NutritionistNote nutritionistName={nutritionistName} firstName={nutriFirst} text={current.generalNotes} />
+    </>
+  );
 
   if (!diet) {
     return (

@@ -1,4 +1,4 @@
-import type { DraftContent, GoalFormula, GoalValues, Plan, PlanContent, PlanGoal, PlanId } from "@nutrindo/core";
+import type { DraftContent, GoalFormula, GoalValues, Plan, PlanContent, PlanGoal, PlanId, PlanTextField } from "@nutrindo/core";
 import { sql } from "drizzle-orm";
 import {
   bigserial,
@@ -344,8 +344,12 @@ export const plans = pgTable(
     status: planStatus("status").notNull().default("draft"),
     goal: jsonb("goal").$type<PlanGoal>(),
     content: jsonb("content").$type<PlanContent>().notNull(),
-    /** Origem do rascunho. `planId` (cópia de plano) nunca vai para o paciente; o nome do paciente de origem não é gravado. */
-    basedOn: jsonb("based_on").$type<NonNullable<Plan["basedOn"]> & { planId?: string }>(),
+    /**
+     * Origem do rascunho. `planId` (cópia de plano) nunca vai para o paciente; o nome do paciente de origem não é gravado.
+     * `edit`: aberto por "Editar plano". `stale`: textos que mudaram no plano de origem depois da cópia e que o
+     * rascunho não recebeu, porque já tinha texto próprio.
+     */
+    basedOn: jsonb("based_on").$type<NonNullable<Plan["basedOn"]> & { planId?: string; edit?: true; stale?: PlanTextField[] }>(),
     /** Trava otimista do autosave. */
     revision: integer("revision").notNull().default(0),
     publishedAt: timestamp("published_at", { withTimezone: true }),

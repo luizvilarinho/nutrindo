@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes } from "react";
+import type { ComponentProps } from "react";
 import { cn, hasDisplay } from "@/lib/cn";
 
 export type ButtonVariant = "primary" | "secondary" | "ghost" | "danger" | "icon";
@@ -35,7 +35,7 @@ export function buttonClasses(variant: ButtonVariant = "secondary", size: Button
   );
 }
 
-type Props = ButtonHTMLAttributes<HTMLButtonElement> & {
+type Props = ComponentProps<"button"> & {
   variant?: ButtonVariant;
   size?: ButtonSize;
 };

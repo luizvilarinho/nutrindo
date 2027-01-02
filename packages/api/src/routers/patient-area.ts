@@ -6,21 +6,22 @@ import {
   dayStatus,
   firstPublishedAt,
   mealsForDate,
-  toISODateIn,
+  pastMealIds,
+  RETRO_DAYS,
   todayIn,
   type PatientHome,
   type PatientProfile,
   type PatientProgress,
 } from "@nutrindo/core";
 import { schema } from "@nutrindo/db";
-import { and, asc, eq, gte, isNull, lte, sql } from "drizzle-orm";
+import { and, asc, eq, gte, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import { authUsers } from "drizzle-orm/supabase";
 import { z } from "zod";
 import type { DbExecutor } from "../db";
 import { toDbCheckInStatus, toDomainCheckIn } from "../mappers/check-in";
 import { toDomainConsent } from "../mappers/consent";
 import { toDomainNutritionist } from "../mappers/nutritionist";
-import { toSharedPlan } from "../mappers/plan";
+import { toDomainPlan, toSharedPlan } from "../mappers/plan";
 import { adherenceOf, dietScheduleOf, loadPlanHeads } from "../patient-data";
 import { authedProcedure, createTRPCRouter, patientProcedure } from "../trpc";
 import { calendarGrid, weekOf } from "./follow-up";
@@ -30,14 +31,11 @@ import { calendarGrid, weekOf } from "./follow-up";
 
 const { checkIns, consents, nutritionists, patients, planReads, plans, profiles } = schema;
 
-/** Dias anteriores que ainda aceitam registro (ontem e mais dois). */
-const RETRO_DAYS = 3;
-
 const monthSchema = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/);
 
 /**
  * Plano publicado do próprio vínculo. De outro paciente, inexistente ou rascunho → NOT_FOUND;
- * arquivado (substituído por outra publicação) → BAD_REQUEST.
+ * arquivado (substituído por outra publicação ou tirado do ar) → BAD_REQUEST.
  */
 async function assertCurrentPlan(db: DbExecutor, patientId: string, planId: string) {
   const [row] = await db
@@ -46,15 +44,26 @@ async function assertCurrentPlan(db: DbExecutor, patientId: string, planId: stri
     .where(and(eq(plans.id, planId), eq(plans.patientId, patientId)))
     .limit(1);
   if (!row || row.status === "draft") throw new TRPCError({ code: "NOT_FOUND", message: "Plano não encontrado." });
-  if (row.status !== "published") throw new TRPCError({ code: "BAD_REQUEST", message: "Este plano foi substituído. Recarregue a página." });
+  if (row.status !== "published") throw new TRPCError({ code: "BAD_REQUEST", message: "Este plano não está mais no ar. Recarregue a página." });
   return row;
+}
+
+/** Plano vigente e as versões que estiveram no ar nos dias que ainda aceitam registro. */
+async function recentVersions(db: DbExecutor, patientId: string, now: Date) {
+  // Um dia de folga: o instante do banco é comparado em UTC, e o dia conta em São Paulo.
+  const since = new Date(now.getTime() - (RETRO_DAYS + 2) * 86_400_000);
+  const rows = await db
+    .select()
+    .from(plans)
+    .where(and(eq(plans.patientId, patientId), isNotNull(plans.publishedAt), or(eq(plans.status, "published"), gte(plans.archivedAt, since))));
+  return rows.map((r) => toDomainPlan(r, null));
 }
 
 export const patientAreaRouter = createTRPCRouter({
   /** Plano vigente (versão publicada, congelada) e check-ins de hoje. Sem vínculo ou bloqueado: só o estado. */
   home: authedProcedure.query(async ({ ctx }): Promise<PatientHome> => {
     const links = ctx.viewer.patientLinks;
-    const empty = { patientName: ctx.viewer.profile?.fullName ?? "", nutritionistName: "", nutritionistPhone: null, hideNumbers: false, plan: null, checkInsToday: [] };
+    const empty = { patientName: ctx.viewer.profile?.fullName ?? "", nutritionistName: "", nutritionistPhone: null, hideNumbers: false, plan: null, hadPlan: false, checkInsToday: [] };
     if (links.length === 0) return { state: "sem-vinculo", ...empty };
     const link = links.find(canEnterPatientArea);
     if (!link) {
@@ -87,6 +96,9 @@ export const patientAreaRouter = createTRPCRouter({
         .where(and(eq(checkIns.patientId, link.patientId), eq(checkIns.date, today)))
         .orderBy(asc(checkIns.createdAt)),
     ]);
+    const [previous] = current
+      ? []
+      : await ctx.db.select({ id: plans.id }).from(plans).where(and(eq(plans.patientId, link.patientId), eq(plans.status, "archived"))).limit(1);
     return {
       state: "ok",
       patientName: patient!.name,
@@ -94,6 +106,7 @@ export const patientAreaRouter = createTRPCRouter({
       nutritionistPhone: patient!.nutritionistPhone,
       hideNumbers: patient!.hideNumbers ?? !patient!.showNumbersByDefault,
       plan: current ? toSharedPlan(current.plan, current.firstOpenedAt) : null,
+      hadPlan: Boolean(previous),
       checkInsToday: todayRows.map(toDomainCheckIn),
     };
   }),
@@ -108,7 +121,8 @@ export const patientAreaRouter = createTRPCRouter({
   checkIn: createTRPCRouter({
     /**
      * Registro de uma refeição do plano vigente: hoje ou, sem `date`, até `RETRO_DAYS` dias atrás
-     * (nunca antes da publicação). Um por dia e refeição: registrar de novo troca o status.
+     * (antes da publicação, só das refeições que já estavam no plano daquele dia). Um por dia e refeição:
+     * registrar de novo troca o status.
      */
     upsert: patientProcedure
       .input(
@@ -127,11 +141,13 @@ export const patientAreaRouter = createTRPCRouter({
         const now = new Date();
         const today = todayIn(APP_TIME_ZONE, now);
         const date = input.date ?? today;
-        const publishedOn = plan.publishedAt ? toISODateIn(plan.publishedAt, APP_TIME_ZONE) : today;
-        if (date > today || date < addDays(today, -RETRO_DAYS) || date < publishedOn) {
+        const planned = mealsForDate(plan.content, date).some((m) => m.id === meal.id);
+        const inRange = date <= today && date >= addDays(today, -RETRO_DAYS);
+        const isOpen = async () => date === today || pastMealIds(await recentVersions(ctx.db, ctx.patientId, now), date, APP_TIME_ZONE).includes(meal.id);
+        if (!inRange || (planned && !(await isOpen()))) {
           throw new TRPCError({ code: "BAD_REQUEST", message: "Este dia não aceita mais registro." });
         }
-        if (!mealsForDate(plan.content, date).some((m) => m.id === meal.id)) {
+        if (!planned) {
           throw new TRPCError({ code: "BAD_REQUEST", message: "Esta refeição não é deste dia. Recarregue a página." });
         }
 
@@ -172,14 +188,15 @@ export const patientAreaRouter = createTRPCRouter({
     const from = [grid[0]!, week[0]!, since30].sort()[0]!;
     const to = [grid[grid.length - 1]!, week[6]!].sort()[1]!;
 
-    const [heads, rows, [any]] = await Promise.all([
-      loadPlanHeads(ctx.db, [ctx.patientId]),
+    const [heads, rows, [any], versions] = await Promise.all([
+      loadPlanHeads(ctx.db, [ctx.patientId], true),
       ctx.db
         .select()
         .from(checkIns)
         .where(and(eq(checkIns.patientId, ctx.patientId), gte(checkIns.date, from), lte(checkIns.date, to)))
         .orderBy(asc(checkIns.date), asc(checkIns.createdAt)),
       ctx.db.select({ id: checkIns.id }).from(checkIns).where(eq(checkIns.patientId, ctx.patientId)).limit(1),
+      recentVersions(ctx.db, ctx.patientId, now),
     ]);
     const plansOfPatient = heads.get(ctx.patientId) ?? [];
     const list = rows.map(toDomainCheckIn);
@@ -195,6 +212,7 @@ export const patientAreaRouter = createTRPCRouter({
       week: week.map(day),
       checkIns: list.filter((c) => inRange(c.date, grid) || inRange(c.date, week)),
       hasCheckIns: Boolean(any),
+      openDays: Array.from({ length: RETRO_DAYS }, (_, i) => addDays(today, -(i + 1))).map((date) => ({ date, mealIds: pastMealIds(versions, date, APP_TIME_ZONE) })),
     };
   }),
 

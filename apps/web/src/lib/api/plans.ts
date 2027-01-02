@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { contentOf } from "@nutrindo/core";
+import { withContent } from "@nutrindo/core";
 import { useTRPC } from "@/trpc/client";
 
 /** Vigente, rascunhos e histórico do paciente, com energia e situação da meta. */
@@ -72,7 +72,21 @@ export function usePublishPlan() {
   return useMutation(trpc.plans.publish.mutationOptions({ onSuccess }));
 }
 
-/** Orientações gerais do plano publicado, sem nova versão. */
+/** Abre a edição do plano publicado (ou retoma a que já estiver aberta). */
+export function useEditPlan() {
+  const trpc = useTRPC();
+  const onSuccess = useInvalidatePlans();
+  return useMutation(trpc.plans.edit.mutationOptions({ onSuccess }));
+}
+
+/** Tira o plano do ar: o paciente deixa de ver, e ele vai para o histórico. */
+export function useUnpublishPlan() {
+  const trpc = useTRPC();
+  const onSuccess = useInvalidatePlans();
+  return useMutation(trpc.plans.unpublish.mutationOptions({ onSuccess }));
+}
+
+/** Orientações gerais ou suplementação do plano publicado, sem nova versão. */
 export function useUpdatePlanNotes() {
   const trpc = useTRPC();
   const onSuccess = useInvalidatePlans();
@@ -107,14 +121,11 @@ export function useSaveDraft() {
       onSuccess: (saved, input) => {
         queryClient.setQueryData(trpc.plans.get.queryKey({ id: input.id }), (old) => {
           if (!old) return old;
-          // As dietas vêm só do que foi gravado: o plano pode ter voltado a ter uma só.
-          const { days: _days, ...plan } = old.plan;
-          void _days;
           return {
+            ...old,
             revision: saved.revision,
             plan: {
-              ...plan,
-              ...contentOf(input.content),
+              ...withContent(old.plan, input.content),
               title: input.title.trim() || "Novo plano",
               updatedAt: saved.updatedAt.toISOString(),
             },

@@ -1,6 +1,6 @@
 "use client";
 
-import { contentOf, hasCoherentDays, type Plan } from "@nutrindo/core";
+import { contentOf, hasCoherentDays, type Plan, type PlanTextField, withContent } from "@nutrindo/core";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { errorCode, errorMessage, isConflict, isUnauthorized } from "@/lib/api/errors";
 import { useSaveDraft } from "@/lib/api/plans";
@@ -24,7 +24,12 @@ export type SaveState =
   /** Sessão expirou: o rascunho fica guardado na aba até entrar de novo. */
   | "sessao";
 
-export type ServerDraft = { plan: Plan; revision: number };
+export type ServerDraft = {
+  plan: Plan;
+  revision: number;
+  /** Ligação do rascunho com o plano publicado de onde veio; null se ele não está mais no ar. */
+  origin: { isEdit: boolean; newerTexts: { field: PlanTextField; text: string }[] } | null;
+};
 
 const DEBOUNCE_MS = 800;
 const RETRY_MS = 5000;
@@ -60,9 +65,7 @@ function restore(server: ServerDraft): Plan | null {
     writeStored(server.plan.id, null);
     return null;
   }
-  const { days: _days, ...plan } = server.plan;
-  void _days;
-  return { ...plan, title: stored.title, ...contentOf(stored.content) };
+  return { ...withContent(server.plan, stored.content), title: stored.title };
 }
 
 export function useDraft(server: ServerDraft) {

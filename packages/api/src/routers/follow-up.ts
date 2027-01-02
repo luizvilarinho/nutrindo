@@ -79,7 +79,7 @@ export const followUpRouter = createTRPCRouter({
       const now = new Date();
       const grid = calendarGrid(input.month);
       const [plans, rows] = await Promise.all([
-        loadPlanHeads(ctx.db, [input.patientId]),
+        loadPlanHeads(ctx.db, [input.patientId], true),
         ctx.db
           .select({ date: checkIns.date, status: checkIns.status })
           .from(checkIns)

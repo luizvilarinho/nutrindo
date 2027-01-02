@@ -20,11 +20,12 @@ import { Menu } from "@/components/ui/menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/components/ui/toast";
 import { usePatient, usePatientList } from "@/lib/api/patients";
-import { useCreateDraftFrom, useDeleteDraft, useDuplicatePlan, usePlanList } from "@/lib/api/plans";
+import { errorMessage } from "@/lib/api/errors";
+import { useCreateDraftFrom, useDeleteDraft, useDuplicatePlan, useEditPlan, usePlanList, useUnpublishPlan } from "@/lib/api/plans";
 import { useViewer } from "@/lib/api/viewer";
 import { cn } from "@/lib/cn";
 import { matchesText, type PlanListItem } from "@nutrindo/core";
-import { fmtDateFull, fmtDateShort, fmtKcal, fmtTime, planKcalText, toISODate } from "@/lib/format";
+import { firstName, fmtDateFull, fmtDateShort, fmtKcal, fmtTime, planKcalText, toISODate } from "@/lib/format";
 import { planShareText, whatsappUrl } from "@/lib/whatsapp";
 import { currentGoal } from "../_lib/patient";
 
@@ -77,11 +78,14 @@ export function PlansTab({ patientId }: { patientId: string }) {
   const viewer = useViewer();
   const createDraftFrom = useCreateDraftFrom();
   const removeDraft = useDeleteDraft();
+  const editPlan = useEditPlan();
+  const unpublish = useUnpublishPlan();
   const [newPlanOpen, setNewPlanOpen] = useState(false);
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [duplicateId, setDuplicateId] = useState<string | null>(null);
   const [goalChoiceId, setGoalChoiceId] = useState<string | null>(null);
   const [endOpen, setEndOpen] = useState(false);
+  const [unpublishOpen, setUnpublishOpen] = useState(false);
   const [showAllHistory, setShowAllHistory] = useState(false);
 
   // O layout do paciente já trata "não encontrado" e falha ao carregar o paciente.
@@ -106,6 +110,18 @@ export function PlansTab({ patientId }: { patientId: string }) {
     createDraftFrom.mutate(
       { planId, goal: choice },
       { onSuccess: ({ id }) => router.push(`/planos/${id}`), onError: () => toast(SAVE_ERROR, "info") },
+    );
+  }
+
+  const openEdit = current ? (drafts.find((d) => d.editOf === current.id) ?? null) : null;
+
+  const discardsEdit = toDelete !== null && toDelete.id === openEdit?.id;
+
+  function startEdit() {
+    if (!current || editPlan.isPending) return;
+    editPlan.mutate(
+      { planId: current.id },
+      { onSuccess: ({ id }) => router.push(`/planos/${id}`), onError: (e) => toast(errorMessage(e, SAVE_ERROR), "info") },
     );
   }
 
@@ -180,6 +196,11 @@ export function PlansTab({ patientId }: { patientId: string }) {
               </div>
             </div>
             <div className="flex shrink-0 flex-wrap items-center gap-2">
+              {patient.active && (
+                <Button variant="primary" onClick={startEdit} disabled={editPlan.isPending}>
+                  {openEdit ? "Continuar edição" : "Editar plano"}
+                </Button>
+              )}
               <Link href={`/planos/${current.id}`} className={buttonClasses("secondary")}>
                 Abrir
               </Link>
@@ -201,11 +222,13 @@ export function PlansTab({ patientId }: { patientId: string }) {
               <Menu
                 label={`Mais ações de ${current.title}`}
                 variant="secondary"
+                className="ml-auto sm:ml-0"
                 items={[
                   // Paciente inativo não ganha rascunho novo (como o "Novo plano", que some nesse caso).
-                  ...(patient.active ? [{ label: "Novo rascunho a partir deste", onSelect: () => draftFrom(current) }] : []),
+                  ...(patient.active ? [{ label: "Criar outro plano a partir deste", onSelect: () => draftFrom(current) }] : []),
                   { label: "Alterar fim do plano", onSelect: () => setEndOpen(true) },
                   { label: "Duplicar para outro paciente", onSelect: () => setDuplicateId(current.id) },
+                  { label: "Tirar do ar", tone: "danger", onSelect: () => setUnpublishOpen(true) },
                 ]}
               />
             </div>
@@ -233,12 +256,16 @@ export function PlansTab({ patientId }: { patientId: string }) {
                   title={d.title}
                   meta={`Editado em ${fmtDateShort(d.updatedAt)}, ${fmtTime(d.updatedAt)} · ${kcalLine(d)}`}
                   badges={
-                    goalStatus === "desatualizada" ? (
+                    current && d.editOf === current.id ? (
+                      <Badge tone="info">Edição do plano vigente</Badge>
+                    ) : goalStatus === "desatualizada" ? (
                       <Badge tone="warning">Usa uma meta anterior</Badge>
                     ) : goalStatus === "sem-meta" && goal ? (
                       <Badge tone="warning">Sem meta</Badge>
                     ) : goalStatus === "propria" ? (
                       <Badge tone="neutral">Meta própria do plano</Badge>
+                    ) : d.basedOn?.kind === "plano" ? (
+                      <Badge tone="neutral">Cópia de um plano</Badge>
                     ) : undefined
                   }
                   actions={
@@ -247,7 +274,7 @@ export function PlansTab({ patientId }: { patientId: string }) {
                         Abrir
                       </Link>
                       <Button variant="danger" size="sm" onClick={() => setDeleteId(d.id)}>
-                        Excluir
+                        {current && d.editOf === current.id ? "Descartar" : "Excluir"}
                       </Button>
                     </>
                   }
@@ -259,7 +286,7 @@ export function PlansTab({ patientId }: { patientId: string }) {
       </Card>
 
       <Card padding="flush" aria-labelledby="historico-planos">
-        <CardHeader inset id="historico-planos" title="Histórico de versões" description="Versões publicadas que foram substituídas." />
+        <CardHeader inset id="historico-planos" title="Histórico de versões" description="Versões que o paciente não vê mais." />
         {history.length === 0 ? (
           <p className="border-t border-border px-4 py-6 type-body-sm text-text-secondary sm:px-6">Nenhuma versão anterior.</p>
         ) : (
@@ -268,7 +295,7 @@ export function PlansTab({ patientId }: { patientId: string }) {
               <Row
                 key={h.id}
                 title={h.title}
-                meta={`Publicado em ${fmtDateFull(h.publishedAt ?? h.updatedAt)}${h.archivedAt ? ` · substituído em ${fmtDateFull(h.archivedAt)}` : ""}`}
+                meta={`Publicado em ${fmtDateFull(h.publishedAt ?? h.updatedAt)}${h.archivedAt ? ` · encerrado em ${fmtDateFull(h.archivedAt)}` : ""}`}
                 badges={<ReadBadge plan={h} />}
                 actions={
                   <>
@@ -282,7 +309,7 @@ export function PlansTab({ patientId }: { patientId: string }) {
                     </span>
                     {patient.active && (
                       <Button variant="ghost" size="sm" onClick={() => draftFrom(h)}>
-                        Duplicar como rascunho
+                        Editar e republicar
                       </Button>
                     )}
                   </>
@@ -304,12 +331,39 @@ export function PlansTab({ patientId }: { patientId: string }) {
       <ConfirmDialog
         open={toDelete !== null}
         onClose={() => setDeleteId(null)}
-        title="Excluir rascunho?"
-        description={toDelete ? `"${toDelete.title}" será excluído. Isso não pode ser desfeito.` : undefined}
-        confirmLabel="Excluir rascunho"
+        title={discardsEdit ? "Descartar a edição?" : "Excluir rascunho?"}
+        description={
+          discardsEdit
+            ? `As mudanças que você ainda não publicou serão apagadas. O plano que ${firstName(patient.name)} vê continua no ar.`
+            : toDelete
+              ? `"${toDelete.title}" será excluído. Isso não pode ser desfeito.`
+              : undefined
+        }
+        confirmLabel={discardsEdit ? "Descartar edição" : "Excluir rascunho"}
         tone="danger"
         onConfirm={() => {
           if (toDelete) removeDraft.mutate({ id: toDelete.id }, { onError: () => toast(SAVE_ERROR, "info") });
+        }}
+      />
+      <ConfirmDialog
+        open={unpublishOpen && current !== null}
+        onClose={() => setUnpublishOpen(false)}
+        title="Tirar o plano do ar?"
+        description={`${firstName(patient.name)} deixa de ver o plano na hora. O plano vai para o histórico, e os registros das refeições continuam guardados. Para voltar atrás, use "Editar e republicar" no histórico.${openEdit ? " A edição que você começou continua em Rascunhos." : ""}`}
+        confirmLabel="Tirar do ar"
+        tone="danger"
+        onConfirm={() => {
+          if (!current) return;
+          unpublish.mutate(
+            { id: current.id, revision: current.revision },
+            {
+              onSuccess: () => toast("Plano tirado do ar."),
+              onError: (e) => {
+                toast(errorMessage(e, SAVE_ERROR), "info");
+                void list.refetch();
+              },
+            },
+          );
         }}
       />
       <DuplicateDialog planId={duplicateId} sourcePatientId={patient.id} onClose={() => setDuplicateId(null)} />
@@ -366,7 +420,7 @@ function DuplicateDialogOpen({ planId, sourcePatientId, onClose }: { planId: str
       open
       onClose={close}
       title="Duplicar para outro paciente"
-      description="O plano entra como rascunho do paciente escolhido, com a meta dele. Revise as orientações antes de publicar."
+      description="O plano entra como rascunho do paciente escolhido, com a meta dele e sem a suplementação. Revise as orientações antes de publicar."
       placement="bottom"
       footer={
         <>
