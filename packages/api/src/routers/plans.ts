@@ -36,7 +36,7 @@ import type { DbExecutor } from "../db";
 import { contentFoodIds, foodsMap } from "../food-data";
 import { toDomainGoal } from "../mappers/goal";
 import { toDomainPlan, toSharedPlan } from "../mappers/plan";
-import { assertOwnPatient, assertOwnPlan, assertOwnTemplate } from "../ownership";
+import { assertOwnPatient, assertOwnPlan, assertVisibleTemplate } from "../ownership";
 import { createTRPCRouter, nutritionistProcedure } from "../trpc";
 
 // Planos: rascunho editado pelo construtor (autosave com revisão), publicação imutável e histórico.
@@ -243,7 +243,7 @@ function draftContent(content: unknown) {
 }
 
 /**
- * Novo rascunho (mesma semântica do mock): em branco ("Novo plano"), de modelo (título do modelo)
+ * Novo rascunho (mesma semântica do mock): em branco ("Novo plano"), de modelo (título do modelo próprio)
  * ou cópia de outro plano da mesma nutricionista, sem os valores congelados. A meta é a cópia
  * da meta atual do paciente de destino.
  */
@@ -258,9 +258,10 @@ async function createDraft(
   let basedOn: PlanRow["basedOn"] = null;
   let samePatient = false;
   if (input.source.kind === "modelo") {
-    const tpl = await assertOwnTemplate(db, nutritionistId, input.source.templateId);
+    const tpl = await assertVisibleTemplate(db, nutritionistId, input.source.templateId);
     content = contentOf(tpl.content);
-    title = tpl.name;
+    // O paciente lê o título: o nome do modelo pronto é escrito para a nutricionista.
+    if (tpl.nutritionistId) title = tpl.name;
     basedOn = { kind: "modelo", name: tpl.name };
   } else if (input.source.kind === "plano") {
     const src = await assertOwnPlan(db, nutritionistId, input.source.planId);
@@ -504,7 +505,7 @@ export const plansRouter = createTRPCRouter({
   /** Soma as refeições do modelo ao fim do rascunho, na dieta escolhida (não substitui as existentes). */
   applyMealTemplate: nutritionistProcedure.input(z.object({ ...revisionInput, templateId: z.uuid(), dayId: z.string().max(64).optional() })).mutation(async ({ ctx, input }) => {
     const plan = await assertDraft(ctx.db, ctx.nutritionistId, input.id, input.revision);
-    const tpl = await assertOwnTemplate(ctx.db, ctx.nutritionistId, input.templateId);
+    const tpl = await assertVisibleTemplate(ctx.db, ctx.nutritionistId, input.templateId);
     const day = plan.content.days?.find((d) => d.id === input.dayId);
     if (plan.content.days && !day) badRequest("Escolha em qual dieta a refeição entra.");
     const content = draftContent(contentOf(insertMeals(toDomainPlan(plan, null), tpl.content.meals, day?.id ?? null).plan));

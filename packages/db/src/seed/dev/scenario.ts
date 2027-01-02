@@ -41,7 +41,7 @@ export function generateDevScenario({ now, tacoFoods, uuid, token }: ScenarioInp
   const mainTemplates = buildTemplates(b, ids, (d) => clock.at(d, "15:00"));
   const secondTemplate: Template = {
     id: ids.uuid(),
-    kind: "refeicao",
+    kind: "refeicao", builtIn: false,
     name: "Café simples",
     description: "Para dias corridos",
     meals: [b.meal("Café da manhã", "07:30", [[53, 1], [461, 1], [222, 1]])],

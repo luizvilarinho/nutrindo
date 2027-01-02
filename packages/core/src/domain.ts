@@ -246,6 +246,8 @@ export type PlanTextField = "generalNotes" | "supplements";
 export type Template = {
   id: string;
   kind: "plano" | "refeicao";
+  /** Modelo pronto do Nutrindo: todos usam, ninguém edita nem exclui. */
+  builtIn: boolean;
   name: string;
   description: string;
   days?: DietDay[];

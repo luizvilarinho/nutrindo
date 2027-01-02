@@ -545,7 +545,7 @@ describe.skipIf(!hasDb)("plans", () => {
       await expect(callerA.templates.updateDescription({ id: tplB, description: "x" })).rejects.toMatchObject(notFound);
       await expect(callerA.templates.delete({ id: tplB })).rejects.toMatchObject(notFound);
       await expect(callerA.templates.saveFromPlan({ planId: planB, name: "x", includeGuidance: true })).rejects.toMatchObject(notFound);
-      expect(await callerA.templates.list({})).toEqual([]);
+      expect((await callerA.templates.list({})).filter((t) => !t.builtIn)).toEqual([]);
 
       await expect(callerFor(tx, null).plans.get({ id: planA })).rejects.toMatchObject({ code: "UNAUTHORIZED" });
     }));

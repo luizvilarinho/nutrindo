@@ -51,11 +51,22 @@ export async function assertOwnPlan(tx: DbExecutor, nutritionistId: string, plan
   return row ?? notFound("Plano não encontrado.");
 }
 
+/** Modelo próprio (para renomear, descrever ou excluir). */
 export async function assertOwnTemplate(tx: DbExecutor, nutritionistId: string, templateId: string) {
   const [row] = await tx
     .select()
     .from(templates)
     .where(and(eq(templates.id, templateId), eq(templates.nutritionistId, nutritionistId)))
+    .limit(1);
+  return row ?? notFound("Modelo não encontrado.");
+}
+
+/** Modelo que o nutricionista pode usar: próprio ou pronto do Nutrindo (sem dono). */
+export async function assertVisibleTemplate(tx: DbExecutor, nutritionistId: string, templateId: string) {
+  const [row] = await tx
+    .select()
+    .from(templates)
+    .where(and(eq(templates.id, templateId), or(eq(templates.nutritionistId, nutritionistId), isNull(templates.nutritionistId))))
     .limit(1);
   return row ?? notFound("Modelo não encontrado.");
 }

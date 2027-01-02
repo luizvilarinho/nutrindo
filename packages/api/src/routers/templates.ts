@@ -1,13 +1,14 @@
 import { TRPCError } from "@trpc/server";
 import { cloneMeals, contentOf, templateContentSchema } from "@nutrindo/core";
 import { schema } from "@nutrindo/db";
-import { and, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { toDomainTemplate } from "../mappers/template";
-import { assertOwnPlan, assertOwnTemplate } from "../ownership";
+import { assertOwnPlan, assertOwnTemplate, assertVisibleTemplate } from "../ownership";
 import { createTRPCRouter, nutritionistProcedure } from "../trpc";
 
 // Modelos de plano inteiro e de refeição. Sem dados de paciente: só o documento, nome e descrição.
+// Os prontos do Nutrindo (sem dono) entram na lista e podem ser usados; só os próprios mudam.
 
 const { templates } = schema;
 
@@ -25,18 +26,27 @@ const saveOptions = {
 };
 
 export const templatesRouter = createTRPCRouter({
-  /** Modelos do nutricionista (de um tipo ou todos), mais recentes primeiro. */
+  /** Modelos do nutricionista (de um tipo ou todos), mais recentes primeiro, e depois os prontos do Nutrindo, por nome. */
   list: nutritionistProcedure.input(z.object({ kind: z.enum(["plano", "refeicao"]).optional() })).query(async ({ ctx, input }) => {
     const rows = await ctx.db
       .select()
       .from(templates)
-      .where(and(eq(templates.nutritionistId, ctx.nutritionistId), input.kind ? eq(templates.kind, KIND[input.kind]) : undefined))
-      .orderBy(desc(templates.createdAt));
+      .where(
+        and(
+          or(eq(templates.nutritionistId, ctx.nutritionistId), isNull(templates.nutritionistId)),
+          input.kind ? eq(templates.kind, KIND[input.kind]) : undefined,
+        ),
+      )
+      .orderBy(
+        sql`${templates.nutritionistId} is null`,
+        desc(sql`case when ${templates.nutritionistId} is not null then ${templates.createdAt} end`),
+        asc(templates.name),
+      );
     return rows.map(toDomainTemplate);
   }),
 
   get: nutritionistProcedure.input(z.object({ id: z.uuid() })).query(async ({ ctx, input }) =>
-    toDomainTemplate(await assertOwnTemplate(ctx.db, ctx.nutritionistId, input.id)),
+    toDomainTemplate(await assertVisibleTemplate(ctx.db, ctx.nutritionistId, input.id)),
   ),
 
   /** Modelo de plano a partir do rascunho ou de uma versão (sem os valores congelados). */

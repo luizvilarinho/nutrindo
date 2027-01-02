@@ -38,7 +38,7 @@ Requer Node 22+, pnpm e Docker em execução.
    NEXT_PUBLIC_AUTH_GOOGLE_ENABLED=false
    ```
    O que cada variável faz está em `apps/web/.env.example`. `SUPABASE_SECRET_KEY` é privilegiada: só os scripts locais a leem, nunca vai para a Vercel nem ganha o prefixo `NEXT_PUBLIC_`.
-4. `pnpm db:migrate` cria as tabelas, `pnpm db:seed` importa a TACO (597 alimentos) com os nomes amigáveis e as medidas caseiras de referência, e `pnpm db:seed:dev` cria as contas e o cenário de teste (veja "Contas de teste").
+4. `pnpm db:migrate` cria as tabelas, `pnpm db:seed` importa a TACO (597 alimentos) com os nomes amigáveis e as medidas caseiras de referência, `pnpm db:seed:templates` grava os modelos prontos do Nutrindo e `pnpm db:seed:dev` cria as contas e o cenário de teste (veja "Contas de teste").
 5. `pnpm build` e depois `pnpm --filter @nutrindo/web start -p 3200`; abra http://127.0.0.1:3200
 
 Use sempre `127.0.0.1` (não `localhost`): o `site_url` do Auth local usa esse host e o cookie da sessão não acompanha a troca de host.
@@ -84,6 +84,8 @@ O schema do banco é gerenciado pelo Drizzle (`packages/db/drizzle`), não pela 
 ### Produção
 
 Crie um projeto no Supabase (região South America / São Paulo), preencha as variáveis com os dados dele (veja `apps/web/.env.example`) e rode `pnpm db:migrate` e `pnpm db:seed` apontando para ele.
+
+**Modelos prontos:** `pnpm db:seed:templates` grava os modelos de `packages/db/src/seed/default-templates.ts`, visíveis a todas as contas. Rode em produção só depois da revisão de um nutricionista, e sempre depois da migration `0016_default_templates`, do deploy e do `pnpm db:seed` (que cadastra as medidas usadas neles). Rodar de novo atualiza os modelos; planos já criados não mudam.
 
 ### Login com Google
 

@@ -4,7 +4,7 @@ import type { Template } from "@nutrindo/core";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTRPC } from "@/trpc/client";
 
-/** Modelos do nutricionista (de um tipo ou todos), mais recentes primeiro. */
+/** Modelos do nutricionista (de um tipo ou todos), mais recentes primeiro, e depois os prontos do Nutrindo. */
 export function useTemplates(kind?: Template["kind"], enabled = true) {
   const trpc = useTRPC();
   return useQuery(trpc.templates.list.queryOptions({ kind }, { enabled }));

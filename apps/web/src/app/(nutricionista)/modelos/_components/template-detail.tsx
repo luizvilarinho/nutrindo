@@ -3,6 +3,7 @@
 import { ChevronRight, Repeat, TriangleAlert } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
+import { BuiltInBadge } from "@/components/domain/built-in-badge";
 import { MacroLabel } from "@/components/domain/macro-label";
 import { NotFoundState } from "@/components/domain/not-found-state";
 import { PageContainer } from "@/components/page-container";
@@ -286,13 +287,17 @@ export function TemplateDetail({ templateId }: { templateId: string }) {
         badges={
           <>
             <Badge tone={template.kind === "plano" ? "info" : "peach"}>{TEMPLATE_KIND_LABELS[template.kind]}</Badge>
-            <span className="type-body-sm text-text-secondary">
-              Criado em <span className="tabular-nums">{fmtDateFull(template.createdAt)}</span>
-            </span>
+            {template.builtIn ? (
+              <BuiltInBadge />
+            ) : (
+              <span className="type-body-sm text-text-secondary">
+                Criado em <span className="tabular-nums">{fmtDateFull(template.createdAt)}</span>
+              </span>
+            )}
           </>
         }
         subtitle={
-          template.description ? (
+          template.description || template.builtIn ? (
             template.description
           ) : (
             <Button variant="ghost" size="sm" className="-ml-2" onClick={() => open("descricao")}>
@@ -302,14 +307,16 @@ export function TemplateDetail({ templateId }: { templateId: string }) {
         }
         actions={
           <>
-            <Menu
-              label="Mais ações do modelo"
-              items={[
-                { label: "Renomear", onSelect: () => open("renomear") },
-                { label: "Editar descrição", onSelect: () => open("descricao") },
-                { label: "Excluir", tone: "danger", onSelect: () => open("excluir") },
-              ]}
-            />
+            {!template.builtIn && (
+              <Menu
+                label="Mais ações do modelo"
+                items={[
+                  { label: "Renomear", onSelect: () => open("renomear") },
+                  { label: "Editar descrição", onSelect: () => open("descricao") },
+                  { label: "Excluir", tone: "danger", onSelect: () => open("excluir") },
+                ]}
+              />
+            )}
             <Button variant="primary" onClick={() => open("usar")}>
               Usar modelo
             </Button>
@@ -343,7 +350,9 @@ export function TemplateDetail({ templateId }: { templateId: string }) {
         </Card>
       )}
 
-      <p className="type-body-sm text-text-tertiary">Usar este modelo cria uma cópia. Alterar a cópia não altera o modelo.</p>
+      <p className="type-body-sm text-text-tertiary">Usar este modelo cria uma cópia. Alterar a cópia não altera o modelo.
+        {template.builtIn && " É um ponto de partida: ajuste ao paciente e, se quiser guardar a sua versão, salve o plano como modelo."}
+      </p>
 
       <TemplateDialogs
         action={action}

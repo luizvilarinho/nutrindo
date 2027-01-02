@@ -4,6 +4,7 @@ import { ChevronRight, TriangleAlert } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
+import { BuiltInBadge } from "@/components/domain/built-in-badge";
 import { MacroLabel } from "@/components/domain/macro-label";
 import { PageContainer } from "@/components/page-container";
 import { PageHeader } from "@/components/page-header";
@@ -24,13 +25,14 @@ import { fmtDateFull, fmtKcalRange, fmtNumber, plural } from "@/lib/format";
 import { summarizeTemplate, type TemplateSummary } from "../_lib/template-summary";
 import { TemplateDialogs, type TemplateAction } from "./template-dialogs";
 
+type OriginKey = "todos" | "meus" | "nutrindo";
 type SortKey = "recentes" | "nome" | "menos-kcal" | "mais-kcal";
 
 const PAGE = 20;
 
 function sortSummaries(list: TemplateSummary[], sort: SortKey): TemplateSummary[] {
   const out = [...list];
-  if (sort === "recentes") out.sort((a, b) => b.template.createdAt.localeCompare(a.template.createdAt));
+  // "recentes" é a ordem da API: os próprios, do mais novo ao mais antigo, e depois os do Nutrindo.
   if (sort === "nome") out.sort((a, b) => a.template.name.localeCompare(b.template.name, "pt-BR"));
   if (sort === "menos-kcal") out.sort((a, b) => a.kcal - b.kcal);
   if (sort === "mais-kcal") out.sort((a, b) => b.kcal - a.kcal);
@@ -65,6 +67,7 @@ export function TemplatesLibrary() {
   const router = useRouter();
   const [kind, setKind] = useState<Template["kind"]>("plano");
   const [query, setQuery] = useState("");
+  const [origin, setOrigin] = useState<OriginKey>("todos");
   const [sort, setSort] = useState<SortKey>("recentes");
   const [visible, setVisible] = useState(PAGE);
   const [action, setAction] = useState<TemplateAction | null>(null);
@@ -74,21 +77,27 @@ export function TemplatesLibrary() {
   const foods = useFoodsMap(useMemo(() => (templates ?? []).flatMap((t) => mealFoodIds(t.meals)), [templates]));
   const summaries = useMemo(() => (templates ?? []).map((t) => summarizeTemplate(foods.map, t)), [templates, foods.map]);
   const drafts = useDrafts(templates?.length === 0);
-  const ofKind = summaries.filter((s) => s.template.kind === kind);
+  const ofOrigin = summaries.filter((s) => origin === "todos" || s.template.builtIn === (origin === "nutrindo"));
+  const ofKind = ofOrigin.filter((s) => s.template.kind === kind);
   const terms = normalize(query).split(" ").filter(Boolean);
   const filtered = sortSummaries(
     ofKind.filter((s) => terms.every((t) => s.searchText.includes(t))),
     sort,
   );
   const shown = filtered.slice(0, visible);
-  const plansCount = summaries.filter((s) => s.template.kind === "plano").length;
-  const mealsCount = summaries.length - plansCount;
+  const plansCount = ofOrigin.filter((s) => s.template.kind === "plano").length;
+  const mealsCount = ofOrigin.length - plansCount;
+  const hasBuiltIn = summaries.some((s) => s.template.builtIn);
 
-  const menuItems = (id: string) => [
-    { label: "Renomear", onSelect: () => setAction({ kind: "renomear", templateId: id }) },
-    { label: "Editar descrição", onSelect: () => setAction({ kind: "descricao", templateId: id }) },
-    { label: "Excluir", tone: "danger" as const, onSelect: () => setAction({ kind: "excluir", templateId: id }) },
-  ];
+  /** Modelo do Nutrindo só pode ser usado. */
+  const menuItems = ({ id, builtIn }: Template) =>
+    builtIn
+      ? []
+      : [
+          { label: "Renomear", onSelect: () => setAction({ kind: "renomear", templateId: id }) },
+          { label: "Editar descrição", onSelect: () => setAction({ kind: "descricao", templateId: id }) },
+          { label: "Excluir", tone: "danger" as const, onSelect: () => setAction({ kind: "excluir", templateId: id }) },
+        ];
 
   const header = (
     <PageHeader title="Modelos" subtitle="Modelos são cópias reutilizáveis de planos e refeições. Eles não guardam dados de pacientes." />
@@ -161,7 +170,22 @@ export function TemplatesLibrary() {
               }}
             />
           </Field>
-          <Field label="Ordenar por" className="sm:w-56">
+          {hasBuiltIn && (
+            <Field label="Mostrar" className="sm:w-52">
+              <Select
+                value={origin}
+                onChange={(e) => {
+                  setOrigin(e.target.value as OriginKey);
+                  setVisible(PAGE);
+                }}
+              >
+                <option value="todos">Todos os modelos</option>
+                <option value="meus">Meus modelos</option>
+                <option value="nutrindo">Modelos do Nutrindo</option>
+              </Select>
+            </Field>
+          )}
+          <Field label="Ordenar por" className="sm:w-44">
             <Select value={sort} onChange={(e) => setSort(e.target.value as SortKey)}>
               <option value="recentes">Mais recentes</option>
               <option value="nome">Nome (A–Z)</option>
@@ -183,9 +207,11 @@ export function TemplatesLibrary() {
         <div className="rounded-md border border-border bg-surface px-4 py-6 sm:px-6">
           {ofKind.length === 0 ? (
             <p className="type-body text-text-secondary">
-              {kind === "refeicao"
-                ? "Nenhum modelo de refeição. No construtor, abra o menu da refeição e escolha Salvar refeição como modelo."
-                : "Nenhum modelo de plano. No construtor, use Salvar como modelo para guardar o plano inteiro."}
+              {origin === "nutrindo"
+                ? "Ainda não há modelos de refeição do Nutrindo."
+                : kind === "refeicao"
+                  ? "Nenhum modelo de refeição. No construtor, abra o menu da refeição e escolha Salvar refeição como modelo."
+                  : "Nenhum modelo de plano. No construtor, use Salvar como modelo para guardar o plano inteiro."}
             </p>
           ) : (
             <div className="flex flex-col items-start gap-2">
@@ -207,6 +233,7 @@ export function TemplatesLibrary() {
                   <Link href={`/modelos/${t.id}`} className="flex min-w-0 flex-1 flex-col gap-2 py-2">
                     <span className="flex min-w-0 flex-col">
                       <span className="type-body font-medium text-text">{t.name}</span>
+                      {t.builtIn && <BuiltInBadge className="my-1 self-start" />}
                       {t.description && (
                         <span className="truncate type-body-sm text-text-secondary" title={t.description}>
                           {t.description}
@@ -221,7 +248,7 @@ export function TemplatesLibrary() {
                       <Energy s={s} />
                     </span>
                   </Link>
-                  <Menu label={`Ações do modelo ${t.name}`} items={[{ label: "Usar", onSelect: () => setAction({ kind: "usar", templateId: t.id }) }, ...menuItems(t.id)]} />
+                  <Menu label={`Ações do modelo ${t.name}`} items={[{ label: "Usar", onSelect: () => setAction({ kind: "usar", templateId: t.id }) }, ...menuItems(t)]} />
                 </li>
               );
             })}
@@ -268,9 +295,12 @@ export function TemplatesLibrary() {
                   return (
                     <tr key={t.id} onClick={() => router.push(href)} className="cursor-pointer border-t border-border hover:bg-surface-muted">
                       <td className="max-w-0 px-4 py-2">
-                        <Link href={href} className="block truncate font-medium text-text hover:underline" title={t.name}>
-                          {t.name}
-                        </Link>
+                        <span className="flex min-w-0 items-center gap-2">
+                          <Link href={href} className="block truncate font-medium text-text hover:underline" title={t.name}>
+                            {t.name}
+                          </Link>
+                          {t.builtIn && <BuiltInBadge />}
+                        </span>
                         {t.description && (
                           <p className="truncate text-text-secondary" title={t.description}>
                             {t.description}
@@ -292,14 +322,14 @@ export function TemplatesLibrary() {
                         {macros(s)}
                       </td>
                       <td className="hidden px-4 py-2 text-right whitespace-nowrap tabular-nums text-text-secondary xl:table-cell">
-                        {fmtDateFull(t.createdAt)}
+                        {t.builtIn ? "—" : fmtDateFull(t.createdAt)}
                       </td>
                       <td className="px-4 py-2" onClick={(e) => e.stopPropagation()}>
                         <div className="flex items-center justify-end gap-2">
                           <Button size="sm" onClick={() => setAction({ kind: "usar", templateId: t.id })}>
                             Usar
                           </Button>
-                          <Menu label={`Mais ações do modelo ${t.name}`} items={menuItems(t.id)} size="sm" />
+                          {!t.builtIn && <Menu label={`Mais ações do modelo ${t.name}`} items={menuItems(t)} size="sm" />}
                           <ChevronRight aria-hidden="true" className="hidden size-4 text-text-tertiary lg:block" />
                         </div>
                       </td>
