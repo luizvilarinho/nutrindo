@@ -13,6 +13,7 @@ export type AuditAction =
   | "patient.reactivated"
   | "consent.granted"
   | "export.downloaded"
+  | "export.month_downloaded"
   | "import.completed"
   | "billing.card_attempt"
   | "care.package_created"

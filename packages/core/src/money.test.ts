@@ -41,4 +41,11 @@ it("formata com 2 casas e milhar", () => {
   expect(fmtCents(5)).toBe("R$ 0,05");
   expect(fmtCents(10_000_000)).toBe("R$ 100.000,00");
   expect(centsInput(30000)).toBe("300,00");
+  expect(fmtCents(0)).toBe("R$ 0,00");
+});
+
+it("formata valor negativo com o sinal antes do R$", () => {
+  expect(fmtCents(-5050)).toBe("− R$ 50,50");
+  expect(fmtCents(-5)).toBe("− R$ 0,05");
+  expect(fmtCents(-150050)).toBe("− R$ 1.500,50");
 });

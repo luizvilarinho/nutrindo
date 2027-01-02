@@ -10,7 +10,7 @@ export function useCare(patientId: string) {
 }
 
 /**
- * Todo lançamento muda a aba, os selos do paciente e da lista (`patients`) e as cobranças abertas (`pix`).
+ * Todo lançamento muda a aba, os selos do paciente e da lista (`patients`), as cobranças abertas (`pix`) e a tela do mês.
  * Também depois de erro: a tela pode estar com um saldo antigo.
  */
 function useCareSettled() {
@@ -22,6 +22,7 @@ function useCareSettled() {
         queryClient.invalidateQueries({ queryKey: trpc.care.pathKey() }),
         queryClient.invalidateQueries({ queryKey: trpc.patients.pathKey() }),
         queryClient.invalidateQueries({ queryKey: trpc.pix.pathKey() }),
+        queryClient.invalidateQueries({ queryKey: trpc.followUp.month.pathKey() }),
       ]),
   };
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { accessStatus, canEnterPatientArea, missingConsents, patientNeedsConsent, resolveNextPath, usableInviteToken } from "./access";
-import { addDays, ageFromBirth, daysBetween, monthDays, timeIn, todayIn } from "./dates";
+import { addDays, addMonths, ageFromBirth, daysBetween, monthDays, timeIn, todayIn, toMonthIn } from "./dates";
 import { inAppBrowser } from "./in-app-browser";
 
 describe("acesso do paciente", () => {
@@ -40,6 +40,7 @@ describe("resolveNextPath", () => {
     expect(resolveNextPath("/p/hoje", ["nutritionist"])).toBeNull();
     expect(resolveNextPath("/inicio", ["patient"])).toBeNull();
     expect(resolveNextPath("/pacientesx", ["nutritionist"])).toBeNull();
+    expect(resolveNextPath("/mesa", ["nutritionist"])).toBeNull();
   });
 
   it("recusa caminho com . ou .. (também codificados) depois do prefixo", () => {
@@ -52,6 +53,7 @@ describe("resolveNextPath", () => {
 
   it("aceita caminho interno da área", () => {
     expect(resolveNextPath("/pacientes/abc?aba=planos", ["nutritionist"])).toBe("/pacientes/abc?aba=planos");
+    expect(resolveNextPath("/mes?mes=2026-12", ["nutritionist"])).toBe("/mes?mes=2026-12");
     expect(resolveNextPath("/p/hoje", ["patient"])).toBe("/p/hoje");
     expect(resolveNextPath("/inicio", ["patient", "nutritionist"])).toBe("/inicio");
   });
@@ -93,5 +95,18 @@ describe("datas no fuso de São Paulo", () => {
     expect(ageFromBirth(null, now, TZ)).toBeNull();
     expect(monthDays("2026-02")).toHaveLength(28);
     expect(monthDays("2026-12").at(-1)).toBe("2026-12-31");
+  });
+
+  it("soma meses, com virada de ano", () => {
+    expect(addMonths("2026-12", 1)).toBe("2027-01");
+    expect(addMonths("2027-01", -1)).toBe("2026-12");
+    expect(addMonths("2026-03", 0)).toBe("2026-03");
+    expect(addMonths("2026-03", -14)).toBe("2025-01");
+    expect(() => addMonths("2026-1", 1)).toThrow(RangeError);
+  });
+
+  it("mês do instante respeita a virada em São Paulo", () => {
+    expect(toMonthIn(new Date("2026-04-01T02:59:00Z"), TZ)).toBe("2026-03");
+    expect(toMonthIn(new Date("2026-04-01T03:00:00Z"), TZ)).toBe("2026-04");
   });
 });

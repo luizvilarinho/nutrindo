@@ -1,7 +1,7 @@
 import { TRPCError } from "@trpc/server";
 import type { AuthUser } from "./trpc";
 
-/** Há quanto tempo, no máximo, a pessoa entrou para exportar tudo ou mudar os dados para receber. */
+/** Há quanto tempo, no máximo, a pessoa entrou para exportar (tudo ou o mês) ou mudar os dados para receber. */
 const RECENT_SIGN_IN_MS = 15 * 60 * 1000;
 
 /** A entrada recente é a desta sessão (não a última da conta, que pode ter sido em outro aparelho). */

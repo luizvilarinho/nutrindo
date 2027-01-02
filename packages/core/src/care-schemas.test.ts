@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { carePackageSchema, carePaymentSchema, careSessionSchema } from "./care-schemas";
-import { addDays, APP_TIME_ZONE, todayIn } from "./dates";
+import { carePackageSchema, carePaymentSchema, careSessionSchema, pastMonthSchema } from "./care-schemas";
+import { addDays, addMonths, APP_TIME_ZONE, todayIn } from "./dates";
 import { fieldErrors } from "./schemas";
 
 const today = todayIn(APP_TIME_ZONE, new Date());
@@ -51,4 +51,10 @@ it("pagamento: valor, dia e observação", () => {
 it("consulta: dia e resultado", () => {
   expect(careSessionSchema.safeParse({ date: today, result: "falta" }).success).toBe(true);
   expect(careSessionSchema.safeParse({ date: tomorrow, result: "falta" }).success).toBe(false);
+});
+
+it("mês: de 2000 até o atual", () => {
+  const month = today.slice(0, 7);
+  for (const ok of [month, "2000-01"]) expect(pastMonthSchema.safeParse(ok).success, ok).toBe(true);
+  for (const bad of [addMonths(month, 1), "1999-12", "2026-13", "2026-1", "", null]) expect(pastMonthSchema.safeParse(bad).success, String(bad)).toBe(false);
 });

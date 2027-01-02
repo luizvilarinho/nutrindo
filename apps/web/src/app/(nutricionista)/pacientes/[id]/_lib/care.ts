@@ -1,14 +1,6 @@
 // Textos das contratações, pagamentos e consultas usados na aba, no cabeçalho e nos diálogos.
-import type { CarePackage, CarePackageState, CarePaymentMethod } from "@nutrindo/core";
+import type { CarePackage, CarePackageState } from "@nutrindo/core";
 import { fmtNumber, toISODate } from "@/lib/format";
-
-export const METHOD_LABELS: Record<CarePaymentMethod, string> = {
-  pix: "Pix",
-  dinheiro: "Dinheiro",
-  cartao: "Cartão",
-  transferencia: "Transferência",
-  outro: "Outro",
-};
 
 /** Selo da contratação no histórico; em andamento não tem selo. */
 export const STATE_LABELS: Record<CarePackageState, string | null> = {

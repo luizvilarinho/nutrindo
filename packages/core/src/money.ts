@@ -24,7 +24,7 @@ export function centsInput(cents: number): string {
   return `${reais},${String(cents % 100).padStart(2, "0")}`;
 }
 
-/** 30000 → "R$ 300,00". */
+/** 30000 → "R$ 300,00"; -5050 → "− R$ 50,50". */
 export function fmtCents(cents: number): string {
-  return `R$ ${centsInput(cents)}`;
+  return `${cents < 0 ? "− " : ""}R$ ${centsInput(Math.abs(cents))}`;
 }

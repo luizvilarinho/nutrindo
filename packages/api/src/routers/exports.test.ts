@@ -5,7 +5,7 @@ import { and, eq } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
 import { callerFor, closeTestDb, createCarePackage, createNutritionist, createPatient, createPlan, hasDb, withRollback } from "../test/harness";
 
-const { auditEvents, invites } = schema;
+const { auditEvents, carePayments, invites } = schema;
 
 describe.skipIf(!hasDb)("exports", () => {
   afterAll(closeTestDb);
@@ -138,5 +138,54 @@ describe.skipIf(!hasDb)("exports", () => {
 
       const [logged] = await tx.select().from(auditEvents).where(and(eq(auditEvents.actorUserId, a.id), eq(auditEvents.action, "export.downloaded")));
       expect(logged!.metadata).toMatchObject({ packages: 2, payments: 2, sessions: 2 });
+    }));
+
+  it("planilha do mês: com e sem nomes, só da própria nutricionista, registrada fora das exportações completas", () =>
+    withRollback(async (tx) => {
+      const a = await createNutritionist(tx);
+      const b = await createNutritionist(tx);
+      const mine = await createPatient(tx, a.id, { name: "Paciente & da A" });
+      const other = await createPatient(tx, b.id, { name: "Paciente da B" });
+      const pay = async (patient: { id: string }, amountCents: number, kind: "payment" | "refund", extra: { voidedAt?: Date } = {}) => {
+        const pkg = await createCarePackage(tx, patient);
+        await tx.insert(carePayments).values({ id: randomUUID(), packageId: pkg.id, kind, method: "pix", amountCents, paidOn: "2026-03-10", note: "nota interna", ...extra });
+      };
+      await pay(mine, 30000, "payment");
+      await pay(mine, 5050, "refund");
+      await pay(mine, 77700, "payment", { voidedAt: new Date() });
+      await pay(other, 99900, "payment");
+
+      const caller = callerFor(tx, a);
+      const withNames = await caller.exports.month({ month: "2026-03", withNames: true });
+      expect(withNames.filename).toBe("nutrindo-2026-03.xlsx");
+      const list = withNames.files.at(-1)!.content;
+      expect(list.match(/<row /g)).toHaveLength(3);
+      expect(list).toContain("Paciente &amp; da A");
+      expect(list).toContain("<v>300</v>");
+      expect(list).toContain("<v>-50.5</v>");
+      const all = JSON.stringify(withNames);
+      for (const text of ["Paciente da B", "999", "777", "nota interna", mine.id]) expect(all).not.toContain(text);
+
+      const noNames = await caller.exports.month({ month: "2026-03", withNames: false });
+      expect(noNames.filename).toBe("nutrindo-2026-03-sem-nomes.xlsx");
+      expect(noNames.files.at(-1)!.content.match(/<row /g)).toHaveLength(3);
+      for (const text of ["da A", mine.id]) expect(JSON.stringify(noNames)).not.toContain(text);
+
+      const logged = await tx
+        .select({ metadata: auditEvents.metadata })
+        .from(auditEvents)
+        .where(and(eq(auditEvents.actorUserId, a.id), eq(auditEvents.action, "export.month_downloaded")));
+      expect(logged).toHaveLength(2);
+      for (const withNames of [true, false]) expect(logged.map((l) => l.metadata)).toContainEqual({ month: "2026-03", withNames, payments: 2 });
+      expect(await caller.exports.recent()).toEqual([]);
+    }));
+
+  it("planilha do mês: login antigo e mês inválido são recusados, sem registro", () =>
+    withRollback(async (tx) => {
+      const nutri = await createNutritionist(tx);
+      const old = { ...nutri, sessionSignedInAt: new Date(Date.now() - 20 * 60_000) };
+      await expect(callerFor(tx, old).exports.month({ month: "2026-03", withNames: true })).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+      await expect(callerFor(tx, nutri).exports.month({ month: "2026-13", withNames: true })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      expect(await tx.select().from(auditEvents).where(eq(auditEvents.actorUserId, nutri.id))).toEqual([]);
     }));
 });

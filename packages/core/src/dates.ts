@@ -6,6 +6,7 @@ export const APP_TIME_ZONE = "America/Sao_Paulo";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const ISO_MONTH = /^(\d{4})-(\d{2})$/;
 
 function zonedParts(date: Date, tz: string): Record<"year" | "month" | "day" | "hour" | "minute", string> {
   const parts = new Intl.DateTimeFormat("en-US", {
@@ -25,6 +26,11 @@ function zonedParts(date: Date, tz: string): Record<"year" | "month" | "day" | "
 export function toISODateIn(date: Date, tz: string): string {
   const p = zonedParts(date, tz);
   return `${p.year}-${p.month}-${p.day}`;
+}
+
+/** Instante → "AAAA-MM" no fuso. */
+export function toMonthIn(date: Date, tz: string): string {
+  return toISODateIn(date, tz).slice(0, 7);
 }
 
 /** Instante → "HH:MM" no fuso. */
@@ -76,9 +82,16 @@ export function ageFromBirth(birth: string | null | undefined, now: Date, tz: st
 
 /** Todos os dias do mês "AAAA-MM", em ordem. */
 export function monthDays(month: string): string[] {
-  const m = /^(\d{4})-(\d{2})$/.exec(month);
+  const m = ISO_MONTH.exec(month);
   if (!m) throw new RangeError(`Mês inválido: ${month}`);
   const first = `${m[1]}-${m[2]}-01`;
   const count = new Date(Date.UTC(Number(m[1]), Number(m[2]), 0)).getUTCDate();
   return Array.from({ length: count }, (_, i) => addDays(first, i));
+}
+
+/** Soma meses a "AAAA-MM". */
+export function addMonths(month: string, n: number): string {
+  const m = ISO_MONTH.exec(month);
+  if (!m) throw new RangeError(`Mês inválido: ${month}`);
+  return new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1 + n, 1)).toISOString().slice(0, 7);
 }

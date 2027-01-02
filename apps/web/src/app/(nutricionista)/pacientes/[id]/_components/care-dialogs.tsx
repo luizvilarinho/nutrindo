@@ -24,6 +24,7 @@ import {
   packagesWithBalance,
   parseCents,
   parseDecimal,
+  PAYMENT_METHOD_LABELS,
   type CareEntry,
   type CarePackage,
   type CarePackageKind,
@@ -31,7 +32,7 @@ import {
   type CarePaymentMethod,
   type CareSessionResult,
 } from "@nutrindo/core";
-import { isPast, METHOD_LABELS, owedCents, packageRemainingLabel, receivedCents } from "../_lib/care";
+import { isPast, owedCents, packageRemainingLabel, receivedCents } from "../_lib/care";
 
 const SAVE_ERROR = "Não foi possível salvar. Tente de novo.";
 /** O cartão some quando a contratação termina: o aviso diz onde ela foi parar. */
@@ -97,7 +98,7 @@ export function focusFirstError(errors: Errors, order: string[], prefix: string)
   if (first) document.getElementById(`${prefix}-${first}`)?.focus();
 }
 
-const METHODS = Object.entries(METHOD_LABELS) as [CarePaymentMethod, string][];
+const METHODS = Object.entries(PAYMENT_METHOD_LABELS) as [CarePaymentMethod, string][];
 
 /** Forma de pagamento. Use dentro de um `Field`. */
 function MethodSelect({ value, onChange }: { value: CarePaymentMethod; onChange: (method: CarePaymentMethod) => void }) {

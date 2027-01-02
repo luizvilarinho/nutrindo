@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { SignInAgainDialog } from "@/components/domain/sign-in-again-dialog";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
@@ -10,12 +11,11 @@ import { Field, Input, Select } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
 import { errorCode, errorMessage } from "@/lib/api/errors";
 import { usePixSettings, useRemovePix, useSavePix } from "@/lib/api/pix";
-import { confirmPassword } from "@/lib/auth/confirm-password";
+import { confirmPassword, PASSWORD_HELP } from "@/lib/auth/confirm-password";
 import { pixSetupHref } from "@/lib/links";
 import { displayPixKey, PIX_KEY_TYPES, pixKeyTypeLabel } from "@/lib/pix";
 import { fieldErrors, normalizePixKey, passwordSchema, pixSettingsSchema, type PixKeyType, type PixSettings } from "@nutrindo/core";
 import { z } from "zod";
-import { SignInAgainDialog } from "./sign-in-again-dialog";
 
 const SAVE_ERROR = "Não foi possível salvar. Tente de novo.";
 
@@ -172,7 +172,7 @@ function useConfirmed({ email, hasPassword, onNeedsSignIn }: DialogProps) {
           htmlFor="pix-password"
           required
           error={passwordError}
-          help="É a mesma senha que você usa para entrar no Nutrindo, não a do seu banco. Pedimos de novo para confirmar que é você."
+          help={PASSWORD_HELP}
         >
           <Input
             type="password"

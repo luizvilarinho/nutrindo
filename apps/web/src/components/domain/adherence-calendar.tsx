@@ -1,11 +1,10 @@
 "use client";
 
-import { ChevronLeft, ChevronRight } from "lucide-react";
-import type { DayStatus } from "@nutrindo/core";
+import { addMonths, type DayStatus } from "@nutrindo/core";
 import { cn } from "@/lib/cn";
-import { addDays, fmtDateShort, fmtMonthYear, toISODate } from "@/lib/format";
-import { Button } from "../ui/button";
+import { addDays, fmtDateShort, toISODate } from "@/lib/format";
 import { DAY_STATUS_LABELS, DayGlyph, DayLegend, WEEKDAY_LETTERS, dayCellClasses } from "./adherence-days";
+import { MonthSwitcher } from "./month-switcher";
 
 type Props = {
   /** Estado de adesão de cada dia ("AAAA-MM-DD"), inclusive dos dias vizinhos que completam as semanas. */
@@ -19,16 +18,10 @@ type Props = {
   showLegend?: boolean;
 };
 
-/** "AAAA-MM" somado de `delta` meses. */
-function shiftMonth(month: string, delta: number): string {
-  const d = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)) - 1 + delta, 1));
-  return d.toISOString().slice(0, 7);
-}
-
 /** Mês em que o calendário abre ("AAAA-MM"): o anterior enquanto o mês corrente tem menos de 7 dias decorridos. */
 export function initialCalendarMonth(now: Date = new Date()): string {
   const today = toISODate(now);
-  return Number(today.slice(8, 10)) < 7 ? shiftMonth(today.slice(0, 7), -1) : today.slice(0, 7);
+  return Number(today.slice(8, 10)) < 7 ? addMonths(today.slice(0, 7), -1) : today.slice(0, 7);
 }
 
 /**
@@ -58,24 +51,10 @@ export function AdherenceCalendar({ statusOf, month: monthKey, onMonthChange, on
       </li>
     );
   };
-  const isCurrentMonth = monthKey === today.slice(0, 7);
-  const title = fmtMonthYear(firstIso);
-
-  const shift = (delta: number) => onMonthChange(shiftMonth(monthKey, delta));
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex items-center justify-between gap-2">
-        <Button variant="icon" aria-label="Mês anterior" onClick={() => shift(-1)}>
-          <ChevronLeft aria-hidden="true" className="size-6" strokeWidth={1.5} />
-        </Button>
-        <h3 className="type-body font-semibold first-letter:uppercase" aria-live="polite">
-          {title}
-        </h3>
-        <Button variant="icon" aria-label="Próximo mês" onClick={() => shift(1)} disabled={isCurrentMonth}>
-          <ChevronRight aria-hidden="true" className="size-6" strokeWidth={1.5} />
-        </Button>
-      </div>
+      <MonthSwitcher month={monthKey} onMonthChange={onMonthChange} heading="h3" />
       <div className="grid grid-cols-7 gap-2" aria-hidden="true">
         {WEEKDAY_LETTERS.map((l, i) => (
           <span key={i} className="text-center type-caption text-text-tertiary">

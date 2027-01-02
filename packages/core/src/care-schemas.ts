@@ -1,7 +1,7 @@
 // Validação de contratações, pagamentos e consultas: o mesmo schema na API e no formulário.
 // O formulário converte o texto antes (`parseCents`, número); `null` e `NaN` caem na mensagem do campo.
 import { z } from "zod";
-import { APP_TIME_ZONE, todayIn } from "./dates";
+import { APP_TIME_ZONE, todayIn, toMonthIn } from "./dates";
 import { fmtCents, MAX_CENTS } from "./money";
 
 const PRICE = "Informe o valor, como 300,00";
@@ -10,11 +10,22 @@ const COUNT = "Informe de 2 a 100 consultas";
 const USED = "Não pode passar do total de consultas";
 const USED_INVALID = "Informe um número, como 0 ou 2";
 const DATE = "Informe uma data válida";
+const MONTH = "Informe um mês válido";
 
-const dateSchema = z.iso.date(DATE).refine((v) => v >= "2000-01-01", DATE);
+const MIN_DATE = "2000-01-01";
+/** Mês mais antigo que pode ter lançamento. */
+export const MIN_MONTH = MIN_DATE.slice(0, 7);
+
+const dateSchema = z.iso.date(DATE).refine((v) => v >= MIN_DATE, DATE);
 
 /** Data de um lançamento: de 2000 até hoje em São Paulo. */
 const pastDateSchema = dateSchema.refine((v) => v <= todayIn(APP_TIME_ZONE, new Date()), "A data não pode estar no futuro");
+
+/** Mês "AAAA-MM" de 2000 até o atual em São Paulo. */
+export const pastMonthSchema = z
+  .string()
+  .regex(/^\d{4}-(0[1-9]|1[0-2])$/, MONTH)
+  .refine((v) => v >= MIN_MONTH && v <= toMonthIn(new Date(), APP_TIME_ZONE), MONTH);
 
 const centsSchema = (min: number) => z.number(PRICE).int(PRICE).min(min, PRICE).max(MAX_CENTS, PRICE_MAX);
 

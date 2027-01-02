@@ -1,6 +1,7 @@
-import { APP_TIME_ZONE, centsInput, isOpenPackage, planDays, TACO_CITATION, todayIn, toCsv, type CsvColumn } from "@nutrindo/core";
+import { APP_TIME_ZONE, centsInput, isOpenPackage, monthSheetFiles, pastMonthSchema, planDays, TACO_CITATION, todayIn, toCsv, type CsvColumn } from "@nutrindo/core";
 import { schema } from "@nutrindo/db";
 import { and, asc, desc, eq, getTableColumns, inArray, isNull } from "drizzle-orm";
+import { z } from "zod";
 import { audit } from "../audit";
 import { loadCarePackages } from "../care-data";
 import { withMeasures } from "../food-data";
@@ -12,6 +13,7 @@ import { toDomainInviteStatus } from "../mappers/invite";
 import { toDomainAnamnesis, toDomainAssessment, toDomainPatient } from "../mappers/patient";
 import { toDomainPlan } from "../mappers/plan";
 import { toDomainTemplate } from "../mappers/template";
+import { loadMonthOverview } from "../month-data";
 import { assertRecentSignIn } from "../recent-sign-in";
 import { createTRPCRouter, nutritionistProcedure } from "../trpc";
 
@@ -328,7 +330,22 @@ export const exportsRouter = createTRPCRouter({
     return { filename: `nutrindo-exportacao-${todayIn(APP_TIME_ZONE, now)}.zip`, files };
   }),
 
-  /** Datas das últimas 5 exportações. */
+  /** Planilha do mês (.xlsx), com ou sem o nome dos pacientes. Fica registrada à parte das exportações completas. */
+  month: nutritionistProcedure.input(z.object({ month: pastMonthSchema, withNames: z.boolean() })).mutation(async ({ ctx, input }) => {
+    assertRecentSignIn(ctx.user, "Para baixar a planilha, entre de novo.");
+    const { summary, payments } = await loadMonthOverview(ctx.db, ctx.nutritionistId, input.month);
+    const files = monthSheetFiles({ ...input, generatedOn: todayIn(APP_TIME_ZONE, new Date()), summary, payments });
+    await audit(ctx.db, {
+      actor: { userId: ctx.nutritionistId, area: "nutritionist" },
+      action: "export.month_downloaded",
+      resourceType: "export",
+      resourceId: ctx.nutritionistId,
+      metadata: { month: input.month, withNames: input.withNames, payments: payments.length },
+    });
+    return { filename: `nutrindo-${input.month}${input.withNames ? "" : "-sem-nomes"}.xlsx`, files };
+  }),
+
+  /** Datas das últimas 5 exportações completas. */
   recent: nutritionistProcedure.query(async ({ ctx }) => {
     const rows = await ctx.db
       .select({ at: auditEvents.createdAt })

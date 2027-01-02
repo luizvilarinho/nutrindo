@@ -23,7 +23,7 @@ import { usePatientCount, usePatientList } from "@/lib/api/patients";
 import { cn } from "@/lib/cn";
 import { ageFromBirth, daysSince, fmtDateShort, fmtNumber, fmtPercent, fmtRelative } from "@/lib/format";
 import { attentionBadge } from "@/components/domain/attention";
-import { fmtCents, type Adherence, type PatientListFilter, type PatientRow as Row } from "@nutrindo/core";
+import { fmtCents, type Adherence, type PatientRow as Row } from "@nutrindo/core";
 import { InviteQueueDialog } from "./invite-queue-dialog";
 import { rememberPatientListHref } from "./list-href";
 import type { ListParams } from "./list-params";
@@ -31,8 +31,6 @@ import type { ListParams } from "./list-params";
 const PAGE_SIZE = 20;
 /** Observação de check-in nos últimos N dias ganha o ícone de mensagem na linha (a API manda só essas). */
 const NOTE_DAYS = 3;
-
-type Situation = NonNullable<PatientListFilter["situation"]>;
 
 const PLAN_OPTIONS: { value: ListParams["plan"]; label: string }[] = [
   { value: "todos", label: "Plano: todos" },
@@ -203,7 +201,7 @@ function PatientRow({ patient, showReason, inactivityDays, selected, onToggle, t
  */
 export function PatientList({ initial }: { initial: ListParams }) {
   const [query, setQuery] = useState("");
-  const [situation, setSituation] = useState<Situation>("ativos");
+  const [situation, setSituation] = useState(initial.situation);
   const [plan, setPlan] = useState(initial.plan);
   const [focus, setFocus] = useState(initial.focus);
   const [access, setAccess] = useState(initial.access);
@@ -218,10 +216,11 @@ export function PatientList({ initial }: { initial: ListParams }) {
   const createInvite = useCreateInvite();
   const toast = useToast();
 
-  // Mantém foco, acesso, plano e ordem na URL (sem navegar), para recarregar ou compartilhar a mesma visão.
+  // Mantém situação, foco, acesso, plano e ordem na URL (sem navegar), para recarregar ou compartilhar a mesma visão.
   useEffect(() => {
     const url = new URL(window.location.href);
     const entries: [string, string, string][] = [
+      ["situacao", situation, "ativos"],
       ["foco", focus, "todos"],
       ["acesso", access, "todos"],
       ["plano", plan, "todos"],
@@ -234,7 +233,7 @@ export function PatientList({ initial }: { initial: ListParams }) {
     const next = url.pathname + url.search;
     if (next !== window.location.pathname + window.location.search) window.history.replaceState(null, "", next);
     rememberPatientListHref(next);
-  }, [focus, access, plan, sort]);
+  }, [situation, focus, access, plan, sort]);
 
   const activeCount = count.active;
   const inactiveCount = count.total - activeCount;

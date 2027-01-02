@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { useSignOut } from "@/lib/api/viewer";
 
-/** Conta sem senha (Google) com entrada antiga: sai e volta para as Configurações depois de entrar. */
+/** Conta sem senha (Google) com entrada antiga: sai e, depois de entrar, volta para `next`. */
 export function SignInAgainDialog({ description, next = "/configuracoes", onClose }: { description: string; next?: string; onClose: () => void }) {
   const signOut = useSignOut();
   return (

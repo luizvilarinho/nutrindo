@@ -8,6 +8,8 @@ import {
   type CarePaymentMethod,
   type CareSessionResult,
   type CareTotals,
+  type MonthPayment,
+  type MonthSession,
   type PixKeyType,
   type PixSettings,
 } from "@nutrindo/core";
@@ -95,6 +97,25 @@ export function toSessionEntry(row: CareSessionRow): Extract<CareEntry, { type: 
     packageId: row.packageId,
     result: SESSION_RESULT[row.outcome],
   };
+}
+
+/** Linha da lista de recebimentos do mês. */
+export function toMonthPayment(
+  row: Pick<CarePaymentRow, "id" | "paidOn" | "kind" | "method" | "amountCents"> & { patientId: string; patientName: string },
+): MonthPayment {
+  return {
+    id: row.id,
+    date: row.paidOn,
+    patientId: row.patientId,
+    patientName: row.patientName,
+    kind: PAYMENT_KIND[row.kind],
+    method: PAYMENT_METHOD[row.method],
+    amountCents: row.amountCents,
+  };
+}
+
+export function toMonthSession(row: Pick<CareSessionRow, "occurredOn" | "patientId" | "outcome">): MonthSession {
+  return { date: row.occurredOn, patientId: row.patientId, result: SESSION_RESULT[row.outcome] };
 }
 
 export function toDomainPixSettings(row: PixSettingsRow): PixSettings {

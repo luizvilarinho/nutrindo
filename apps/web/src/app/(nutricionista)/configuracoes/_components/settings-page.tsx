@@ -1,29 +1,25 @@
 "use client";
 
-import { strToU8, zipSync } from "fflate";
 import { Download, LogOut } from "lucide-react";
 import { useState, type ReactNode } from "react";
+import { ExportDialog } from "@/components/domain/export-dialog";
+import { SignInAgainDialog } from "@/components/domain/sign-in-again-dialog";
 import { PageContainer } from "@/components/page-container";
 import { PageHeader } from "@/components/page-header";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
-import { Dialog } from "@/components/ui/dialog";
 import { ErrorState } from "@/components/ui/error-state";
 import { Checkbox, Field, Input, Select } from "@/components/ui/input";
 import { PageSkeleton } from "@/components/ui/skeleton";
-import { useToast } from "@/components/ui/toast";
-import { errorCode } from "@/lib/api/errors";
 import { useExportAll, useRecentExports } from "@/lib/api/exports";
 import { useSettings, useUpdateSettings } from "@/lib/api/settings";
 import { useSignOut } from "@/lib/api/viewer";
-import { confirmPassword } from "@/lib/auth/confirm-password";
 import { fmtDateFull, fmtPhone, fmtTime } from "@/lib/format";
 import { SELLER } from "@/lib/legal";
-import { fieldErrors, nutritionistSchema, passwordSchema, settingsSchema, type Nutritionist, type Settings } from "@nutrindo/core";
+import { fieldErrors, nutritionistSchema, settingsSchema, type Nutritionist, type Settings } from "@nutrindo/core";
 import { PixCard } from "./pix-card";
 import { PlanCard } from "./plan-card";
-import { SignInAgainDialog } from "./sign-in-again-dialog";
 
 const CRN_REGIONS = Array.from({ length: 11 }, (_, i) => i + 1);
 
@@ -251,23 +247,11 @@ function PreferencesCard({ settings }: { settings: Settings }) {
   );
 }
 
-/** Monta o .zip no navegador (JSON e CSVs vindos da API) e baixa. */
-function downloadZip(filename: string, files: { path: string; content: string }[]) {
-  const zip = zipSync(Object.fromEntries(files.map((f) => [f.path, strToU8(f.content)])));
-  const url = URL.createObjectURL(new Blob([zip as Uint8Array<ArrayBuffer>], { type: "application/zip" }));
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
 function ExportCard({ email, hasPassword }: { email: string; hasPassword: boolean }) {
   const [dialog, setDialog] = useState<"exportar" | "entrar" | null>(null);
   /** Fecha só o próprio diálogo: ao ser trocado por "Entre de novo", o anterior avisa que fechou depois da troca. */
   const close = (which: typeof dialog) => () => setDialog((current) => (current === which ? null : current));
+  const exportAll = useExportAll();
   const recent = useRecentExports();
   const exports = recent.data ?? [];
   return (
@@ -309,97 +293,22 @@ function ExportCard({ email, hasPassword }: { email: string; hasPassword: boolea
         )}
       </div>
       {dialog === "exportar" && (
-        <ExportDialog email={email} hasPassword={hasPassword} onClose={close("exportar")} onNeedsSignIn={() => setDialog("entrar")} />
+        <ExportDialog
+          email={email}
+          hasPassword={hasPassword}
+          title={hasPassword ? "Confirme sua senha" : "Exportar dados"}
+          description={hasPassword ? "Por segurança, confirme sua senha para exportar os dados." : "Um arquivo .zip com todos os seus dados será baixado."}
+          action="Exportar"
+          busyAction="Exportando…"
+          generate={() => exportAll.mutateAsync()}
+          onClose={close("exportar")}
+          onNeedsSignIn={() => setDialog("entrar")}
+        />
       )}
       {dialog === "entrar" && (
         <SignInAgainDialog description="Para exportar, entre de novo. Depois, volte aqui e clique em Exportar tudo." onClose={close("entrar")} />
       )}
     </Card>
-  );
-}
-
-type ExportDialogProps = { email: string; hasPassword: boolean; onClose: () => void; onNeedsSignIn: () => void };
-
-/**
- * Com senha: confirma a senha (entra de novo) e exporta. Sem senha (conta Google): a API aceita se a
- * entrada for recente; se não for, pede para sair e entrar de novo.
- */
-function ExportDialog({ email, hasPassword, onClose, onNeedsSignIn }: ExportDialogProps) {
-  const toast = useToast();
-  const exportAll = useExportAll();
-  const [password, setPassword] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  async function confirm() {
-    if (hasPassword && !passwordSchema.safeParse(password).success) {
-      setError("Senha incorreta. Ela tem pelo menos 8 caracteres.");
-      document.getElementById("export-password")?.focus();
-      return;
-    }
-    setBusy(true);
-    setError(null);
-    try {
-      if (hasPassword && !(await confirmPassword(email, password))) {
-        setError("Senha incorreta.");
-        document.getElementById("export-password")?.focus();
-        return;
-      }
-      const { filename, files } = await exportAll.mutateAsync();
-      downloadZip(filename, files);
-      onClose();
-      toast(`Exportação gerada: ${filename}.`);
-    } catch (e) {
-      if (errorCode(e) === "PRECONDITION_FAILED") onNeedsSignIn();
-      else setError("Não foi possível exportar. Tente de novo.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Dialog
-      open
-      onClose={onClose}
-      size="sm"
-      title={hasPassword ? "Confirme sua senha" : "Exportar dados"}
-      description={hasPassword ? "Por segurança, confirme sua senha para exportar os dados." : "Um arquivo .zip com todos os seus dados será baixado."}
-      footer={
-        <>
-          <Button onClick={onClose}>Cancelar</Button>
-          <Button variant="primary" type="submit" form="export-form" disabled={busy}>
-            {busy ? "Exportando…" : "Exportar"}
-          </Button>
-        </>
-      }
-    >
-      <form
-        id="export-form"
-        noValidate
-        className="flex flex-col gap-4"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void confirm();
-        }}
-      >
-        {hasPassword ? (
-          <Field label="Senha" htmlFor="export-password" required error={error}>
-            <Input
-              type="password"
-              autoComplete="current-password"
-              autoFocus
-              value={password}
-              onChange={(e) => {
-                setPassword(e.target.value);
-                if (error) setError(null);
-              }}
-            />
-          </Field>
-        ) : (
-          error && <Alert tone="danger">{error}</Alert>
-        )}
-      </form>
-    </Dialog>
   );
 }
 

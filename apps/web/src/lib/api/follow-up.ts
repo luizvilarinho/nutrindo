@@ -27,6 +27,12 @@ export function useDashboard() {
   return useQuery(trpc.followUp.dashboard.queryOptions());
 }
 
+/** Números do mês ("AAAA-MM"). Não mantém o mês anterior: seriam valores de um mês sob o nome de outro. */
+export function useMonthOverview(month: string) {
+  const trpc = useTRPC();
+  return useQuery(trpc.followUp.month.queryOptions({ month }));
+}
+
 /** Busca global (pacientes e alimentos). Sem texto, não consulta. Ao digitar, mantém o resultado anterior até o novo chegar. */
 export function useGlobalSearch(query: string) {
   const trpc = useTRPC();

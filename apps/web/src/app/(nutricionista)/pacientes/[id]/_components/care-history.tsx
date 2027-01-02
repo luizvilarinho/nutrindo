@@ -7,8 +7,8 @@ import { Card, CardHeader } from "@/components/ui/card";
 import { Menu, type MenuItem } from "@/components/ui/menu";
 import { cn } from "@/lib/cn";
 import { fmtDateFull } from "@/lib/format";
-import { fmtCents, type CareEntry, type CarePackage } from "@nutrindo/core";
-import { METHOD_LABELS, STATE_LABELS } from "../_lib/care";
+import { fmtCents, PAYMENT_METHOD_LABELS, type CareEntry, type CarePackage } from "@nutrindo/core";
+import { STATE_LABELS } from "../_lib/care";
 
 const PAGE_SIZE = 20;
 
@@ -28,7 +28,7 @@ function describe(entry: CareEntry, pkg: CarePackage | undefined): Line {
     case "pagamento": {
       const refund = entry.kind === "devolucao";
       return {
-        title: `${refund ? "Devolução" : "Pagamento"} · ${METHOD_LABELS[entry.method]}`,
+        title: `${refund ? "Devolução" : "Pagamento"} · ${PAYMENT_METHOD_LABELS[entry.method]}`,
         amount: `${refund ? "− " : ""}${fmtCents(entry.amountCents)}`,
         badge: voided(refund ? "Anulada" : "Anulado"),
         notes: entry.note ? [entry.note] : [],

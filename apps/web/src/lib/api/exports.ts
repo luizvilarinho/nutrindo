@@ -15,3 +15,9 @@ export function useExportAll() {
   const queryClient = useQueryClient();
   return useMutation(trpc.exports.full.mutationOptions({ onSuccess: () => queryClient.invalidateQueries({ queryKey: trpc.exports.recent.queryKey() }) }));
 }
+
+/** Planilha do mês (arquivos para o .xlsx). PRECONDITION_FAILED: precisa entrar de novo. */
+export function useExportMonth() {
+  const trpc = useTRPC();
+  return useMutation(trpc.exports.month.mutationOptions());
+}

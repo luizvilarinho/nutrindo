@@ -5,6 +5,14 @@ import { fmtCents } from "./money";
 export type CarePackageKind = "avulsa" | "pacote";
 export type CarePaymentKind = "pagamento" | "devolucao";
 export type CarePaymentMethod = "pix" | "dinheiro" | "cartao" | "transferencia" | "outro";
+export const PAYMENT_METHOD_LABELS: Record<CarePaymentMethod, string> = {
+  pix: "Pix",
+  dinheiro: "Dinheiro",
+  cartao: "Cartão",
+  transferencia: "Transferência",
+  outro: "Outro",
+};
+
 export type CareSessionResult = "realizada" | "falta";
 export type CarePackageState = "andamento" | "concluida" | "encerrada" | "anulada";
 

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { TRPCError } from "@trpc/server";
-import { APP_TIME_ZONE, TERMS_VERSION, todayIn, type GoalValues, type PatientData } from "@nutrindo/core";
+import { APP_TIME_ZONE, TERMS_VERSION, todayIn, type GoalValues, type MonthOverview, type PatientData } from "@nutrindo/core";
 import { schema, type Database } from "@nutrindo/db";
 import { eq } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
@@ -181,6 +181,15 @@ const PROCEDURES: Record<string, Entry> = {
     call: (c) => c.followUp.dashboard(),
     own: (r: object) => expect(JSON.stringify(r)).not.toContain(B_NAME),
   },
+  // Janeiro de 2026: mês dos lançamentos da B no setup.
+  "followUp.month": {
+    kind: "nutritionist",
+    call: (c) => c.followUp.month({ month: "2026-01" }),
+    own: (r: MonthOverview) => {
+      expect(r.payments).toEqual([]);
+      expect(r.summary).toMatchObject({ paidCents: 0, sessionsDone: 0, patientsSeen: 0 });
+    },
+  },
   "followUp.search": {
     kind: "nutritionist",
     call: (c) => c.followUp.search({ query: B_NAME }),
@@ -242,6 +251,17 @@ const PROCEDURES: Record<string, Entry> = {
   "exports.full": { kind: "nutritionist", call: (c) => c.exports.full(), own: (r: { files: { content: string }[] }) => expect(JSON.stringify(r)).not.toContain(B_NAME) },
   // Só a exportação que a A acabou de fazer na linha de cima (a da B, feita no setup, não aparece).
   "exports.recent": { kind: "nutritionist", call: (c) => c.exports.recent(), own: (r: unknown[]) => expect(r).toHaveLength(1) },
+
+  // Janeiro de 2026: mês dos lançamentos da B no setup.
+  "exports.month": {
+    kind: "nutritionist",
+    call: (c) => c.exports.month({ month: "2026-01", withNames: true }),
+    own: (r: { files: { content: string }[] }) => {
+      expect(JSON.stringify(r)).not.toContain(B_NAME);
+      // Só o cabeçalho: nem o valor da B, sem nome, pode aparecer.
+      expect(r.files.at(-1)!.content.match(/<row /g)).toHaveLength(1);
+    },
+  },
 
   "subscription.get": {
     kind: "nutritionist",
