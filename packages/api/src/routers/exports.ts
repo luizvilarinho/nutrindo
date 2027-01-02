@@ -1,9 +1,11 @@
-import { TRPCError } from "@trpc/server";
-import { APP_TIME_ZONE, planDays, TACO_CITATION, todayIn, toCsv, type CsvColumn } from "@nutrindo/core";
+import { APP_TIME_ZONE, centsInput, isOpenPackage, monthSheetFiles, pastMonthSchema, planDays, TACO_CITATION, todayIn, toCsv, type CsvColumn } from "@nutrindo/core";
 import { schema } from "@nutrindo/db";
-import { and, asc, desc, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, inArray, isNull } from "drizzle-orm";
+import { z } from "zod";
 import { audit } from "../audit";
+import { loadCarePackages } from "../care-data";
 import { withMeasures } from "../food-data";
+import { toDomainPixSettings, toPaymentEntry, toSessionEntry } from "../mappers/care";
 import { toDomainCheckIn } from "../mappers/check-in";
 import { toDomainConsent } from "../mappers/consent";
 import { toDomainGoal } from "../mappers/goal";
@@ -11,16 +13,32 @@ import { toDomainInviteStatus } from "../mappers/invite";
 import { toDomainAnamnesis, toDomainAssessment, toDomainPatient } from "../mappers/patient";
 import { toDomainPlan } from "../mappers/plan";
 import { toDomainTemplate } from "../mappers/template";
+import { loadMonthOverview } from "../month-data";
+import { assertRecentSignIn } from "../recent-sign-in";
 import { createTRPCRouter, nutritionistProcedure } from "../trpc";
 
 // Exportação completa (RF-14): JSON com tudo e um CSV por entidade tabular. O arquivo .zip é montado
 // no navegador. Exige uma entrada recente (senha confirmada ou login novo) e fica registrada.
 
-const { anamneses, assessments, auditEvents, checkIns, consents, foods, invites, nutritionists, patientGoals, patients, planReads, plans, templates } =
-  schema;
-
-/** Há quanto tempo, no máximo, a pessoa entrou para poder exportar. */
-const RECENT_SIGN_IN_MS = 15 * 60 * 1000;
+const {
+  anamneses,
+  assessments,
+  auditEvents,
+  carePackages,
+  carePayments,
+  careSessions,
+  checkIns,
+  consents,
+  foods,
+  invites,
+  nutritionists,
+  patientGoals,
+  patients,
+  pixSettings,
+  planReads,
+  plans,
+  templates,
+} = schema;
 
 const EXPORT_ACTION = "export.downloaded";
 
@@ -29,21 +47,22 @@ function num(n: number | null | undefined): string {
   return n == null ? "" : String(n).replace(".", ",");
 }
 
+/** Centavos em reais, sem separador de milhar: "1500,50". */
+function reais(cents: number): string {
+  return centsInput(cents).replaceAll(".", "");
+}
+
 function csv<T>(path: string, rows: T[], columns: [string, CsvColumn<T>["value"]][]) {
   return { path, content: toCsv(rows, columns.map(([header, value]) => ({ header, value }))) };
 }
 
 export const exportsRouter = createTRPCRouter({
   full: nutritionistProcedure.mutation(async ({ ctx }) => {
-    // A entrada recente é a desta sessão (não a última da conta, que pode ter sido em outro aparelho).
-    const signedInAt = ctx.user.sessionSignedInAt?.getTime() ?? 0;
-    if (Date.now() - signedInAt > RECENT_SIGN_IN_MS) {
-      throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Para exportar, entre de novo." });
-    }
+    assertRecentSignIn(ctx.user, "Para exportar, entre de novo.");
     const me = ctx.nutritionistId;
     const now = new Date();
 
-    const [[settings], patientRows, templateRows, foodRows] = await Promise.all([
+    const [[settings], patientRows, templateRows, foodRows, [pixRow]] = await Promise.all([
       ctx.db
         .select({ inactivityDays: nutritionists.inactivityDays, showNumbersByDefault: nutritionists.showNumbersByDefault })
         .from(nutritionists)
@@ -56,10 +75,11 @@ export const exportsRouter = createTRPCRouter({
         .from(foods)
         .where(and(eq(foods.ownerId, me), isNull(foods.deletedAt)))
         .orderBy(asc(foods.name)),
+      ctx.db.select().from(pixSettings).where(eq(pixSettings.nutritionistId, me)).limit(1),
     ]);
     const ids = patientRows.map((p) => p.id);
     const some = ids.length > 0;
-    const [inviteRows, consentRows, anamnesisRows, assessmentRows, goalRows, planRows, checkInRows, ownFoods] = await Promise.all([
+    const [inviteRows, consentRows, anamnesisRows, assessmentRows, goalRows, planRows, checkInRows, ownFoods, packagesById, paymentRows, sessionRows] = await Promise.all([
       some ? ctx.db.select().from(invites).where(inArray(invites.patientId, ids)).orderBy(asc(invites.createdAt)) : [],
       some ? ctx.db.select().from(consents).where(inArray(consents.patientId, ids)).orderBy(asc(consents.acceptedAt)) : [],
       some ? ctx.db.select().from(anamneses).where(inArray(anamneses.patientId, ids)) : [],
@@ -75,6 +95,18 @@ export const exportsRouter = createTRPCRouter({
         : [],
       some ? ctx.db.select().from(checkIns).where(inArray(checkIns.patientId, ids)).orderBy(asc(checkIns.date), asc(checkIns.createdAt)) : [],
       withMeasures(ctx.db, me, foodRows),
+      loadCarePackages(ctx.db, ids, { onlyOpen: false }),
+      some
+        ? ctx.db
+            .select({ ...getTableColumns(carePayments), patientId: carePackages.patientId })
+            .from(carePayments)
+            .innerJoin(carePackages, eq(carePackages.id, carePayments.packageId))
+            .where(inArray(carePackages.patientId, ids))
+            .orderBy(asc(carePayments.paidOn), asc(carePayments.createdAt))
+        : [],
+      some
+        ? ctx.db.select().from(careSessions).where(inArray(careSessions.patientId, ids)).orderBy(asc(careSessions.occurredOn), asc(careSessions.createdAt))
+        : [],
     ]);
 
     const showNumbersByDefault = settings?.showNumbersByDefault ?? true;
@@ -104,6 +136,18 @@ export const exportsRouter = createTRPCRouter({
     const planList = planRows.map((r) => toDomainPlan(r.plan, r.firstOpenedAt));
     const checkInList = checkInRows.map(toDomainCheckIn);
     const templateList = templateRows.map(toDomainTemplate);
+    // Contratações com o saldo calculado e os lançamentos (também os anulados). As cobranças ficam de fora: o
+    // token delas abre a página de pagamento, como o do convite.
+    const packageList = ids.flatMap((id) => packagesById.get(id) ?? []);
+    const paymentList = paymentRows.map((row) => {
+      const { type: _type, ...payment } = toPaymentEntry(row);
+      return { ...payment, patientId: row.patientId };
+    });
+    const sessionList = sessionRows.map((row) => {
+      const { type: _type, ...session } = toSessionEntry(row);
+      return { ...session, patientId: row.patientId };
+    });
+    const pix = pixRow ? toDomainPixSettings(pixRow) : null;
 
     const json = {
       geradoEm: now.toISOString(),
@@ -116,6 +160,10 @@ export const exportsRouter = createTRPCRouter({
       checkIns: checkInList,
       modelos: templateList,
       alimentosProprios: ownFoods,
+      contratacoes: packageList,
+      pagamentos: paymentList,
+      consultas: sessionList,
+      dadosParaReceber: pix,
       fonteDosValores: TACO_CITATION,
     };
 
@@ -216,6 +264,51 @@ export const exportsRouter = createTRPCRouter({
         ["fibra_g_100g", (f) => num(f.per100g.fiberG)],
         ["medidas", (f) => f.measures.map((m) => `${m.label} = ${num(m.grams)} g`).join(" | ")],
       ]),
+      csv("contratacoes.csv", packageList, [
+        ["id", (p) => p.id],
+        ["paciente_id", (p) => p.patientId],
+        ["tipo", (p) => p.kind],
+        ["descricao", (p) => p.description],
+        ["consultas", (p) => p.sessionCount],
+        ["ja_usadas", (p) => p.usedBefore],
+        ["valor", (p) => reais(p.priceCents)],
+        ["contratada_em", (p) => p.contractedOn],
+        ["pagar_ate", (p) => p.paymentDueOn],
+        ["valida_ate", (p) => p.validUntil],
+        ["pago", (p) => reais(p.paidCents)],
+        ["devolvido", (p) => reais(p.refundedCents)],
+        ["falta_receber", (p) => (isOpenPackage(p) ? reais(p.dueCents) : null)],
+        ["restantes", (p) => (isOpenPackage(p) ? p.remaining : null)],
+        ["situacao", (p) => p.state],
+        ["encerrada_em", (p) => p.closedAt],
+        ["anulada_em", (p) => p.voidedAt],
+      ]),
+      csv("pagamentos.csv", paymentList, [
+        ["id", (p) => p.id],
+        ["contratacao_id", (p) => p.packageId],
+        ["paciente_id", (p) => p.patientId],
+        ["tipo", (p) => p.kind],
+        ["valor", (p) => reais(p.amountCents)],
+        ["dia", (p) => p.date],
+        ["forma", (p) => p.method],
+        ["observacao", (p) => p.note],
+        ["anulado_em", (p) => p.voidedAt],
+      ]),
+      csv("consultas.csv", sessionList, [
+        ["id", (s) => s.id],
+        ["paciente_id", (s) => s.patientId],
+        ["contratacao_id", (s) => s.packageId],
+        ["dia", (s) => s.date],
+        ["resultado", (s) => s.result],
+        ["descontou", (s) => (s.packageId ? "sim" : "não")],
+        ["anulada_em", (s) => s.voidedAt],
+      ]),
+      csv("dados-para-receber.csv", pix ? [pix] : [], [
+        ["tipo_chave", (p) => p.keyType],
+        ["chave", (p) => p.key],
+        ["nome", (p) => p.holderName],
+        ["cidade", (p) => p.city],
+      ]),
     ];
 
     await audit(ctx.db, {
@@ -223,13 +316,36 @@ export const exportsRouter = createTRPCRouter({
       action: EXPORT_ACTION,
       resourceType: "export",
       resourceId: me,
-      metadata: { patients: patientList.length, plans: planList.length, checkIns: checkInList.length, files: files.length },
+      metadata: {
+        patients: patientList.length,
+        plans: planList.length,
+        checkIns: checkInList.length,
+        packages: packageList.length,
+        payments: paymentList.length,
+        sessions: sessionList.length,
+        files: files.length,
+      },
     });
 
     return { filename: `nutrindo-exportacao-${todayIn(APP_TIME_ZONE, now)}.zip`, files };
   }),
 
-  /** Datas das últimas 5 exportações. */
+  /** Planilha do mês (.xlsx), com ou sem o nome dos pacientes. Fica registrada à parte das exportações completas. */
+  month: nutritionistProcedure.input(z.object({ month: pastMonthSchema, withNames: z.boolean() })).mutation(async ({ ctx, input }) => {
+    assertRecentSignIn(ctx.user, "Para baixar a planilha, entre de novo.");
+    const { summary, payments } = await loadMonthOverview(ctx.db, ctx.nutritionistId, input.month);
+    const files = monthSheetFiles({ ...input, generatedOn: todayIn(APP_TIME_ZONE, new Date()), summary, payments });
+    await audit(ctx.db, {
+      actor: { userId: ctx.nutritionistId, area: "nutritionist" },
+      action: "export.month_downloaded",
+      resourceType: "export",
+      resourceId: ctx.nutritionistId,
+      metadata: { month: input.month, withNames: input.withNames, payments: payments.length },
+    });
+    return { filename: `nutrindo-${input.month}${input.withNames ? "" : "-sem-nomes"}.xlsx`, files };
+  }),
+
+  /** Datas das últimas 5 exportações completas. */
   recent: nutritionistProcedure.query(async ({ ctx }) => {
     const rows = await ctx.db
       .select({ at: auditEvents.createdAt })

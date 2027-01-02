@@ -4,6 +4,7 @@ import {
   APP_TIME_ZONE,
   attentionList,
   buildPatientRow,
+  careSummary,
   filterPatientRows,
   firstPublishedAt,
   IMPORT_MAX_ROWS,
@@ -20,6 +21,7 @@ import { and, asc, count, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import { audit } from "../audit";
 import { assertPatientCapacity } from "../billing/subscriptions";
+import { loadCarePackages } from "../care-data";
 import { emitConversion, nutritionistOrigin, type ConversionTracker } from "../conversion";
 import type { DbExecutor } from "../db";
 import { toDomainConsent } from "../mappers/consent";
@@ -48,7 +50,7 @@ const listFilterSchema = z.object({
   query: z.string().max(100).optional(),
   situation: z.enum(["ativos", "inativos", "todos"]).optional(),
   plan: z.enum(["todos", "publicado", "rascunho", "sem-plano", "nao-lido"]).optional(),
-  focus: z.enum(["todos", "atencao", "sem-checkin", "pouco-registro", "nao-lido", "sem-plano"]).optional(),
+  focus: z.enum(["todos", "atencao", "sem-checkin", "pouco-registro", "nao-lido", "sem-plano", "a-receber"]).optional(),
   access: z.enum(["todos", "sem-convite", "convite-pendente", "convite-expirado", "ativo"]).optional(),
   sort: z.enum(["nome", "adesao", "checkin"]).optional(),
 });
@@ -114,11 +116,12 @@ export async function loadPatientRows(db: DbExecutor, nutritionistId: string, no
   ]);
   const ids = patientRows.map((p) => p.id);
   const since = addDays(todayIn(APP_TIME_ZONE, now), -6);
-  const [plansById, invitesById, lastById, recentById] = await Promise.all([
+  const [plansById, invitesById, lastById, recentById, careById] = await Promise.all([
     loadPlanHeads(db, ids),
     loadLatestInvites(db, ids),
     loadLastCheckIns(db, ids),
     loadCheckInsSince(db, ids, since),
+    loadCarePackages(db, ids, { onlyOpen: true }),
   ]);
 
   const inputs = patientRows.map((p) => {
@@ -159,6 +162,7 @@ export async function loadPatientRows(db: DbExecutor, nutritionistId: string, no
       adherence7: x.adherence7,
       attention: attentionById.get(x.patient.id) ?? null,
       recentNote: recentNote(x.recent, LIST_NOTE_DAYS, now, APP_TIME_ZONE),
+      dueCents: careSummary(careById.get(x.patient.id) ?? []).dueCents,
     }),
   );
   return { settings, patients: patientRows, plansById, recentById, rows, attention };
@@ -178,13 +182,13 @@ export const patientsRouter = createTRPCRouter({
     };
   }),
 
-  /** Paciente com convite, consentimentos, anamnese, avaliações, metas (mais antiga primeiro) e o resumo. */
+  /** Paciente com convite, consentimentos, anamnese, avaliações, metas (mais antiga primeiro), o resumo e o saldo de consultas. */
   get: nutritionistProcedure.input(z.object({ id: z.uuid() })).query(async ({ ctx, input }) => {
     const now = new Date();
     const row = await assertOwnPatient(ctx.db, ctx.nutritionistId, input.id);
     const ids = [row.id];
     const since = addDays(todayIn(APP_TIME_ZONE, now), -6);
-    const [settings, consentRows, [anamnesis], assessmentRows, goalRows, plansById, invitesById, lastById, recentById] = await Promise.all([
+    const [settings, consentRows, [anamnesis], assessmentRows, goalRows, plansById, invitesById, lastById, recentById, careById] = await Promise.all([
       settingsOf(ctx.db, ctx.nutritionistId),
       ctx.db
         .select()
@@ -198,6 +202,7 @@ export const patientsRouter = createTRPCRouter({
       loadLatestInvites(ctx.db, ids),
       loadLastCheckIns(ctx.db, ids),
       loadCheckInsSince(ctx.db, ids, since),
+      loadCarePackages(ctx.db, ids, { onlyOpen: true }),
     ]);
     const inviteRow = invitesById.get(row.id);
     const patient = toDomainPatient({
@@ -216,7 +221,7 @@ export const patientsRouter = createTRPCRouter({
       patient,
       now,
     });
-    return { patient, overview };
+    return { patient, overview, care: careSummary(careById.get(row.id) ?? []) };
   }),
 
   /** Total e ativos (contrato com a Equipe Beta: "Meu plano"). */

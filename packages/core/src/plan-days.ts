@@ -1,6 +1,6 @@
 // Dietas do plano por dia da semana. Um plano sem `days` tem uma dieta só, que vale todos os dias.
 // Só leitura: a edição fica em `plan-edit.ts`.
-import { addDays, daysBetween, weekdayIndex } from "./dates";
+import { addDays, daysBetween, toISODateIn, weekdayIndex } from "./dates";
 import type { DietDay, Meal, Plan } from "./domain";
 
 /** Máximo de dietas num plano: uma por dia da semana. */
@@ -16,9 +16,21 @@ type WithDays<M extends { dayId?: string } = Meal> = { meals: M[]; days?: DietDa
 /** `id: null` = plano de dieta única. */
 export type PlanDay = { id: string | null; name: string; weekdays: number[] };
 
+type PlanDocument = Pick<Plan, "meals" | "generalNotes" | "supplements" | "days">;
+
 /** O documento do plano (refeições, orientações e dietas). Use sempre esta função: remontar à mão perde as dietas. */
-export function contentOf(p: Pick<Plan, "meals" | "generalNotes" | "days">): Pick<Plan, "meals" | "generalNotes" | "days"> {
-  return { ...(p.days ? { days: p.days } : {}), meals: p.meals, generalNotes: p.generalNotes };
+export function contentOf(p: PlanDocument): PlanDocument {
+  return {
+    ...(p.days ? { days: p.days } : {}),
+    meals: p.meals,
+    generalNotes: p.generalNotes,
+    ...(p.supplements?.trim() ? { supplements: p.supplements } : {}),
+  };
+}
+
+/** Troca o documento inteiro do plano: o que é opcional e não veio (dietas, suplementação) sai. */
+export function withContent<P extends PlanDocument>(plan: P, content: PlanDocument): P {
+  return { ...plan, days: undefined, supplements: undefined, ...contentOf(content) };
 }
 
 /** Dietas para exibir: a que ficou sem nome (rascunho em edição) aparece como "Dieta N". */
@@ -39,6 +51,35 @@ export function dayForDate(content: { days?: DietDay[] }, date: string): PlanDay
 export function mealsForDate<M extends { dayId?: string }>(content: WithDays<M>, date: string): M[] {
   const day = dayForDate(content, date);
   return day ? mealsOfDay(content, day.id) : [];
+}
+
+/** Dias anteriores que ainda aceitam registro (ontem e mais dois). */
+export const RETRO_DAYS = 3;
+
+/** Dias de início e de fim (inclusive) em que a versão esteve no ar; `to: null` = ainda está. */
+export function daysOnAir(v: { publishedAt: string; archivedAt: string | null }, tz: string): { from: string; to: string | null } {
+  return { from: toISODateIn(new Date(v.publishedAt), tz), to: v.archivedAt && toISODateIn(new Date(v.archivedAt), tz) };
+}
+
+type PlanVersion = Pick<Plan, "status" | "publishedAt" | "archivedAt" | "meals" | "days">;
+
+/**
+ * Refeições do plano vigente que aceitam registro num dia passado: todas, desde a publicação dele; antes
+ * disso, só as que já estavam na versão que o paciente tinha naquele dia (o plano foi editado depois).
+ */
+export function pastMealIds(versions: PlanVersion[], date: string, tz: string): string[] {
+  const current = versions.find((v) => v.status === "publicado");
+  if (!current?.publishedAt) return [];
+  const ids = mealsForDate(current, date).map((m) => m.id);
+  if (date >= daysOnAir({ ...current, publishedAt: current.publishedAt }, tz).from) return ids;
+  const then = new Set(
+    versions.flatMap((v) => {
+      if (v === current || !v.publishedAt) return [];
+      const { from, to } = daysOnAir({ ...v, publishedAt: v.publishedAt }, tz);
+      return from <= date && to !== null && date <= to ? mealsForDate(v, date).map((m) => m.id) : [];
+    }),
+  );
+  return ids.filter((id) => then.has(id));
 }
 
 /** Próxima data depois de `date` com dieta (até 7 dias), ou null. */

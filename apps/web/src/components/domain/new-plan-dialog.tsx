@@ -216,6 +216,9 @@ function NewPlanFlow({ onClose, patientId: fixedPatient, templateId: fixedTempla
         <p className="type-body-sm text-text-secondary">
           Plano para <span className="font-medium text-text">{patient.name}</span>
         </p>
+        {patientPlans.data?.current && (
+          <Alert tone="info">{firstNameOf(patient.name)} já tem um plano publicado. Para mudar esse plano, use &quot;Editar plano&quot;, na aba Planos.</Alert>
+        )}
         {drafts.length > 0 && (
           <Alert
             tone="info"
@@ -424,6 +427,7 @@ function NewPlanFlow({ onClose, patientId: fixedPatient, templateId: fixedTempla
           São copiados {day.id && "dietas, dias da semana, "}refeições, alimentos, quantidades, substituições, opções e orientações, sem ajuste automático.{" "}
           {goal ? `A meta é a de ${firstName}.` : `${firstName} ainda não tem meta definida.`} O plano entra como rascunho e{" "}
           {firstName} não vê nada até você publicar.
+          {origin === "plano" && sourcePlan?.supplements && sourcePatient?.id !== patient.id && " A suplementação não é copiada para outro paciente."}
         </p>
         {origin === "plano" && sourcePatient && hasGuidance && (
           <Alert tone="warning">As orientações foram escritas para {firstNameOf(sourcePatient.name)}. Revise antes de publicar.</Alert>

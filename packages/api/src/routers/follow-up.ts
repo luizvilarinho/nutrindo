@@ -6,6 +6,7 @@ import {
   matchesText,
   monthDays,
   normalize,
+  pastMonthSchema,
   toISODateIn,
   todayActivity,
   todayIn,
@@ -17,6 +18,7 @@ import { schema } from "@nutrindo/db";
 import { and, asc, desc, eq, gte, lte } from "drizzle-orm";
 import { z } from "zod";
 import { toDomainCheckIn, toDomainCheckInStatus } from "../mappers/check-in";
+import { loadMonthOverview } from "../month-data";
 import { assertOwnPatient } from "../ownership";
 import { adherenceOf, dietScheduleOf, loadCheckInsSince, loadPlanHeads } from "../patient-data";
 import { createTRPCRouter, nutritionistProcedure } from "../trpc";
@@ -77,7 +79,7 @@ export const followUpRouter = createTRPCRouter({
       const now = new Date();
       const grid = calendarGrid(input.month);
       const [plans, rows] = await Promise.all([
-        loadPlanHeads(ctx.db, [input.patientId]),
+        loadPlanHeads(ctx.db, [input.patientId], true),
         ctx.db
           .select({ date: checkIns.date, status: checkIns.status })
           .from(checkIns)
@@ -154,6 +156,9 @@ export const followUpRouter = createTRPCRouter({
       }),
     };
   }),
+
+  /** Tela do mês: números somando todos os pacientes, recebimentos e, no mês atual, o que falta receber. */
+  month: nutritionistProcedure.input(z.object({ month: pastMonthSchema })).query(({ ctx, input }) => loadMonthOverview(ctx.db, ctx.nutritionistId, input.month)),
 
   /** Busca global: pacientes da nutricionista pelo nome e alimentos (mesma busca do construtor). */
   search: nutritionistProcedure.input(z.object({ query: z.string().max(100) })).query(async ({ ctx, input }) => {

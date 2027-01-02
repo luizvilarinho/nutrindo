@@ -52,6 +52,12 @@ export function PatientPreviewDialog({ open, onClose, plan, patient }: Props) {
           {resolved.meals.map((m) => (
             <PatientMealCard key={m.meal.id} meal={m} showEstimate={!hide} />
           ))}
+          {plan.supplements?.trim() && (
+            <section className="flex flex-col gap-2 rounded-md border border-border bg-surface p-4">
+              <h4 className="type-body font-semibold text-text">Suplementação</h4>
+              <p className="break-words whitespace-pre-line type-body text-text-secondary">{plan.supplements}</p>
+            </section>
+          )}
           {plan.generalNotes.trim() && (
             <section className="flex flex-col gap-2 rounded-md bg-accent-subtle p-4">
               <h4 className="type-body font-semibold text-text">Recado de {firstName(nutri)}</h4>

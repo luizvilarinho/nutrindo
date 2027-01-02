@@ -139,6 +139,8 @@ export function Menu({ label, items, icon: Icon = MoreHorizontal, text, variant,
                 onClick={() => {
                   if (item.disabled) return;
                   setOpen(false);
+                  // O item some com o menu: o diálogo que abrir devolve o foco a este botão ao fechar.
+                  triggerRef.current?.focus();
                   item.onSelect?.();
                 }}
               >

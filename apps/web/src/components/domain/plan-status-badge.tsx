@@ -25,7 +25,7 @@ export function PlanStatusBadge({ status }: { status: PlanListStatus | "arquivad
     case "arquivado":
       return (
         <Badge tone="neutral" icon={Archive}>
-          Substituído
+          Encerrado
         </Badge>
       );
     default:

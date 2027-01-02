@@ -41,6 +41,8 @@ export function Dialog({ open, onClose, title, description, children, footer, si
   const openRef = useRef(open);
   const onCloseRef = useRef(onClose);
   const activeRef = useRef(false);
+  /** Havia uma ajuda (popover) aberta quando o clique começou: ele fecha só a ajuda. */
+  const tipOpenRef = useRef(false);
 
   useLayoutEffect(() => {
     openRef.current = open;
@@ -84,8 +86,11 @@ export function Dialog({ open, onClose, title, description, children, footer, si
         e.preventDefault();
         onClose();
       }}
+      onPointerDown={(e) => {
+        tipOpenRef.current = typeof e.currentTarget.showPopover === "function" && e.currentTarget.querySelector("[popover=auto]:popover-open") !== null;
+      }}
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget && !tipOpenRef.current) onClose();
       }}
       className={cn(
         "m-auto max-h-none w-[calc(100%-32px)] max-w-none bg-transparent p-0 text-text",

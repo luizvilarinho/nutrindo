@@ -20,6 +20,7 @@ function row(id: string, name: string, values: Partial<PatientRow> = {}): Patien
     adherence7: adherenceOf(),
     attention: null,
     recentNote: null,
+    dueCents: 0,
     ...values,
   };
 }
@@ -54,6 +55,15 @@ describe("filtros da lista de pacientes", () => {
   });
 });
 
+describe("filtro de valor a receber", () => {
+  it("só quem tem valor; o inativo aparece em todos", () => {
+    const list = [row("1", "Ana", { dueCents: 20000 }), row("2", "Bia"), row("3", "Caio", { dueCents: 100, active: false, access: "inativo" })];
+    expect(ids(filterPatientRows(list, { focus: "a-receber" }))).toEqual(["1"]);
+    expect(ids(filterPatientRows(list, { focus: "a-receber", situation: "todos" }))).toEqual(["1", "3"]);
+    expect(ids(filterPatientRows(list, { focus: "atencao", situation: "todos" }))).toEqual([]);
+  });
+});
+
 describe("ordenação da lista de pacientes", () => {
   it("por nome, menor adesão e último check-in mais antigo (sem dado vai para o fim)", () => {
     expect(ids(sortPatientRows([...rows], "nome"))).toEqual(["3", "4", "1", "2", "5"]);
@@ -71,7 +81,8 @@ describe("buildPatientRow", () => {
       adherence7: adherenceOf(),
       attention: null,
       recentNote: null,
+      dueCents: 30000,
     });
-    expect(r).toMatchObject({ access: "convite-pendente", hasDraft: true, currentPlan: null, invite: { token: "t", status: "pendente" } });
+    expect(r).toMatchObject({ dueCents: 30000, access: "convite-pendente", hasDraft: true, currentPlan: null, invite: { token: "t", status: "pendente" } });
   });
 });

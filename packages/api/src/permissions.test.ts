@@ -1,5 +1,6 @@
+import { randomUUID } from "node:crypto";
 import { TRPCError } from "@trpc/server";
-import { APP_TIME_ZONE, TERMS_VERSION, todayIn, type GoalValues, type PatientData } from "@nutrindo/core";
+import { APP_TIME_ZONE, TERMS_VERSION, todayIn, type GoalValues, type MonthOverview, type PatientData } from "@nutrindo/core";
 import { schema, type Database } from "@nutrindo/db";
 import { eq } from "drizzle-orm";
 import { afterAll, describe, expect, it } from "vitest";
@@ -7,6 +8,7 @@ import { appRouter } from "./root";
 import {
   callerFor,
   closeTestDb,
+  createCarePackage,
   createNutritionist,
   createPatient,
   createPlan,
@@ -37,6 +39,10 @@ type Ids = {
   measureB: string;
   checkInB: string;
   inviteTokenB: string;
+  packageB: string;
+  paymentB: string;
+  sessionB: string;
+  chargeTokenB: string;
   month: string;
 };
 
@@ -55,6 +61,19 @@ const PATIENT: PatientData = { name: "Paciente Novo", email: null, phone: null, 
 const OWN_FOOD = { name: "Pão da casa", group: null, referenceGrams: 50, kcal: 130, proteinG: 4, carbsG: 25, fatG: 1, fiberG: 1, measures: [] };
 const GOAL: GoalValues = { kcal: 1800, proteinG: 110, carbsG: 200, fatG: 60, fiberG: 25, macroInputMode: "g", referenceWeightKg: null, source: "manual" };
 const CONTENT = { generalNotes: "", meals: [{ id: "m1", name: "Almoço", time: "12:00", items: [], notes: "", options: [] }] };
+const PACKAGE = {
+  kind: "pacote" as const,
+  description: "",
+  sessionCount: 4,
+  usedBefore: 0,
+  priceCents: 60000,
+  contractedOn: "2026-01-05",
+  paymentDueOn: null,
+  validUntil: null,
+};
+const PAYMENT = { kind: "pagamento" as const, amountCents: 1000, paidOn: "2026-01-06", method: "pix" as const, note: "" };
+const SESSION = { date: "2026-01-07", result: "realizada" as const };
+const PIX = { keyType: "email" as const, key: "chave@exemplo.test", holderName: "Quem Recebe", city: "Natal" };
 const MEASURE = { label: "fatia", plural: "fatias", grams: 25 };
 
 /**
@@ -162,6 +181,15 @@ const PROCEDURES: Record<string, Entry> = {
     call: (c) => c.followUp.dashboard(),
     own: (r: object) => expect(JSON.stringify(r)).not.toContain(B_NAME),
   },
+  // Janeiro de 2026: mês dos lançamentos da B no setup.
+  "followUp.month": {
+    kind: "nutritionist",
+    call: (c) => c.followUp.month({ month: "2026-01" }),
+    own: (r: MonthOverview) => {
+      expect(r.payments).toEqual([]);
+      expect(r.summary).toMatchObject({ paidCents: 0, sessionsDone: 0, patientsSeen: 0 });
+    },
+  },
   "followUp.search": {
     kind: "nutritionist",
     call: (c) => c.followUp.search({ query: B_NAME }),
@@ -217,12 +245,25 @@ const PROCEDURES: Record<string, Entry> = {
   "plans.publishChecks": { kind: "nutritionist", call: (c, ids) => c.plans.publishChecks({ id: ids.draftB }) },
   "plans.publish": { kind: "nutritionist", call: (c, ids) => c.plans.publish({ id: ids.draftB, revision: 0 }) },
   "plans.updateNotes": { kind: "nutritionist", call: (c, ids) => c.plans.updateNotes({ id: ids.planB, revision: 0, generalNotes: "x" }) },
+  "plans.edit": { kind: "nutritionist", call: (c, ids) => c.plans.edit({ planId: ids.planB }) },
+  "plans.unpublish": { kind: "nutritionist", call: (c, ids) => c.plans.unpublish({ id: ids.planB, revision: 0 }) },
   "plans.setEndDate": { kind: "nutritionist", call: (c, ids) => c.plans.setEndDate({ id: ids.planB, revision: 0, endsOn: null }) },
   "plans.pdfData": { kind: "nutritionist", call: (c, ids) => c.plans.pdfData({ id: ids.planB }) },
 
   "exports.full": { kind: "nutritionist", call: (c) => c.exports.full(), own: (r: { files: { content: string }[] }) => expect(JSON.stringify(r)).not.toContain(B_NAME) },
   // Só a exportação que a A acabou de fazer na linha de cima (a da B, feita no setup, não aparece).
   "exports.recent": { kind: "nutritionist", call: (c) => c.exports.recent(), own: (r: unknown[]) => expect(r).toHaveLength(1) },
+
+  // Janeiro de 2026: mês dos lançamentos da B no setup.
+  "exports.month": {
+    kind: "nutritionist",
+    call: (c) => c.exports.month({ month: "2026-01", withNames: true }),
+    own: (r: { files: { content: string }[] }) => {
+      expect(JSON.stringify(r)).not.toContain(B_NAME);
+      // Só o cabeçalho: nem o valor da B, sem nome, pode aparecer.
+      expect(r.files.at(-1)!.content.match(/<row /g)).toHaveLength(1);
+    },
+  },
 
   "subscription.get": {
     kind: "nutritionist",
@@ -253,6 +294,36 @@ const PROCEDURES: Record<string, Entry> = {
   },
   "subscription.cancelScheduledChange": { kind: "nutritionist", call: (c) => subscriptionRefusal(c.subscription.cancelScheduledChange()), own: refused },
   "subscription.cancel": { kind: "nutritionist", call: (c) => subscriptionRefusal(c.subscription.cancel()), own: refused },
+
+  // Dados válidos em todas, para a recusa vir do dono e não da validação.
+  "care.byPatient": { kind: "nutritionist", call: (c, ids) => c.care.byPatient({ patientId: ids.patientB }) },
+  "care.createPackage": { kind: "nutritionist", call: (c, ids) => c.care.createPackage({ id: randomUUID(), patientId: ids.patientB, data: PACKAGE }) },
+  "care.updatePackage": {
+    kind: "nutritionist",
+    call: (c, ids) => c.care.updatePackage({ patientId: ids.patientB, packageId: ids.packageB, data: PACKAGE, updatedAt: new Date().toISOString() }),
+  },
+  "care.closePackage": { kind: "nutritionist", call: (c, ids) => c.care.closePackage({ patientId: ids.patientB, packageId: ids.packageB }) },
+  "care.voidPackage": { kind: "nutritionist", call: (c, ids) => c.care.voidPackage({ patientId: ids.patientB, packageId: ids.packageB }) },
+  "care.addPayment": {
+    kind: "nutritionist",
+    call: (c, ids) => c.care.addPayment({ id: randomUUID(), patientId: ids.patientB, packageId: ids.packageB, data: PAYMENT }),
+  },
+  "care.voidPayment": { kind: "nutritionist", call: (c, ids) => c.care.voidPayment({ patientId: ids.patientB, paymentId: ids.paymentB }) },
+  "care.addSession": {
+    kind: "nutritionist",
+    call: (c, ids) => c.care.addSession({ id: randomUUID(), patientId: ids.patientB, data: SESSION, use: { kind: "pacote", packageId: ids.packageB } }),
+  },
+  "care.voidSession": { kind: "nutritionist", call: (c, ids) => c.care.voidSession({ patientId: ids.patientB, sessionId: ids.sessionB }) },
+  "care.createCharge": {
+    kind: "nutritionist",
+    call: (c, ids) => c.care.createCharge({ id: randomUUID(), patientId: ids.patientB, packageId: ids.packageB, amountCents: 1000 }),
+  },
+  "care.publicCharge": { kind: "public", call: (c, ids) => c.care.publicCharge({ token: ids.chargeTokenB }) },
+
+  // A nutricionista B tem chave cadastrada; a A, não.
+  "pix.get": { kind: "nutritionist", call: (c) => c.pix.get(), own: (r: object) => expect(r).toMatchObject({ pix: null, openCharges: 0 }) },
+  "pix.save": { kind: "nutritionist", call: (c) => c.pix.save(PIX), own: (r: object) => expect(r).toMatchObject({ revokedCharges: 0 }) },
+  "pix.remove": { kind: "nutritionist", call: (c) => c.pix.remove(), own: (r: object) => expect(r).toMatchObject({ revokedCharges: 0 }) },
 
   "patientArea.home": {
     kind: "authed",
@@ -316,6 +387,10 @@ async function setup(tx: Database) {
       note: B_NAME,
     })
     .returning({ id: schema.checkIns.id });
+  await callerFor(tx, b).pix.save({ ...PIX, holderName: B_NAME });
+  const packageB = await createCarePackage(tx, ofB.patient, { description: B_NAME, paidCents: 20000, sessions: 1 });
+  const careB = await callerFor(tx, b).care.byPatient({ patientId: ofB.patient.id });
+  const charge = await callerFor(tx, b).care.createCharge({ id: randomUUID(), patientId: ofB.patient.id, packageId: packageB.id, amountCents: 5000 });
   await callerFor(tx, b).exports.full();
   const [invite] = await tx.select({ token: schema.invites.token }).from(schema.invites).where(eq(schema.invites.patientId, ofB.patient.id)).limit(1);
 
@@ -329,6 +404,10 @@ async function setup(tx: Database) {
     measureB: measure!.id,
     checkInB: checkIn!.id,
     inviteTokenB: invite!.token,
+    packageB: packageB.id,
+    paymentB: careB.history.find((e) => e.type === "pagamento")!.id,
+    sessionB: careB.history.find((e) => e.type === "consulta")!.id,
+    chargeTokenB: charge.token,
     month: todayIn(APP_TIME_ZONE, new Date()).slice(0, 7),
   };
   return { a, b, ofB, ids };
@@ -373,6 +452,24 @@ describe.skipIf(!hasDb)("permissões de todas as procedures", () => {
           await entry.check(caller, ids);
         }
       }
+    }));
+
+  it("care: paciente da A com contratação, pagamento e consulta da B responde NOT_FOUND", () =>
+    withRollback(async (tx) => {
+      const { a, ids } = await setup(tx);
+      const { care } = callerFor(tx, a);
+      const patientId = ids.patientA;
+      const calls: [string, () => Promise<unknown>][] = [
+        ["updatePackage", () => care.updatePackage({ patientId, packageId: ids.packageB, data: PACKAGE, updatedAt: new Date().toISOString() })],
+        ["closePackage", () => care.closePackage({ patientId, packageId: ids.packageB })],
+        ["voidPackage", () => care.voidPackage({ patientId, packageId: ids.packageB })],
+        ["addPayment", () => care.addPayment({ id: randomUUID(), patientId, packageId: ids.packageB, data: PAYMENT })],
+        ["voidPayment", () => care.voidPayment({ patientId, paymentId: ids.paymentB })],
+        ["addSession", () => care.addSession({ id: randomUUID(), patientId, data: SESSION, use: { kind: "pacote", packageId: ids.packageB } })],
+        ["voidSession", () => care.voidSession({ patientId, sessionId: ids.sessionB })],
+        ["createCharge", () => care.createCharge({ id: randomUUID(), patientId, packageId: ids.packageB, amountCents: 1000 })],
+      ];
+      for (const [name, call] of calls) await expect(call(), name).rejects.toMatchObject({ code: "NOT_FOUND" });
     }));
 
   it("paciente não chama procedure de nutricionista", () =>

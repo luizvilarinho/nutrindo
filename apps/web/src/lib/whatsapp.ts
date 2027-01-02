@@ -1,5 +1,6 @@
+import { fmtCents } from "@nutrindo/core";
 import { firstName } from "./format";
-import { appOrigin, inviteUrl } from "./links";
+import { appOrigin, inviteUrl, payUrl } from "./links";
 
 /** Link do WhatsApp. Sem telefone, abre o WhatsApp para escolher o contato. */
 export function whatsappUrl(phone: string | null | undefined, text: string): string {
@@ -23,4 +24,17 @@ export function inviteShareText(patient: { name: string }, nutritionistName: str
 /** Mensagem genérica, quando o paciente ainda não tem plano. */
 export function genericShareText(patient: { name: string }, nutritionistName: string): string {
   return `Olá, ${firstName(patient.name)}! Aqui é ${nutritionistName}.`;
+}
+
+/** Mensagem da cobrança por Pix. O código fica na página do link, fora da mensagem. */
+export function chargeShareText(
+  patient: { name: string },
+  nutritionistName: string,
+  charge: { token: string; amountCents: number; description: string },
+): string {
+  return [
+    `Olá, ${firstName(patient.name)}! Segue o link para pagamento via Pix no valor de ${fmtCents(charge.amountCents)} referente a (${charge.description}):`,
+    payUrl(charge.token),
+    nutritionistName,
+  ].join("\n");
 }

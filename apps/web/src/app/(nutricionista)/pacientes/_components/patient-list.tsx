@@ -8,6 +8,7 @@ import { PlanStatusBadge } from "@/components/domain/plan-status-badge";
 import { PageContainer } from "@/components/page-container";
 import { PageHeader } from "@/components/page-header";
 import { Avatar, avatarTone } from "@/components/ui/avatar";
+import { Badge } from "@/components/ui/badge";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -22,7 +23,7 @@ import { usePatientCount, usePatientList } from "@/lib/api/patients";
 import { cn } from "@/lib/cn";
 import { ageFromBirth, daysSince, fmtDateShort, fmtNumber, fmtPercent, fmtRelative } from "@/lib/format";
 import { attentionBadge } from "@/components/domain/attention";
-import type { Adherence, PatientListFilter, PatientRow as Row } from "@nutrindo/core";
+import { fmtCents, type Adherence, type PatientRow as Row } from "@nutrindo/core";
 import { InviteQueueDialog } from "./invite-queue-dialog";
 import { rememberPatientListHref } from "./list-href";
 import type { ListParams } from "./list-params";
@@ -30,8 +31,6 @@ import type { ListParams } from "./list-params";
 const PAGE_SIZE = 20;
 /** Observação de check-in nos últimos N dias ganha o ícone de mensagem na linha (a API manda só essas). */
 const NOTE_DAYS = 3;
-
-type Situation = NonNullable<PatientListFilter["situation"]>;
 
 const PLAN_OPTIONS: { value: ListParams["plan"]; label: string }[] = [
   { value: "todos", label: "Plano: todos" },
@@ -119,9 +118,11 @@ type RowProps = {
   inactivityDays: number;
   selected: boolean;
   onToggle: (patient: Row) => void;
+  /** Abre direto na aba Consultas (lista de quem tem valor a receber). */
+  toCare: boolean;
 };
 
-function PatientRow({ patient, showReason, inactivityDays, selected, onToggle }: RowProps) {
+function PatientRow({ patient, showReason, inactivityDays, selected, onToggle, toCare }: RowProps) {
   const lastAt = patient.lastCheckInAt;
   const note = patient.recentNote;
   const age = ageFromBirth(patient.birthDate);
@@ -142,7 +143,7 @@ function PatientRow({ patient, showReason, inactivityDays, selected, onToggle }:
         <span aria-hidden="true" className={SELECT_CELL} />
       )}
       <Link
-        href={`/pacientes/${patient.id}`}
+        href={`/pacientes/${patient.id}${toCare ? "/consultas" : ""}`}
         className={cn(ROW_GRID, "min-h-18 min-w-0 flex-1 items-center py-4 pr-4 transition-colors duration-150 ease-out hover:bg-surface-muted sm:py-2 sm:pr-6")}
       >
         <span className="flex min-w-0 items-center gap-4 [grid-area:who] sm:[grid-area:auto]">
@@ -159,13 +160,16 @@ function PatientRow({ patient, showReason, inactivityDays, selected, onToggle }:
                 </span>
               )}
             </span>
-            {entry ? (
-              <span className="flex min-w-0">{attentionBadge(entry)}</span>
-            ) : (
-              <span className="truncate type-body-sm text-text-tertiary" title={about}>
-                {about}
-              </span>
-            )}
+            <span className={cn("flex min-w-0 items-center gap-2", entry && "flex-wrap")}>
+              {entry ? (
+                attentionBadge(entry)
+              ) : (
+                <span className="truncate type-body-sm text-text-tertiary" title={about}>
+                  {about}
+                </span>
+              )}
+              {patient.dueCents > 0 && <Badge tone="warning">Falta {fmtCents(patient.dueCents)}</Badge>}
+            </span>
           </span>
         </span>
         <span className="flex [grid-area:plan] sm:[grid-area:auto]">
@@ -197,7 +201,7 @@ function PatientRow({ patient, showReason, inactivityDays, selected, onToggle }:
  */
 export function PatientList({ initial }: { initial: ListParams }) {
   const [query, setQuery] = useState("");
-  const [situation, setSituation] = useState<Situation>("ativos");
+  const [situation, setSituation] = useState(initial.situation);
   const [plan, setPlan] = useState(initial.plan);
   const [focus, setFocus] = useState(initial.focus);
   const [access, setAccess] = useState(initial.access);
@@ -212,10 +216,11 @@ export function PatientList({ initial }: { initial: ListParams }) {
   const createInvite = useCreateInvite();
   const toast = useToast();
 
-  // Mantém foco, acesso, plano e ordem na URL (sem navegar), para recarregar ou compartilhar a mesma visão.
+  // Mantém situação, foco, acesso, plano e ordem na URL (sem navegar), para recarregar ou compartilhar a mesma visão.
   useEffect(() => {
     const url = new URL(window.location.href);
     const entries: [string, string, string][] = [
+      ["situacao", situation, "ativos"],
       ["foco", focus, "todos"],
       ["acesso", access, "todos"],
       ["plano", plan, "todos"],
@@ -228,7 +233,7 @@ export function PatientList({ initial }: { initial: ListParams }) {
     const next = url.pathname + url.search;
     if (next !== window.location.pathname + window.location.search) window.history.replaceState(null, "", next);
     rememberPatientListHref(next);
-  }, [focus, access, plan, sort]);
+  }, [situation, focus, access, plan, sort]);
 
   const activeCount = count.active;
   const inactiveCount = count.total - activeCount;
@@ -251,6 +256,7 @@ export function PatientList({ initial }: { initial: ListParams }) {
     { value: "pouco-registro", label: "Pouco registro" },
     { value: "nao-lido", label: "Plano não lido" },
     { value: "sem-plano", label: "Sem plano publicado" },
+    { value: "a-receber", label: "Com valor a receber" },
   ];
 
   /** Troca um filtro e volta para a primeira página. */
@@ -448,7 +454,11 @@ export function PatientList({ initial }: { initial: ListParams }) {
           <EmptyState
             compact
             title={query.trim() ? `Nenhum paciente encontrado para "${query.trim()}"` : "Nenhum paciente com esses filtros"}
-            description="Confira a grafia ou mude os filtros."
+            description={
+              focus === "a-receber" && situation === "ativos"
+                ? "Nenhum paciente ativo com valor a receber. Para incluir os inativos, escolha Todos."
+                : "Confira a grafia ou mude os filtros."
+            }
             actions={
               filtersOn && (
                 <Button variant="secondary" onClick={clearFilters}>
@@ -486,9 +496,15 @@ export function PatientList({ initial }: { initial: ListParams }) {
                   inactivityDays={inactivityDays}
                   selected={selected.has(p.id)}
                   onToggle={toggle}
+                  toCare={focus === "a-receber"}
                 />
               ))}
             </ul>
+            {focus === "a-receber" && situation === "ativos" && (
+              <p className="border-t border-border px-4 py-4 type-body-sm text-text-secondary sm:px-6">
+                Pacientes inativos não aparecem aqui. Para incluí-los, escolha Todos.
+              </p>
+            )}
             <div className="flex flex-wrap items-center justify-between gap-4 border-t border-border px-4 py-4 sm:px-6">
               <span className="type-body-sm text-text-tertiary tabular-nums" aria-live="polite">
                 Mostrando {fmtNumber(start + 1)}–{fmtNumber(start + rows.length)} de {fmtNumber(filtered.length)}

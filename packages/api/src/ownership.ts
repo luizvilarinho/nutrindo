@@ -1,6 +1,8 @@
 import { TRPCError } from "@trpc/server";
+import type { CarePackage } from "@nutrindo/core";
 import { schema } from "@nutrindo/db";
 import { and, eq, isNull, or } from "drizzle-orm";
+import { loadCarePackages } from "./care-data";
 import type { DbExecutor } from "./db";
 
 const { foods, householdMeasures, patients, plans, templates } = schema;
@@ -19,6 +21,25 @@ export async function assertOwnPatient(tx: DbExecutor, nutritionistId: string, p
     .where(and(eq(patients.id, patientId), eq(patients.nutritionistId, nutritionistId)))
     .limit(1);
   return row ?? notFound("Paciente não encontrado.");
+}
+
+/**
+ * Trava o paciente até o commit, já conferindo o dono: dois lançamentos dele ao mesmo tempo (duas abas) entram
+ * um depois do outro. `no key update` não bloqueia quem só referencia o paciente (check-in, plano).
+ */
+export async function lockOwnPatient(tx: DbExecutor, nutritionistId: string, patientId: string): Promise<void> {
+  const [row] = await tx
+    .select({ id: patients.id })
+    .from(patients)
+    .where(and(eq(patients.id, patientId), eq(patients.nutritionistId, nutritionistId)))
+    .for("no key update");
+  if (!row) notFound("Paciente não encontrado.");
+}
+
+/** Contratação do paciente, com o saldo calculado. O dono é conferido antes, pelo paciente. */
+export async function assertPatientPackage(tx: DbExecutor, patientId: string, packageId: string): Promise<CarePackage> {
+  const packages = (await loadCarePackages(tx, [patientId], { onlyOpen: false })).get(patientId) ?? [];
+  return packages.find((p) => p.id === packageId) ?? notFound("Contratação não encontrada.");
 }
 
 export async function assertOwnPlan(tx: DbExecutor, nutritionistId: string, planId: string) {

@@ -25,10 +25,15 @@ import { useViewer } from "@/lib/api/viewer";
 import { ageFromBirth, firstName, fmtDateShort, fmtMonthYear, fmtTime } from "@/lib/format";
 import { inviteUrl } from "@/lib/links";
 import { genericShareText, planShareText, whatsappUrl } from "@/lib/whatsapp";
+import { fmtCents } from "@nutrindo/core";
 import { usePatientListHref } from "../../_components/list-href";
+import { remainingLabel } from "../_lib/care";
 import { EditPatientDialog, InviteDialog } from "./patient-dialogs";
 
 const SAVE_ERROR = "Não foi possível salvar. Tente de novo.";
+
+/** Selo que leva à aba Consultas: a área de toque passa da borda do selo até 48px de altura. */
+const BADGE_LINK = "relative inline-flex rounded-sm underline-offset-2 after:absolute after:inset-x-0 after:-inset-y-3 hover:underline";
 
 /**
  * `?convite=1`: o diálogo de convite abre sozinho depois do cadastro com convite (fluxo de "Novo paciente").
@@ -105,7 +110,7 @@ export function PatientLayout({ patientId, children }: { patientId: string; chil
     );
   }
 
-  const { patient, overview } = query.data;
+  const { patient, overview, care } = query.data;
   const { current, drafts } = overview.plans;
   const status = overview.access;
   const invite = patient.invite;
@@ -126,6 +131,7 @@ export function PatientLayout({ patientId, children }: { patientId: string; chil
     { href: `${base}/metas`, label: "Metas" },
     { href: `${base}/planos`, label: "Planos" },
     { href: `${base}/adesao`, label: "Adesão" },
+    { href: `${base}/consultas`, label: "Consultas" },
   ];
 
   /** Ação de um clique: em erro, o aviso padrão. */
@@ -210,6 +216,19 @@ export function PatientLayout({ patientId, children }: { patientId: string; chil
                     </Badge>
                   ))}
                 {patient.hideNumbers && <Badge tone="neutral">Calorias e macros ocultos para o paciente</Badge>}
+                {care.remaining > 0 && (
+                  <Link href={`${base}/consultas`} className={BADGE_LINK}>
+                    <Badge tone="neutral">
+                      {remainingLabel(care.remaining, care.total)}
+                      {care.total !== null && " consultas"}
+                    </Badge>
+                  </Link>
+                )}
+                {care.dueCents > 0 && (
+                  <Link href={`${base}/consultas`} className={BADGE_LINK}>
+                    <Badge tone="warning">Falta receber {fmtCents(care.dueCents)}</Badge>
+                  </Link>
+                )}
               </div>
             </div>
           </div>
@@ -226,7 +245,7 @@ export function PatientLayout({ patientId, children }: { patientId: string; chil
             </Link>
           )}
           {patient.active && (
-            <Button variant="primary" className="flex-1 sm:flex-none" onClick={() => setNewPlanOpen(true)}>
+            <Button variant={current ? "secondary" : "primary"} className="flex-1 sm:flex-none" onClick={() => setNewPlanOpen(true)}>
               <Plus aria-hidden="true" className="size-4" />
               Novo plano
             </Button>

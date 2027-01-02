@@ -5,8 +5,8 @@ import type { CheckIn, Invite, Patient } from "./domain";
 import type { PlanListStatus } from "./plan";
 import { matchesText } from "./text";
 
-/** Foco da lista: quem precisa de atenção (por motivo) ou quem ainda não tem plano publicado. */
-export type PatientFocus = "todos" | "atencao" | "sem-checkin" | "pouco-registro" | "nao-lido" | "sem-plano";
+/** Foco da lista: quem precisa de atenção (por motivo), quem ainda não tem plano publicado ou quem tem valor a receber. */
+export type PatientFocus = "todos" | "atencao" | "sem-checkin" | "pouco-registro" | "nao-lido" | "sem-plano" | "a-receber";
 
 export type PatientSort = "nome" | "adesao" | "checkin";
 
@@ -39,6 +39,8 @@ export type PatientRow = {
   adherence7: Adherence;
   attention: { reason: AttentionReason; value: number; since: string | null } | null;
   recentNote: { at: string; note: string } | null;
+  /** Falta receber nas contratações abertas. */
+  dueCents: number;
 };
 
 type PatientFields = Pick<Patient, "id" | "name" | "email" | "phone" | "birthDate" | "objective" | "active" | "invite">;
@@ -52,6 +54,7 @@ export function buildPatientRow(input: {
   adherence7: Adherence;
   attention: Pick<AttentionEntry<unknown>, "reason" | "value" | "since"> | null;
   recentNote: Pick<CheckIn, "at" | "note"> | null;
+  dueCents: number;
 }): PatientRow {
   const { patient, plans } = input;
   const inv = patient.invite;
@@ -72,6 +75,7 @@ export function buildPatientRow(input: {
     adherence7: input.adherence7,
     attention: input.attention ? { reason: input.attention.reason, value: input.attention.value, since: input.attention.since } : null,
     recentNote: input.recentNote ? { at: input.recentNote.at, note: input.recentNote.note } : null,
+    dueCents: input.dueCents,
   };
 }
 
@@ -91,6 +95,7 @@ export function filterPatientRows<R extends PatientRow>(rows: R[], filter: Patie
     .filter((r) => {
       if (focus === "todos") return true;
       if (focus === "sem-plano") return r.currentPlan === null;
+      if (focus === "a-receber") return r.dueCents > 0;
       const reason = r.attention?.reason;
       return focus === "atencao" ? reason !== undefined : reason === focus;
     })

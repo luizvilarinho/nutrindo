@@ -9,14 +9,11 @@ import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ErrorState } from "@/components/ui/error-state";
 import { usePatientProgress } from "@/lib/api/patient-area";
-import { daysBetween, firstName, fmtDateLong, fmtDateShort, fmtDayMonth, fmtTime, toISODate } from "@/lib/format";
-import { mealsForDate } from "@nutrindo/core";
+import { firstName, fmtDateLong, fmtDateShort, fmtDayMonth, fmtTime, toISODate } from "@/lib/format";
+import { mealsForDate, RETRO_DAYS } from "@nutrindo/core";
 import { usePatientArea } from "../_lib/patient-area";
 import { CheckInControl } from "./check-in-control";
 import { NoLinkState, NoPlanState, PatientPageSkeleton } from "./plan-blocks";
-
-/** Dias anteriores que ainda podem ser registrados (ontem e mais dois). */
-const RETRO_DAYS = 3;
 
 /** Estados de dia com algum registro. */
 const RECORDED = new Set(["ok", "part", "miss"]);
@@ -44,8 +41,8 @@ export function ProgressView() {
   const nutriFirst = firstName(home.data.nutritionistName);
   const title = <h1 className="type-h1">Seu progresso</h1>;
   const hasCheckIns = progress.data.hasCheckIns;
-  // Sem registros, o calendário ainda aparece se algum dia anterior puder ser registrado (plano publicado antes de hoje).
-  const canRegisterPast = current?.publishedAt != null && toISODate(current.publishedAt) < today;
+  // Sem registros, o calendário ainda aparece se algum dia anterior puder ser registrado.
+  const canRegisterPast = progress.data.openDays.some((d) => d.mealIds.length > 0);
 
   if (!hasCheckIns && !canRegisterPast) {
     return (
@@ -62,7 +59,7 @@ export function ProgressView() {
             }
           />
         ) : (
-          <NoPlanState nutritionistFirstName={nutriFirst} />
+          <NoPlanState nutritionistFirstName={nutriFirst} hadPlan={home.data.hadPlan} />
         )}
       </>
     );
@@ -72,16 +69,12 @@ export function ProgressView() {
   const weekCount = progress.data.week.filter((d) => d.date <= today && RECORDED.has(d.status)).length;
   const days = new Map(progress.data.days.map((d) => [d.date, d.status]));
   const dayList = progress.data.checkIns.filter((c) => c.date === selected).sort((a, b) => a.at.localeCompare(b.at));
-  const daysAgo = daysBetween(selected, today);
   /** Refeições da dieta do dia escolhido (nenhuma em dia sem dieta). */
   const mealsOfSelected = current ? mealsForDate(current, selected) : [];
-  const canRegister =
-    current !== null &&
-    mealsOfSelected.length > 0 &&
-    current.publishedAt !== null &&
-    daysAgo >= 1 &&
-    daysAgo <= RETRO_DAYS &&
-    selected >= toISODate(current.publishedAt);
+  /** Refeições que ainda aceitam registro no dia anterior escolhido. */
+  const openIds = new Set(progress.data.openDays.find((d) => d.date === selected)?.mealIds);
+  const openMeals = mealsOfSelected.filter((m) => openIds.has(m.id));
+  const canRegister = openMeals.length > 0;
   const editing = canRegister && registering === selected;
 
   return (
@@ -141,7 +134,7 @@ export function ProgressView() {
           <>
             <p className="type-body text-text-secondary">Conte como foi cada refeição deste dia. Dá para registrar até {RETRO_DAYS} dias atrás.</p>
             <ul className="flex flex-col">
-              {[...mealsOfSelected]
+              {[...openMeals]
                 .sort((a, b) => a.time.localeCompare(b.time))
                 .map((m) => (
                   <li key={m.id} className="flex flex-col gap-4 border-t border-border py-4 first:border-t-0 first:pt-0 last:pb-0">
@@ -164,7 +157,7 @@ export function ProgressView() {
         ) : dayList.length === 0 ? (
           <div className="flex flex-col items-start gap-2">
             <p className="type-body text-text-secondary">
-              {days.get(selected) === "off" ? "Seu plano não tem dieta neste dia." : "Nenhum registro neste dia."}
+              {days.get(selected) === "off" ? "Você não tinha dieta neste dia." : "Nenhum registro neste dia."}
             </p>
             {selected === today && mealsOfSelected.length > 0 && (
               <Link href="/p/hoje" className={buttonClasses("ghost")}>

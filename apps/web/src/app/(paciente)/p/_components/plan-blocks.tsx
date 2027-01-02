@@ -78,12 +78,34 @@ export function NoLinkState({ withActions = false }: { withActions?: boolean }) 
 }
 
 /** Estado sem plano publicado (Hoje, Plano completo e Progresso). */
-export function NoPlanState({ nutritionistFirstName }: { nutritionistFirstName: string }) {
+export function NoPlanState({ nutritionistFirstName, hadPlan }: { nutritionistFirstName: string; hadPlan: boolean }) {
+  if (hadPlan) {
+    return (
+      <EmptyState
+        title="Você está sem plano no momento"
+        description={`Seu plano anterior foi encerrado. Quando ${nutritionistFirstName} publicar outro, ele aparece aqui. Seus registros continuam guardados.`}
+      />
+    );
+  }
   return (
     <EmptyState
       title="Seu plano ainda está sendo preparado"
       description={`Quando ${nutritionistFirstName} publicar, ele aparece aqui.`}
     />
+  );
+}
+
+/** Orientação de suplementação do plano; some quando vazia. */
+export function SupplementsCard({ text }: { text: string | undefined }) {
+  const titleId = useId();
+  if (!text?.trim()) return null;
+  return (
+    <Card aria-labelledby={titleId}>
+      <h2 id={titleId} className="type-h4">
+        Suplementação
+      </h2>
+      <p className="type-body-lg break-words whitespace-pre-line text-text">{text}</p>
+    </Card>
   );
 }
 

@@ -7,3 +7,13 @@ export function appOrigin(): string {
 export function inviteUrl(token: string): string {
   return `${appOrigin()}/convite/${token}`;
 }
+
+/** Link público de pagamento por Pix. */
+export function payUrl(token: string): string {
+  return `${appOrigin()}/pagar/${token}`;
+}
+
+/** Cadastro ou troca da chave Pix a partir da cobrança de um paciente: abre o formulário e, ao salvar, volta para ele. */
+export function pixSetupHref(patientId: string): string {
+  return `/configuracoes?paciente=${patientId}#receber`;
+}

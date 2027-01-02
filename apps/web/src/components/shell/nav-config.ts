@@ -1,4 +1,4 @@
-import { Apple, CalendarDays, ClipboardList, House, LayoutTemplate, Settings, Stethoscope, Sun, User, UserRound, Users, type LucideIcon } from "lucide-react";
+import { Apple, CalendarDays, ChartColumn, ClipboardList, House, LayoutTemplate, Settings, Stethoscope, Sun, User, UserRound, Users, type LucideIcon } from "lucide-react";
 
 export type NavItem = {
   href: string;
@@ -16,6 +16,9 @@ export const NUTRITIONIST_NAV: NavItem[] = [
   { href: "/modelos", label: "Modelos", icon: LayoutTemplate },
   { href: "/alimentos", label: "Alimentos", icon: Apple },
 ];
+
+/** Tela do mês. Único lugar com o nome dela: menu, título da página e da aba. No celular fica em "Mais". */
+export const MONTH_NAV: NavItem = { href: "/mes", label: "Meu mês", icon: ChartColumn };
 
 export const SETTINGS_NAV: NavItem = { href: "/configuracoes", label: "Configurações", icon: Settings };
 

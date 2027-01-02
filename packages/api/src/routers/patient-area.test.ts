@@ -110,6 +110,97 @@ describe.skipIf(!hasDb)("patientArea", () => {
       expect(overview.adherence7).toMatchObject({ expected: 2, totalDays: 2, daysWithCheckIn: 2 });
     }));
 
+  it("editar e republicar mantém os registros do dia e dos dias anteriores", () =>
+    withRollback(async (tx) => {
+      const { nutri, patient, plan, caller } = await setup(tx);
+      const nutriCaller = callerFor(tx, nutri);
+      const today = todayIn(APP_TIME_ZONE, new Date());
+      const yesterday = addDays(today, -1);
+      await caller.patientArea.checkIn.upsert({ planId: plan.id, mealId: "m1", status: "segui" });
+      await caller.patientArea.checkIn.upsert({ planId: plan.id, mealId: "m1", status: "segui", date: yesterday });
+      const registered = async () => (await nutriCaller.patients.get({ id: patient.id })).overview.adherence7.checkIns;
+      const before = await registered();
+
+      const [src] = await tx.select().from(schema.plans).where(eq(schema.plans.id, plan.id));
+      const { id } = await nutriCaller.plans.edit({ planId: plan.id });
+      // A edição tira o almoço e inclui uma ceia; publicada direto, porque as refeições do teste não têm alimentos.
+      const [cafe, almoco] = src!.content.meals;
+      await tx.update(schema.plans).set({ status: "archived", archivedAt: new Date() }).where(eq(schema.plans.id, plan.id));
+      const [draft] = await tx.select().from(schema.plans).where(eq(schema.plans.id, id));
+      expect(draft!.content.meals.map((m) => m.id)).toEqual(["m1", "m2"]);
+      await tx
+        .update(schema.plans)
+        .set({ status: "published", publishedAt: new Date(), content: { generalNotes: "", meals: [cafe!, { ...almoco!, id: "ceia", name: "Ceia" }] } })
+        .where(eq(schema.plans.id, id));
+
+      const home = await caller.patientArea.home();
+      expect(home.plan?.id).toBe(id);
+      expect(home.checkInsToday.map((c) => c.mealId)).toEqual(["m1"]);
+      await caller.patientArea.checkIn.upsert({ planId: id, mealId: "m1", status: "parcial" });
+      await caller.patientArea.checkIn.upsert({ planId: id, mealId: "m1", status: "nao", date: yesterday });
+      expect(await registered()).toBe(before);
+      const { openDays } = await caller.patientArea.progress({ month: today.slice(0, 7) });
+      expect(openDays.map((d) => d.mealIds)).toEqual([["m1"], ["m1"], ["m1"]]);
+      // Ontem a ceia não existia.
+      await expect(caller.patientArea.checkIn.upsert({ planId: id, mealId: "ceia", status: "segui", date: yesterday })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      await caller.patientArea.checkIn.upsert({ planId: id, mealId: "ceia", status: "segui" });
+    }));
+
+  it("plano tirado do ar: o paciente fica sem plano e os dias seguintes não contam como falta", () =>
+    withRollback(async (tx) => {
+      const { nutri, patient, plan, caller } = await setup(tx);
+      const today = todayIn(APP_TIME_ZONE, new Date());
+      expect((await caller.patientArea.home()).hadPlan).toBe(false);
+      await tx.update(schema.plans).set({ status: "archived", archivedAt: new Date(Date.now() - 2 * 86_400_000) }).where(eq(schema.plans.id, plan.id));
+      expect(await caller.patientArea.home()).toMatchObject({ state: "ok", plan: null, hadPlan: true });
+      const status = async (date: string) => (await caller.patientArea.progress({ month: date.slice(0, 7) })).days.find((d) => d.date === date)?.status;
+      expect(await status(addDays(today, -2))).toBe("empty");
+      expect(await status(addDays(today, -1))).toBe("off");
+
+      // Com um plano novo hoje, ontem continua sem plano: não aceita registro nem entra nas refeições previstas.
+      const next = await createPlan(tx, patient, nutri.id, { publishedAt: new Date() });
+      expect(await status(addDays(today, -1))).toBe("off");
+      const { openDays } = await caller.patientArea.progress({ month: today.slice(0, 7) });
+      expect(openDays[0]).toEqual({ date: addDays(today, -1), mealIds: [] });
+      await expect(
+        caller.patientArea.checkIn.upsert({ planId: next.id, mealId: "m1", status: "segui", date: addDays(today, -1) }),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    }));
+
+  it("editar o plano não muda o que era previsto antes; dias sem plano e folgas antigas ficam neutros no Resumo", () =>
+    withRollback(async (tx) => {
+      const { nutri, patient, plan } = await setup(tx);
+      const nutriCaller = callerFor(tx, nutri);
+      const today = todayIn(APP_TIME_ZONE, new Date());
+      const at = (days: number) => new Date(Date.now() - days * 86_400_000);
+      const [src] = await tx.select().from(schema.plans).where(eq(schema.plans.id, plan.id));
+      const [cafe] = src!.content.meals;
+      await tx.delete(schema.plans).where(eq(schema.plans.id, plan.id));
+      const meal = (id: string, dayId?: string) => ({ ...cafe!, id, name: id, time: "00:00", ...(dayId && { dayId }) });
+      const create = (publishedAt: Date, archivedAt: Date | null, content: NonNullable<typeof src>["content"]) =>
+        tx.insert(schema.plans).values({ ...src!, id: crypto.randomUUID(), status: archivedAt ? "archived" : "published", publishedAt, archivedAt, content });
+      const overview = async () => (await nutriCaller.patients.get({ id: patient.id })).overview;
+
+      // Dieta por dia só em um dia da semana (o de 8 dias atrás), tirada do ar há 5 dias.
+      const weekday = weekdayIndex(addDays(today, -8));
+      await create(at(10), at(5), { generalNotes: "", days: [{ id: "a", name: "A", weekdays: [weekday] }], meals: [meal("m1", "a")] });
+      let off = (await overview()).datesOff;
+      expect(off).not.toContain(addDays(today, -8));
+      expect(off).toContain(addDays(today, -7));
+      expect(off).toContain(addDays(today, -2));
+
+      // Versão de uma refeição por dia há 3 dias; hoje, editada para três.
+      await create(at(3), at(0), { generalNotes: "", meals: [meal("m1")] });
+      const before = (await overview()).adherence7.expected;
+      await create(new Date(), null, { generalNotes: "", meals: [meal("m1"), meal("m2"), meal("m3")] });
+      const after = await overview();
+      expect(before).toBe(4);
+      expect(after.adherence7.expected).toBe(before + 2);
+      off = after.datesOff;
+      expect(off).toContain(addDays(today, -4));
+      expect(off).not.toContain(addDays(today, -3));
+    }));
+
   it("telefone do nutricionista vai para o paciente; sem telefone, nulo", () =>
     withRollback(async (tx) => {
       const { nutri, caller } = await setup(tx);

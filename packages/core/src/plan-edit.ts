@@ -320,8 +320,12 @@ export function removeOption(plan: Plan, mealId: string, optionId: string): Plan
 
 // ---------- cópias e reorganização ----------
 
-/** Copia refeições com ids novos e sem snapshot (rascunhos e modelos usam os valores atuais). */
-export function cloneMeals(meals: Meal[], keepNotes = true): Meal[] {
+/**
+ * Copia refeições sem snapshot (rascunhos e modelos usam os valores atuais), com ids novos.
+ * `keepIds`: a cópia é uma nova versão do plano do mesmo paciente. O check-in é único por dia e id da
+ * refeição; trocar o id faria os registros do dia sumirem da tela e contarem em dobro.
+ */
+export function cloneMeals(meals: Meal[], keepNotes = true, keepIds = false): Meal[] {
   const sub = (s: Substitution): Substitution => {
     const { snapshot: _s, ...rest } = s;
     void _s;
@@ -330,7 +334,7 @@ export function cloneMeals(meals: Meal[], keepNotes = true): Meal[] {
   const item = (i: PlanItem): PlanItem => ({ ...sub(i), substitutions: i.substitutions.map(sub) });
   return meals.map((m) => ({
     ...m,
-    id: newLocalId("ml"),
+    id: keepIds ? m.id : newLocalId("ml"),
     notes: keepNotes ? m.notes : "",
     items: m.items.map(item),
     options: m.options.map((o) => ({ ...o, id: newLocalId("op"), notes: keepNotes ? o.notes : "", items: o.items.map(item) })),

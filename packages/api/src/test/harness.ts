@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
 import type { AppArea, ConsentKind, PlanContent } from "@nutrindo/core";
 import { TERMS_VERSION } from "@nutrindo/core";
-import { createDb, schema, type Database, type NewSubscriptionRow, type SubscriptionRow } from "@nutrindo/db";
+import { createDb, schema, sslOptions, type Database, type NewCarePackageRow, type NewSubscriptionRow, type SubscriptionRow } from "@nutrindo/db";
 import { eq, sql } from "drizzle-orm";
 import type { ServerConversionEvent } from "@nutrindo/core";
 import type { BillingGateway } from "../billing/gateway";
 import type { ConversionTracker } from "../conversion";
+import type { EmailSender } from "../email";
 import { createCaller } from "../root";
 import type { AuthUser } from "../trpc";
 
@@ -47,6 +48,23 @@ export async function withRollback<T>(fn: (tx: Database) => Promise<T>): Promise
     if (!(e instanceof Rollback)) throw e;
   }
   return result!;
+}
+
+/**
+ * Grava de verdade, para testar duas conexões ao mesmo tempo (`withRollback` usa uma transação só). Entrega uma
+ * nutricionista e apaga tudo dela no fim. Só no banco local.
+ */
+export async function withCommitted<T>(fn: (db: Database, nutritionist: AuthUser) => Promise<T>): Promise<T> {
+  // `sslOptions` só dispensa o TLS para a máquina local (ou com `sslmode` na URL, que o banco local não usa).
+  if (sslOptions(DATABASE_URL!).ssl || new URL(DATABASE_URL!).searchParams.has("sslmode")) throw new Error("withCommitted só roda no banco local.");
+  const db = getTestDb();
+  const nutritionist = await db.transaction((tx) => createNutritionist(tx as unknown as Database));
+  try {
+    return await fn(db, nutritionist);
+  } finally {
+    await db.execute(sql`delete from auth.users where id = ${nutritionist.id}`);
+    await db.delete(schema.auditEvents).where(eq(schema.auditEvents.actorUserId, nutritionist.id));
+  }
 }
 
 /** Usuário de teste: linha em auth.users e o AuthUser que vai no contexto. */
@@ -184,13 +202,45 @@ export async function createSubscription(
   return row!;
 }
 
+/** Contratação gravada direto no banco: por padrão, pacote de 4 consultas por R$ 600,00. */
+export async function createCarePackage(
+  tx: Database,
+  patient: { id: string },
+  opts: Partial<Omit<NewCarePackageRow, "patientId">> & { paidCents?: number; sessions?: number } = {},
+): Promise<{ id: string }> {
+  const { paidCents = 0, sessions = 0, ...values } = opts;
+  const id = values.id ?? randomUUID();
+  await tx.insert(schema.carePackages).values({
+    kind: "package",
+    description: "Pacote de 4 consultas",
+    sessionCount: 4,
+    priceCents: 60000,
+    contractedOn: "2026-01-05",
+    ...values,
+    id,
+    patientId: patient.id,
+  });
+  if (paidCents) await tx.insert(schema.carePayments).values({ id: randomUUID(), packageId: id, kind: "payment", amountCents: paidCents, paidOn: "2026-01-05", method: "pix" });
+  for (let i = 0; i < sessions; i++) {
+    await tx.insert(schema.careSessions).values({ id: randomUUID(), patientId: patient.id, packageId: id, occurredOn: "2026-01-10", outcome: "done" });
+  }
+  return { id };
+}
+
 /** Caller com o contexto daquele usuário (null = anônimo). */
 export function callerFor(
   tx: Database,
   user: AuthUser | null,
-  opts: { billing?: BillingGateway | null; conversions?: ConversionTracker | null } = {},
+  opts: { billing?: BillingGateway | null; conversions?: ConversionTracker | null; email?: EmailSender | null } = {},
 ) {
-  return createCaller({ db: tx, user, appUrl: "http://127.0.0.1:3200", email: null, billing: opts.billing ?? null, conversions: opts.conversions ?? null });
+  return createCaller({
+    db: tx,
+    user,
+    appUrl: "http://127.0.0.1:3200",
+    email: opts.email ?? null,
+    billing: opts.billing ?? null,
+    conversions: opts.conversions ?? null,
+  });
 }
 
 /** Emissor de eventos de conversão que só guarda o que recebeu (`events`). */

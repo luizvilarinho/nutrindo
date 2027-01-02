@@ -7,7 +7,7 @@ import { usePatientCount } from "@/lib/api/patients";
 import { cn } from "@/lib/cn";
 import { fmtNumber } from "@/lib/format";
 import { Logo } from "../domain/logo";
-import { NUTRITIONIST_NAV, PATIENT_AREA_NAV, SETTINGS_NAV, isNavActive, type NavItem } from "./nav-config";
+import { MONTH_NAV, NUTRITIONIST_NAV, PATIENT_AREA_NAV, SETTINGS_NAV, isNavActive, type NavItem } from "./nav-config";
 import { UserMenu } from "./user-menu";
 
 function NavLink({ item, active, count }: { item: NavItem; active: boolean; count?: number }) {
@@ -36,7 +36,7 @@ function NavLinks({ pathname }: { pathname: string | null }) {
   const activePatients = count.isPending ? undefined : count.active;
   return (
     <ul className="flex flex-col gap-2">
-      {NUTRITIONIST_NAV.map((item) => (
+      {[...NUTRITIONIST_NAV, MONTH_NAV].map((item) => (
         <li key={item.href}>
           <NavLink item={item} active={isNavActive(pathname, item)} count={item.href === "/pacientes" ? activePatients : undefined} />
         </li>

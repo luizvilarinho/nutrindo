@@ -6,6 +6,7 @@ import { useState } from "react";
 import { attentionDetail, attentionMessage } from "@/components/domain/attention";
 import { CheckInBadge } from "@/components/domain/checkin-badge";
 import { NewPlanDialog } from "@/components/domain/new-plan-dialog";
+import { StatCard } from "@/components/domain/stat-card";
 import { PageContainer } from "@/components/page-container";
 import { PageHeader } from "@/components/page-header";
 import { Avatar, avatarTone } from "@/components/ui/avatar";
@@ -17,7 +18,6 @@ import { ErrorState } from "@/components/ui/error-state";
 import { PageSkeleton } from "@/components/ui/skeleton";
 import { useDashboard } from "@/lib/api/follow-up";
 import { useViewer } from "@/lib/api/viewer";
-import { cn } from "@/lib/cn";
 import { daysSince, firstName, fmtDateLong, fmtDateShort, fmtNumber, fmtPercent, fmtTime, greeting, plural } from "@/lib/format";
 import { whatsappUrl } from "@/lib/whatsapp";
 import type { Dashboard as DashboardData } from "@nutrindo/core";
@@ -31,23 +31,6 @@ function editedLabel(iso: string): string {
   if (days <= 0) return "editado hoje";
   if (days === 1) return "editado ontem";
   return `editado em ${fmtDateShort(iso)}`;
-}
-
-type StatCardProps = { label: string; value: string; caption: string; href: string; warn?: boolean; title?: string };
-
-/** Indicador do Início; leva à lista de pacientes com o filtro correspondente. */
-function StatCard({ label, value, caption, href, warn = false, title }: StatCardProps) {
-  return (
-    <Link
-      href={href}
-      title={title}
-      className="flex min-w-0 flex-col gap-2 rounded-md border border-border bg-surface p-4 transition-colors duration-150 ease-out hover:border-border-strong hover:bg-surface-muted sm:p-6"
-    >
-      <span className="type-body-sm text-text-secondary">{label}</span>
-      <span className="type-stat text-text">{value}</span>
-      <span className={cn("type-caption", warn ? "text-warning-text" : "text-text-tertiary")}>{caption}</span>
-    </Link>
-  );
 }
 
 function Stats({ data }: { data: DashboardData }) {
