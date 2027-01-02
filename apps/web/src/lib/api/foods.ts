@@ -2,6 +2,7 @@
 
 import type { Food, FoodSource } from "@nutrindo/core";
 import { keepPreviousData, useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { useState } from "react";
 import { useTRPC } from "@/trpc/client";
 
 export type FoodCatalogFilter = {
@@ -62,15 +63,21 @@ export function useFoodsMap(ids: string[]) {
   const key = Array.from(new Set(ids)).sort();
   const chunks: string[][] = [];
   for (let i = 0; i < key.length; i += IDS_PER_QUERY) chunks.push(key.slice(i, i + IDS_PER_QUERY));
-  return useQueries({
-    queries: chunks.map((chunk) => trpc.foods.byIds.queryOptions({ ids: chunk }, { placeholderData: keepPreviousData })),
+  const { stamp, ...result } = useQueries({
+    queries: chunks.map((chunk) => trpc.foods.byIds.queryOptions({ ids: chunk })),
     combine: combineFoods,
   });
+  // O `keepPreviousData` não vale em `useQueries` quando os ids mudam (é outra consulta): o mapa fica guardado aqui.
+  const version = `${stamp}:${key.join()}`;
+  const [kept, setKept] = useState({ version: "", map: result.map });
+  if (!result.isPending && kept.version !== version) setKept({ version, map: result.map });
+  return result.isPending ? { ...result, map: kept.map } : result;
 }
 
 /** Fora do componente: com referência estável, o React Query só recombina quando os dados mudam. */
 function combineFoods(results: UseQueryResult<Food[], unknown>[]) {
   return {
+    stamp: results.map((r) => r.dataUpdatedAt).join(),
     map: new Map<string, Food>(results.flatMap((r) => r.data ?? []).map((f) => [f.id, f])),
     isPending: results.some((r) => r.isPending),
     isError: results.some((r) => r.isError),

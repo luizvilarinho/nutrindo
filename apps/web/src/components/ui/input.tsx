@@ -8,7 +8,7 @@ import {
   type InputHTMLAttributes,
   type ReactNode,
   type SelectHTMLAttributes,
-  type TextareaHTMLAttributes,
+  type ComponentProps,
 } from "react";
 import { cn } from "@/lib/cn";
 import { HelpTip } from "./help-tip";
@@ -95,7 +95,7 @@ export function Input({ className, id, invalid, ...rest }: InputProps) {
   return <input {...field} className={cn(CONTROL, "h-12 px-4 sm:h-10", className)} {...rest} />;
 }
 
-type TextareaProps = TextareaHTMLAttributes<HTMLTextAreaElement> & { invalid?: boolean };
+type TextareaProps = ComponentProps<"textarea"> & { invalid?: boolean };
 
 export function Textarea({ className, id, invalid, rows = 4, ...rest }: TextareaProps) {
   const field = useFieldProps(id, invalid);

@@ -233,7 +233,7 @@ export function PlanPdf({ planId }: { planId: string }) {
             <span className="type-body-sm tabular-nums text-text-secondary">
               {plan.publishedAt ? `Publicado em ${fmtDateFull(plan.publishedAt)}` : `Rascunho de ${fmtDateFull(plan.updatedAt)}`}
             </span>
-            {plan.endsOn && <span className="type-body-sm tabular-nums text-text-secondary">Válido até {fmtDateFull(plan.endsOn)}</span>}
+            {plan.endsOn && plan.status !== "arquivado" && <span className="type-body-sm tabular-nums text-text-secondary">Válido até {fmtDateFull(plan.endsOn)}</span>}
           </div>
         </header>
 
@@ -244,7 +244,7 @@ export function PlanPdf({ planId }: { planId: string }) {
         )}
         {plan.status === "arquivado" && plan.archivedAt && (
           <p className="rounded-sm border-l-2 border-info bg-info-bg px-4 py-2 type-body-sm text-info">
-            Versão substituída em {fmtDateFull(plan.archivedAt)}.
+            Versão encerrada em {fmtDateFull(plan.archivedAt)}.
           </p>
         )}
 
@@ -254,6 +254,13 @@ export function PlanPdf({ planId }: { planId: string }) {
           <DietSection key={d.id} day={d} numbers={numbers} />
         ))}
         {plan.days && free.length > 0 && <p className="type-body-sm text-text-secondary">Sem dieta em: {weekdaysText(free, "longo")}.</p>}
+
+        {plan.supplements?.trim() && (
+          <section className="flex break-inside-avoid flex-col gap-2 border-t border-border pt-4">
+            <h2 className="type-h4">Suplementação</h2>
+            <p className="break-words whitespace-pre-line type-body-sm">{plan.supplements}</p>
+          </section>
+        )}
 
         {plan.generalNotes.trim() && (
           <section className="flex break-inside-avoid flex-col gap-2 border-t border-border pt-4">

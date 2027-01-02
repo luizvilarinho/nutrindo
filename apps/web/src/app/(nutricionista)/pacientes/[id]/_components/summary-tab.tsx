@@ -173,7 +173,7 @@ export function SummaryTab({ patientId }: { patientId: string }) {
   const anamnesis = patient.anamnesis;
   const allCheckIns = checkInsQuery.data ?? [];
   const checkIns = allCheckIns.slice(0, 5);
-  const statusOf = dayStatusFrom(allCheckIns, firstPublishedOf(overview.plans), overview.currentDays);
+  const statusOf = dayStatusFrom(allCheckIns, firstPublishedOf(overview.plans), overview.datesOff);
   const followUpError = checkInsQuery.isError || a30Query.isError;
   const retryFollowUp = () => {
     void checkInsQuery.refetch();

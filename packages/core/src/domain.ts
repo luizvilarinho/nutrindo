@@ -227,6 +227,8 @@ export type Plan = {
   days?: DietDay[];
   meals: Meal[];
   generalNotes: string;
+  /** Orientação de suplementação em texto livre; ausente quando vazia. Nunca vai para outro paciente nem para modelo. */
+  supplements?: string;
   createdAt: string;
   updatedAt: string;
   publishedAt: string | null;
@@ -236,6 +238,9 @@ export type Plan = {
   firstOpenedAt: string | null;
   basedOn: { kind: "modelo" | "plano"; name: string } | null;
 };
+
+/** Textos do plano que mudam no publicado sem nova versão. */
+export type PlanTextField = "generalNotes" | "supplements";
 
 /** Modelo de plano inteiro ou de uma refeição. Sem dados de paciente. */
 export type Template = {
@@ -312,10 +317,12 @@ export type Viewer = {
 };
 
 /** Plano sem o documento (listas e resumos). */
-export type PlanHeader = Omit<Plan, "meals" | "generalNotes" | "days">;
+export type PlanHeader = Omit<Plan, "meals" | "generalNotes" | "supplements" | "days">;
 
 /** Plano na aba Planos do paciente: sem o documento, com totais e a situação da meta. */
 export type PlanListItem = PlanHeader & {
+  /** Rascunho aberto por "Editar plano": o plano que ele edita. */
+  editOf: string | null;
   revision: number;
   mealCount: number;
   /** Quantidade de dietas (1 = a mesma todos os dias). */
@@ -350,6 +357,8 @@ export type PatientOverview = {
   currentMeals: Pick<Meal, "id" | "name" | "time" | "dayId">[];
   /** Dietas do plano vigente; ausente quando ele tem uma dieta só. */
   currentDays?: DietDay[];
+  /** Dias das duas últimas semanas (até hoje) sem dieta prevista: folga da dieta ou paciente sem plano no ar. */
+  datesOff: string[];
   lastCheckIn: CheckIn | null;
   adherence7: Adherence;
   recentNote: CheckIn | null;
@@ -390,6 +399,8 @@ export type PatientHome = {
   nutritionistPhone: string | null;
   hideNumbers: boolean;
   plan: Plan | null;
+  /** Sem plano no ar, mas já teve um. */
+  hadPlan: boolean;
   checkInsToday: CheckIn[];
 };
 
@@ -405,6 +416,8 @@ export type PatientProgress = {
   checkIns: CheckIn[];
   /** Já registrou alguma refeição (em qualquer data). */
   hasCheckIns: boolean;
+  /** Dias anteriores que ainda aceitam registro e as refeições do plano vigente que cada um aceita. */
+  openDays: { date: string; mealIds: string[] }[];
 };
 
 /** Perfil na área do paciente. Sem vínculo liberado: dados da conta e o aceite do cadastro. */

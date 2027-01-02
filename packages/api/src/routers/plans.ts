@@ -24,6 +24,7 @@ import {
   type Plan,
   type PlanGoal,
   type PlanListItem,
+  type PlanTextField,
 } from "@nutrindo/core";
 import { schema, type PlanRow } from "@nutrindo/db";
 import { and, desc, eq, inArray, isNotNull, isNull, or, sql, type SQL } from "drizzle-orm";
@@ -52,7 +53,16 @@ const planSourceSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("plano"), planId: z.uuid() }),
 ]);
 
+export type DraftOrigin = {
+  /** Aberto por "Editar plano". */
+  isEdit: boolean;
+  /** Textos que mudaram no publicado depois da cópia e que o rascunho não recebeu. */
+  newerTexts: { field: PlanTextField; text: string }[];
+};
+
 const revisionInput = { id: z.uuid(), revision: z.number().int().min(0) };
+
+type PlanTexts = Partial<Pick<Plan, PlanTextField>>;
 
 function badRequest(message: string): never {
   throw new TRPCError({ code: "BAD_REQUEST", message });
@@ -108,7 +118,7 @@ async function assertDraft(db: DbExecutor, nutritionistId: string, id: string, r
 async function writeDraft(
   db: DbExecutor,
   plan: Pick<PlanRow, "id" | "revision">,
-  values: Partial<Pick<PlanRow, "title" | "content" | "goal">>,
+  values: Partial<Pick<PlanRow, "title" | "content" | "goal" | "basedOn">>,
 ): Promise<{ revision: number; updatedAt: Date }> {
   const [row] = await db
     .update(plans)
@@ -125,14 +135,14 @@ function assertEndDate(endsOn: string | null): void {
 }
 
 /**
- * Muda o que o plano publicado aceita (orientações e fim), sem nova versão: só se a revisão ainda é a mesma.
+ * Muda o que o plano publicado aceita (textos, fim e sair do ar), sem nova versão: só se a revisão ainda é a mesma.
  * Refeições, dietas e meta seguem travadas pela trigger.
  */
 async function writePublished(
   db: DbExecutor,
   nutritionistId: string,
   input: { id: string; revision: number },
-  values: { content: SQL } | { endsOn: string | null },
+  values: { content: SQL } | { endsOn: string | null } | { status: "archived"; archivedAt: Date },
 ): Promise<{ plan: PlanRow; revision: number }> {
   const plan = await assertOwnPlan(db, nutritionistId, input.id);
   if (plan.status !== "published") badRequest("Só o plano publicado pode ser alterado aqui.");
@@ -143,6 +153,86 @@ async function writePublished(
     .returning({ revision: plans.revision });
   if (!row) throw new TRPCError({ code: "CONFLICT", message: PUBLISHED_CONFLICT });
   return { plan, revision: row.revision };
+}
+
+/** Rascunhos do paciente copiados do plano, travados sempre na mesma ordem. */
+function draftsFrom(tx: DbExecutor, plan: Pick<PlanRow, "id" | "patientId">) {
+  return tx
+    .select()
+    .from(plans)
+    .where(and(eq(plans.patientId, plan.patientId), eq(plans.status, "draft"), sql`${plans.basedOn}->>'planId' = ${plan.id}`))
+    .orderBy(plans.id)
+    .for("update");
+}
+
+/**
+ * O que um rascunho recebe quando os textos do plano de origem mudam de `before` para `after`. Sem isso,
+ * publicar o rascunho traria o texto antigo de volta. Texto próprio do rascunho fica, e marca o aviso (`stale`).
+ */
+function textChanges(draft: PlanRow, before: PlanTexts, after: PlanTexts): { content: PlanRow["content"]; stale: PlanTextField[] } | null {
+  const own = draft.content;
+  const stale = new Set(draft.basedOn?.stale);
+  const texts: PlanTexts = {};
+  for (const field of ["generalNotes", "supplements"] as const) {
+    const [was, now, mine] = [before[field] ?? "", after[field] ?? "", own[field] ?? ""];
+    if (was === now || mine === now) continue;
+    if (mine === was) texts[field] = now;
+    else stale.add(field);
+  }
+  if (Object.keys(texts).length === 0 && stale.size === (draft.basedOn?.stale?.length ?? 0)) return null;
+  return { content: contentOf({ ...own, ...texts }), stale: [...stale] };
+}
+
+/** Texto mudado no publicado: chega aos rascunhos copiados dele. A revisão sobe também no aviso, para a tela aberta recarregar antes de publicar. */
+async function updateDraftTexts(tx: DbExecutor, plan: PlanRow, after: PlanTexts): Promise<void> {
+  for (const draft of await draftsFrom(tx, plan)) {
+    const changes = textChanges(draft, plan.content, after);
+    // Mudou de novo o texto de que o rascunho já tinha aviso: a tela aberta também precisa ver o novo.
+    const warned = (["generalNotes", "supplements"] as const).some((f) => draft.basedOn?.stale?.includes(f) && (after[f] ?? "") !== (plan.content[f] ?? ""));
+    if (!changes && !warned) continue;
+    await tx
+      .update(plans)
+      .set({
+        ...(changes && { content: changes.content, basedOn: { ...draft.basedOn!, stale: changes.stale } }),
+        revision: sql`${plans.revision} + 1`,
+      })
+      .where(eq(plans.id, draft.id));
+  }
+}
+
+/**
+ * Nova versão no lugar de `from`: os outros rascunhos copiados dela passam a acompanhar os textos da nova.
+ * Deixam de ser "edição": as refeições deles são as da versão antiga, e "Editar plano" parte da nova.
+ */
+async function relinkDrafts(tx: DbExecutor, from: PlanRow, to: Pick<PlanRow, "id" | "content">): Promise<void> {
+  for (const draft of await draftsFrom(tx, from)) {
+    const changes = textChanges(draft, from.content, to.content);
+    const { edit: _edit, ...basedOn } = draft.basedOn!;
+    void _edit;
+    await tx
+      .update(plans)
+      .set({
+        basedOn: { ...basedOn, planId: to.id, ...(changes && { stale: changes.stale }) },
+        ...(changes && { content: changes.content }),
+        revision: sql`${plans.revision} + 1`,
+      })
+      .where(eq(plans.id, draft.id));
+  }
+}
+
+/** Ligação do rascunho com a versão de onde veio (`relinkDrafts` a mantém na mais nova); null se não há o que dizer. */
+async function draftOrigin(db: DbExecutor, row: PlanRow): Promise<DraftOrigin | null> {
+  const origin = row.basedOn;
+  if (row.status !== "draft" || !origin?.planId || (!origin.edit && !origin.stale?.length)) return null;
+  const [src] = await db
+    .select({ content: plans.content, status: plans.status })
+    .from(plans)
+    .where(and(eq(plans.id, origin.planId), eq(plans.patientId, row.patientId)))
+    .limit(1);
+  if (!src) return null;
+  const newerTexts = (origin.stale ?? []).map((field) => ({ field, text: src.content[field] ?? "" }));
+  // Igualou ao publicado: nada a avisar.
+  return { isEdit: Boolean(origin.edit) && src.status === "published", newerTexts: newerTexts.filter((t) => t.text !== (row.content[t.field] ?? "")) };
 }
 
 /** Documento de rascunho validado; acima dos limites responde BAD_REQUEST. */
@@ -160,12 +250,13 @@ function draftContent(content: unknown) {
 async function createDraft(
   db: DbExecutor,
   nutritionistId: string,
-  input: { patientId: string; source: z.infer<typeof planSourceSchema>; title?: string },
+  input: { patientId: string; source: z.infer<typeof planSourceSchema>; title?: string; edit?: true },
 ): Promise<string> {
   await assertOwnPatient(db, nutritionistId, input.patientId);
   let content: ReturnType<typeof contentOf> = { meals: [], generalNotes: "" };
   let title = "Novo plano";
   let basedOn: PlanRow["basedOn"] = null;
+  let samePatient = false;
   if (input.source.kind === "modelo") {
     const tpl = await assertOwnTemplate(db, nutritionistId, input.source.templateId);
     content = contentOf(tpl.content);
@@ -173,10 +264,13 @@ async function createDraft(
     basedOn = { kind: "modelo", name: tpl.name };
   } else if (input.source.kind === "plano") {
     const src = await assertOwnPlan(db, nutritionistId, input.source.planId);
+    samePatient = src.patientId === input.patientId;
     content = contentOf(src.content);
+    // Dose de um paciente não vai para outro.
+    if (!samePatient) delete content.supplements;
     title = src.title;
     // Sem o nome do paciente de origem: ele é montado só para a nutricionista (`originLabel`).
-    basedOn = { kind: "plano", name: src.title, planId: src.id };
+    basedOn = { kind: "plano", name: src.title, planId: src.id, ...(input.edit ? { edit: true } : {}) };
   }
   const [row] = await db
     .insert(plans)
@@ -186,7 +280,7 @@ async function createDraft(
       title: input.title?.trim() || title,
       status: "draft",
       goal: await goalCopy(db, input.patientId),
-      content: draftContent({ ...content, meals: cloneMeals(content.meals) }),
+      content: draftContent({ ...content, meals: cloneMeals(content.meals, true, samePatient) }),
       basedOn,
     })
     .returning({ id: plans.id });
@@ -261,12 +355,14 @@ export const plansRouter = createTRPCRouter({
     const foodMap = await foodsMap(ctx.db, ctx.nutritionistId, Array.from(new Set(draftFoodIds)).slice(0, 300));
     const items: PlanListItem[] = rows.map(({ plan, firstOpenedAt }) => {
       const domain = toDomainPlan(plan, firstOpenedAt);
-      const { meals: _m, generalNotes: _g, days: _d, ...header } = domain;
+      const { meals: _m, generalNotes: _g, supplements: _s, days: _d, ...header } = domain;
+      void _s;
       void _m;
       void _d;
       void _g;
       return {
         ...header,
+        editOf: plan.status === "draft" && plan.basedOn?.edit ? (plan.basedOn.planId ?? null) : null,
         revision: plan.revision,
         mealCount: plan.content.meals.length,
         ...kcalOf(foodMap, plan.content),
@@ -279,8 +375,12 @@ export const plansRouter = createTRPCRouter({
   /** Rascunho, vigente ou versão arquivada, com a revisão (trava do autosave). */
   get: nutritionistProcedure.input(z.object({ id: z.uuid() })).query(async ({ ctx, input }) => {
     const row = await assertOwnPlan(ctx.db, ctx.nutritionistId, input.id);
-    const [opened, basedOn] = await Promise.all([firstOpenedAt(ctx.db, row), originLabel(ctx.db, ctx.nutritionistId, row)]);
-    return { plan: { ...toDomainPlan(row, opened), basedOn }, revision: row.revision };
+    const [opened, basedOn, origin] = await Promise.all([
+      firstOpenedAt(ctx.db, row),
+      originLabel(ctx.db, ctx.nutritionistId, row),
+      draftOrigin(ctx.db, row),
+    ]);
+    return { plan: { ...toDomainPlan(row, opened), basedOn }, revision: row.revision, origin };
   }),
 
   /** Rascunhos do nutricionista (todos os pacientes), editados por último primeiro. */
@@ -304,19 +404,56 @@ export const plansRouter = createTRPCRouter({
 
   create: nutritionistProcedure
     .input(z.object({ patientId: z.uuid(), source: planSourceSchema, title: z.string().max(80).optional() }))
-    .mutation(async ({ ctx, input }) => ({ id: await createDraft(ctx.db, ctx.nutritionistId, input) })),
+    .mutation(({ ctx, input }) =>
+      ctx.db.transaction(async (tx) => {
+        // A cópia não é feita no meio de uma mudança de texto do plano de origem.
+        await lockNutritionist(tx, ctx.nutritionistId);
+        return { id: await createDraft(tx, ctx.nutritionistId, input) };
+      }),
+    ),
 
   /** Novo rascunho a partir de um plano do mesmo paciente. `goal: "plano"` mantém a meta do plano de origem. */
   createDraftFrom: nutritionistProcedure
     .input(z.object({ planId: z.uuid(), goal: z.enum(["paciente", "plano"]).optional() }))
     .mutation(({ ctx, input }) =>
       ctx.db.transaction(async (tx) => {
+        await lockNutritionist(tx, ctx.nutritionistId);
         const src = await assertOwnPlan(tx, ctx.nutritionistId, input.planId);
         const id = await createDraft(tx, ctx.nutritionistId, { patientId: src.patientId, source: { kind: "plano", planId: src.id } });
         if (input.goal === "plano") await tx.update(plans).set({ goal: src.goal }).where(eq(plans.id, id));
         return { id };
       }),
     ),
+
+  /**
+   * "Editar plano": cópia do publicado, com a meta dele, que ao publicar o substitui. Com uma edição já
+   * aberta, devolve a mesma.
+   */
+  edit: nutritionistProcedure.input(z.object({ planId: z.uuid() })).mutation(({ ctx, input }) =>
+    ctx.db.transaction(async (tx) => {
+      // Dois cliques ao mesmo tempo não abrem duas edições.
+      await lockNutritionist(tx, ctx.nutritionistId);
+      const src = await assertOwnPlan(tx, ctx.nutritionistId, input.planId);
+      if (src.status !== "published") badRequest("Este plano não está mais no ar. Recarregue a página.");
+      const [open] = await tx
+        .select({ id: plans.id })
+        .from(plans)
+        .where(
+          and(
+            eq(plans.patientId, src.patientId),
+            eq(plans.status, "draft"),
+            sql`${plans.basedOn}->>'planId' = ${src.id}`,
+            sql`${plans.basedOn}->>'edit' = 'true'`,
+          ),
+        )
+        .orderBy(desc(plans.updatedAt))
+        .limit(1);
+      if (open) return { id: open.id, resumed: true };
+      const id = await createDraft(tx, ctx.nutritionistId, { patientId: src.patientId, source: { kind: "plano", planId: src.id }, edit: true });
+      await tx.update(plans).set({ goal: src.goal }).where(eq(plans.id, id));
+      return { id, resumed: false };
+    }),
+  ),
 
   /** Cópia do plano como rascunho de outro paciente da mesma nutricionista, com a meta dele. */
   duplicateToPatient: nutritionistProcedure.input(z.object({ planId: z.uuid(), patientId: z.uuid() })).mutation(async ({ ctx, input }) => ({
@@ -329,7 +466,13 @@ export const plansRouter = createTRPCRouter({
     .mutation(async ({ ctx, input }) => {
       const plan = await assertDraft(ctx.db, ctx.nutritionistId, input.id, input.revision);
       await assertDocumentFoods(ctx.db, ctx.nutritionistId, input.content);
-      return writeDraft(ctx.db, plan, { title: input.title.trim() || "Novo plano", content: input.content });
+      // Texto igualado ao do publicado: o aviso daquele campo termina aqui, e mudar uma letra depois não o traz de volta.
+      const origin = plan.basedOn?.stale?.length ? await draftOrigin(ctx.db, { ...plan, content: input.content }) : null;
+      return writeDraft(ctx.db, plan, {
+        title: input.title.trim() || "Novo plano",
+        content: input.content,
+        ...(origin && { basedOn: { ...plan.basedOn!, stale: origin.newerTexts.map((t) => t.field) } }),
+      });
     }),
 
   deleteDraft: nutritionistProcedure.input(z.object({ id: z.uuid() })).mutation(async ({ ctx, input }) => {
@@ -413,15 +556,17 @@ export const plansRouter = createTRPCRouter({
         .where(and(eq(plans.nutritionistId, ctx.nutritionistId), isNotNull(plans.publishedAt)))
         .limit(1);
       const now = new Date();
-      await tx
+      const [replaced] = await tx
         .update(plans)
         // A revisão sobe para a tela aberta no plano antigo perceber que ele foi arquivado.
         .set({ status: "archived", archivedAt: now, revision: sql`${plans.revision} + 1` })
-        .where(and(eq(plans.patientId, plan.patientId), eq(plans.status, "published")));
+        .where(and(eq(plans.patientId, plan.patientId), eq(plans.status, "published")))
+        .returning();
       await tx
         .update(plans)
         .set({ status: "published", content: frozen.data, publishedAt: now, endsOn, revision: sql`${plans.revision} + 1` })
         .where(eq(plans.id, plan.id));
+      if (replaced) await relinkDrafts(tx, replaced, { id: plan.id, content: frozen.data });
       await audit(tx, {
         actor: { userId: ctx.user.id, area: "nutritionist" },
         action: "plan.published",
@@ -443,27 +588,59 @@ export const plansRouter = createTRPCRouter({
   }),
 
   /**
-   * Orientações gerais do plano publicado, sem nova versão: o paciente vê na hora. A auditoria registra
-   * que mudou, nunca o texto.
+   * Orientações gerais ou suplementação do plano publicado, sem nova versão: o paciente vê na hora. A
+   * auditoria registra que mudou, nunca o texto.
    */
   updateNotes: nutritionistProcedure
-    .input(z.object({ ...revisionInput, generalNotes: z.string().max(PLAN_LIMITS.generalNotes) }))
+    .input(
+      z.object({ ...revisionInput, generalNotes: z.string().max(PLAN_LIMITS.generalNotes).optional(), supplements: z.string().max(PLAN_LIMITS.supplements).optional() }).refine(
+        (v) => (v.generalNotes === undefined) !== (v.supplements === undefined),
+        "Envie um texto por vez.",
+      ),
+    )
     .mutation(({ ctx, input }) =>
       ctx.db.transaction(async (tx) => {
+        // Na mesma ordem das travas da publicação: um rascunho não é publicado enquanto recebe o texto.
+        await lockNutritionist(tx, ctx.nutritionistId);
+        const field: PlanTextField = input.supplements === undefined ? "generalNotes" : "supplements";
+        const typed = input[field] ?? "";
+        // Suplementação vazia sai do documento (`contentOf`).
+        const text = field === "supplements" && !typed.trim() ? "" : typed;
         const { plan, revision } = await writePublished(tx, ctx.nutritionistId, input, {
-          content: sql`jsonb_set(${plans.content}, '{generalNotes}', to_jsonb(${input.generalNotes}::text))`,
+          content:
+            field === "supplements" && !text
+              ? sql`${plans.content} - 'supplements'`
+              : sql`jsonb_set(${plans.content}, array[${field}]::text[], to_jsonb(${text}::text))`,
         });
+        await updateDraftTexts(tx, plan, { generalNotes: plan.content.generalNotes, supplements: plan.content.supplements, [field]: text });
         await audit(tx, {
           actor: { userId: ctx.user.id, area: "nutritionist" },
           action: "plan.notes_updated",
           resourceType: "plan",
           resourceId: plan.id,
           patientId: plan.patientId,
-          metadata: { planId: plan.id, revision },
+          metadata: { planId: plan.id, revision, field },
         });
         return { revision };
       }),
     ),
+
+  /** Tira o plano do ar: vai para o histórico e o paciente deixa de ver na hora. Registros e leitura ficam. */
+  unpublish: nutritionistProcedure.input(z.object(revisionInput)).mutation(({ ctx, input }) =>
+    ctx.db.transaction(async (tx) => {
+      await lockNutritionist(tx, ctx.nutritionistId);
+      const { plan, revision } = await writePublished(tx, ctx.nutritionistId, input, { status: "archived", archivedAt: new Date() });
+      await audit(tx, {
+        actor: { userId: ctx.user.id, area: "nutritionist" },
+        action: "plan.unpublished",
+        resourceType: "plan",
+        resourceId: plan.id,
+        patientId: plan.patientId,
+        metadata: { planId: plan.id, revision },
+      });
+      return { ok: true as const };
+    }),
+  ),
 
   /** Fim previsto do plano publicado, sem nova versão. `null` tira a data. */
   setEndDate: nutritionistProcedure.input(z.object({ ...revisionInput, endsOn: z.iso.date().nullable() })).mutation(({ ctx, input }) => {

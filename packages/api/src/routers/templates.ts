@@ -42,8 +42,11 @@ export const templatesRouter = createTRPCRouter({
   /** Modelo de plano a partir do rascunho ou de uma versão (sem os valores congelados). */
   saveFromPlan: nutritionistProcedure.input(z.object(saveOptions)).mutation(async ({ ctx, input }) => {
     const plan = await assertOwnPlan(ctx.db, ctx.nutritionistId, input.planId);
+    // A suplementação é do paciente: não vai para o modelo.
+    const { supplements: _s, ...document } = contentOf(plan.content);
+    void _s;
     const content = templateContentSchema.parse({
-      ...contentOf(plan.content),
+      ...document,
       meals: cloneMeals(plan.content.meals, input.includeGuidance),
       generalNotes: input.includeGuidance ? plan.content.generalNotes : "",
     });

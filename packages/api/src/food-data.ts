@@ -100,7 +100,10 @@ export async function rewriteDrafts(
   const drafts = await tx
     .select({ id: plans.id, content: plans.content, revision: plans.revision })
     .from(plans)
-    .where(and(eq(plans.nutritionistId, nutritionistId), eq(plans.status, "draft"), usesFood(foodId)));
+    .where(and(eq(plans.nutritionistId, nutritionistId), eq(plans.status, "draft"), usesFood(foodId)))
+    // Travados na mesma ordem de quem muda os textos do plano (`relinkDrafts` e `updateDraftTexts`).
+    .orderBy(plans.id)
+    .for("update");
   let changed = 0;
   for (const d of drafts) {
     const content = mapContentRows(d.content, (r) => (r.foodId === foodId ? fix(r) : r));

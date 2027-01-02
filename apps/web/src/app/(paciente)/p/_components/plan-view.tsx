@@ -7,7 +7,7 @@ import { ErrorState } from "@/components/ui/error-state";
 import { firstName, fmtDateFull, toISODate } from "@/lib/format";
 import { dayForDate, resolveDays, uncoveredWeekdays, weekdaysText } from "@nutrindo/core";
 import { useMarkPlanRead, usePatientArea } from "../_lib/patient-area";
-import { NoLinkState, NoPlanState, NutritionistNote, PatientPageSkeleton, PlanEstimate } from "./plan-blocks";
+import { NoLinkState, NoPlanState, NutritionistNote, PatientPageSkeleton, PlanEstimate, SupplementsCard } from "./plan-blocks";
 import { PlanEndNotice } from "./plan-end-notice";
 
 /** `/p/plano`: plano completo, sem check-in, com opções, substituições e orientações. */
@@ -26,7 +26,7 @@ export function PlanView() {
     return (
       <>
         <h1 className="type-h1">Plano completo</h1>
-        <NoPlanState nutritionistFirstName={nutriFirst} />
+        <NoPlanState nutritionistFirstName={nutriFirst} hadPlan={home.data.hadPlan} />
       </>
     );
   }
@@ -96,6 +96,7 @@ export function PlanView() {
       )}
       {current.days && free.length > 0 && <p className="type-body text-text-secondary">Sem dieta em: {weekdaysText(free, "longo")}.</p>}
 
+      <SupplementsCard text={current.supplements} />
       <NutritionistNote nutritionistName={nutritionistName} firstName={nutriFirst} text={current.generalNotes} />
 
       {showNumbers && !current.days && <PlanEstimate title="Por dia, seu plano soma cerca de" sum={days[0].plan.totals} />}

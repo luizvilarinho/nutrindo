@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { weekdayIndex } from "./dates";
-import { contentOf, dayForDate, mealsForDate, mealsOfDay, nextDietDate, planDays, planEnd, uncoveredWeekdays, weekdaysText } from "./plan-days";
+import { contentOf, dayForDate, mealsForDate, mealsOfDay, nextDietDate, pastMealIds, planDays, planEnd, uncoveredWeekdays, weekdaysText, withContent } from "./plan-days";
 import { meal, plan } from "./test-fixtures";
 
 const single = plan([meal("ml-1", []), meal("ml-2", [])]);
@@ -25,6 +25,41 @@ describe("dieta única", () => {
     expect(nextDietDate(single, SATURDAY)).toBe(SUNDAY);
     expect(uncoveredWeekdays(single)).toEqual([]);
     expect(contentOf(single)).not.toHaveProperty("days");
+  });
+});
+
+describe("suplementação no documento", () => {
+  it("vazia não entra; trocar o documento tira o que não veio", () => {
+    const full = { ...cycle, supplements: "Creatina 3 g" };
+    expect(contentOf(full).supplements).toBe("Creatina 3 g");
+    expect(contentOf({ ...full, supplements: " \n" })).not.toHaveProperty("supplements");
+    expect(contentOf(withContent(full, contentOf(single)))).toEqual(contentOf(single));
+  });
+});
+
+describe("dias anteriores que aceitam registro", () => {
+  const tz = "America/Sao_Paulo";
+  const old = plan([meal("a", []), meal("b", [])], { status: "arquivado", publishedAt: "2026-11-20T12:00:00Z", archivedAt: "2026-12-02T15:00:00Z" });
+  const edited = plan([meal("a", []), meal("new", [])], { status: "publicado", publishedAt: "2026-12-02T15:00:00Z" });
+
+  it("antes da edição, só as refeições que já estavam no plano daquele dia", () => {
+    expect(pastMealIds([edited, old], "2026-12-01", tz)).toEqual(["a"]);
+    expect(pastMealIds([edited, old], "2026-12-02", tz)).toEqual(["a", "new"]);
+    expect(pastMealIds([edited, old], "2026-11-19", tz)).toEqual([]);
+    expect(pastMealIds([edited], "2026-12-01", tz)).toEqual([]);
+  });
+
+  it("dias sem plano no ar não aceitam; sem vigente, nenhum dia", () => {
+    expect(pastMealIds([edited, { ...old, archivedAt: "2026-11-30T15:00:00Z" }], "2026-12-01", tz)).toEqual([]);
+    expect(pastMealIds([old], "2026-12-01", tz)).toEqual([]);
+  });
+
+  it("vale a dieta que o dia tinha na versão antiga", () => {
+    const before = { ...cycle, status: "arquivado" as const, publishedAt: old.publishedAt, archivedAt: "2026-12-03T15:00:00Z" };
+    const now = { ...cycle, status: "publicado" as const, publishedAt: "2026-12-03T15:00:00Z", days: [{ ...cycle.days![0]!, weekdays: [0, 2] }, { ...cycle.days![1]!, weekdays: [1, 5] }] };
+    // Segunda segue com "p"; quarta passou de "c" para "p": registrar "p" na quarta contaria uma refeição que não existia.
+    expect(pastMealIds([now, before], MONDAY, tz)).toEqual(["p"]);
+    expect(pastMealIds([now, before], WEDNESDAY, tz)).toEqual([]);
   });
 });
 

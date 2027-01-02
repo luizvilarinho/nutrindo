@@ -245,6 +245,8 @@ const PROCEDURES: Record<string, Entry> = {
   "plans.publishChecks": { kind: "nutritionist", call: (c, ids) => c.plans.publishChecks({ id: ids.draftB }) },
   "plans.publish": { kind: "nutritionist", call: (c, ids) => c.plans.publish({ id: ids.draftB, revision: 0 }) },
   "plans.updateNotes": { kind: "nutritionist", call: (c, ids) => c.plans.updateNotes({ id: ids.planB, revision: 0, generalNotes: "x" }) },
+  "plans.edit": { kind: "nutritionist", call: (c, ids) => c.plans.edit({ planId: ids.planB }) },
+  "plans.unpublish": { kind: "nutritionist", call: (c, ids) => c.plans.unpublish({ id: ids.planB, revision: 0 }) },
   "plans.setEndDate": { kind: "nutritionist", call: (c, ids) => c.plans.setEndDate({ id: ids.planB, revision: 0, endsOn: null }) },
   "plans.pdfData": { kind: "nutritionist", call: (c, ids) => c.plans.pdfData({ id: ids.planB }) },
 

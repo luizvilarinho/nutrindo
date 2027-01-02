@@ -18,21 +18,19 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Dialog } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ErrorState } from "@/components/ui/error-state";
-import { Field, Textarea } from "@/components/ui/input";
 import { Menu } from "@/components/ui/menu";
 import { PageSkeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/components/ui/toast";
 import { errorMessage, isConflict, isNotFound } from "@/lib/api/errors";
 import { useFoodsMap, useRecentFoods } from "@/lib/api/foods";
 import { usePatient } from "@/lib/api/patients";
-import { useCreateDraftFrom, usePlan, usePublishPlan, useSetPlanGoal, useSyncPlanGoal } from "@/lib/api/plans";
+import { useCreateDraftFrom, useEditPlan, usePlan, usePublishPlan, useSetPlanGoal, useSyncPlanGoal } from "@/lib/api/plans";
 import { useViewer } from "@/lib/api/viewer";
 import { firstName as firstNameOf, fmtDateFull, fmtDateShort, fmtKcal, fmtNumber, fmtTime } from "@/lib/format";
 import { whatsappUrl } from "@/lib/whatsapp";
 import {
   addBlankMeal,
   addStandardMeals,
-  contentOf,
   type Food,
   type GoalValues,
   isSortedByTime,
@@ -40,10 +38,12 @@ import {
   type Patient,
   type Plan,
   planGoalStatus,
+  type PlanTextField,
   resolveDays,
   sortMealsByTime,
   TACO_CITATION,
   weekAverage,
+  withContent,
 } from "@nutrindo/core";
 import { usePatientListHref } from "../../../pacientes/_components/list-href";
 import { currentGoal } from "../../../pacientes/[id]/_lib/patient";
@@ -59,8 +59,8 @@ import { MeasureDialog } from "./measure-dialog";
 import { PatientAbout } from "./patient-about";
 import { PatientPreviewDialog } from "./patient-preview-dialog";
 import { PlanGoalDialog } from "./plan-goal-dialog";
+import { PLAN_TEXT_TITLES, PlanTextCard } from "./plan-text-card";
 import { PublishDialog } from "./publish-dialog";
-import { PublishedNotes } from "./published-notes";
 import { SaveTemplateDialog } from "./save-template-dialog";
 import { TotalsBar } from "./totals-bar";
 import { TotalsPanel, totalsTitle } from "./totals-panel";
@@ -138,6 +138,7 @@ function LoadedBuilder({ server, patient, reload }: LoadedProps) {
   const fetched = useFoodsMap(foodIds);
   const [extraFoods, setExtraFoods] = useState<Map<string, Food>>(() => new Map());
   const createDraftFrom = useCreateDraftFrom();
+  const editPlan = useEditPlan();
   const setGoalMutation = useSetPlanGoal();
   const syncGoalMutation = useSyncPlanGoal();
   const publishMutation = usePublishPlan();
@@ -156,8 +157,10 @@ function LoadedBuilder({ server, patient, reload }: LoadedProps) {
   const [sessionNoticeClosed, setSessionNoticeClosed] = useState(false);
   const [selectedDayId, setSelectedDayId] = useState<string | null>(null);
   const [endOpen, setEndOpen] = useState(false);
-  /** Revisão com que a edição das orientações do publicado foi aberta; null = fechada. */
-  const [notesRevision, setNotesRevision] = useState<number | null>(null);
+  /** Textos do publicado já trazidos para este rascunho: mudar uma letra depois não traz o aviso de volta. */
+  const [usedTexts, setUsedTexts] = useState<Partial<Record<PlanTextField, string>>>({});
+  /** Texto do publicado em edição, com a revisão com que foi aberto; um por vez, porque salvar muda a revisão. */
+  const [editingText, setEditingText] = useState<{ field: PlanTextField; revision: number } | null>(null);
 
   // Os da lista do servidor valem mais que os guardados nesta sessão (medidas atualizadas).
   const foods = useMemo(() => new Map([...extraFoods, ...fetched.map]), [extraFoods, fetched.map]);
@@ -173,6 +176,8 @@ function LoadedBuilder({ server, patient, reload }: LoadedProps) {
   const isDraft = plan.status === "rascunho";
   const locked = draft.state === "conflito" || draft.state === "sessao";
   const editable = isDraft && !locked;
+  /** Edição do plano que está no ar: publicar substitui essa versão. */
+  const isEdit = isDraft && server.origin?.isEdit === true;
   const recent = (recentQuery.data ?? []).filter((f) => f.status === "ativo");
   const days = resolveDays(foods, plan);
   // A dieta escolhida pode ter saído do plano: vale a primeira.
@@ -192,6 +197,9 @@ function LoadedBuilder({ server, patient, reload }: LoadedProps) {
   // Rascunho sem meta, com o paciente já tendo meta: conta como desatualizado.
   const goalMissing = editable && !goalKept && patientGoal !== null && plan.goal === null;
 
+  /** Textos do publicado que mudaram depois deste rascunho e que ele não tem. */
+  const newerTexts = isDraft ? (server.origin?.newerTexts ?? []).filter((t) => t.text !== (plan[t.field] ?? "") && t.text !== usedTexts[t.field]) : [];
+
   const { edit, flush, adopt } = draft;
 
   /** Remove e oferece "Desfazer": volta as refeições e dietas de antes da remoção. */
@@ -203,11 +211,7 @@ function LoadedBuilder({ server, patient, reload }: LoadedProps) {
     });
     const { meals, days: daysBefore } = before ?? {};
     if (!meals) return;
-    const undo = (p: Plan): Plan => {
-      const { days: _days, ...rest } = p;
-      void _days;
-      return { ...rest, ...contentOf({ meals, days: daysBefore, generalNotes: p.generalNotes }) };
-    };
+    const undo = (p: Plan): Plan => withContent(p, { meals, days: daysBefore, generalNotes: p.generalNotes, supplements: p.supplements });
     toast(message, "info", { label: "Desfazer", onAction: () => edit(undo) });
   }
 
@@ -293,6 +297,20 @@ function LoadedBuilder({ server, patient, reload }: LoadedProps) {
     );
   }
 
+  function startEdit() {
+    if (editPlan.isPending) return;
+    editPlan.mutate(
+      { planId },
+      {
+        onSuccess: ({ id, resumed }) => {
+          if (resumed) toast("Você já tinha uma edição aberta. Continue de onde parou.", "info");
+          router.push(`/planos/${id}`);
+        },
+        onError: (e) => toast(errorMessage(e, SAVE_ERROR), "info"),
+      },
+    );
+  }
+
   function startDraft() {
     const choice = draftGoalChoice(plan.goal, patientGoal);
     if (choice === "perguntar") setDraftGoalOpen(true);
@@ -331,10 +349,12 @@ function LoadedBuilder({ server, patient, reload }: LoadedProps) {
       )}
     </>
   );
-  const basedOn = plan.basedOn
+  const basedOn = isEdit
+    ? " · Edição do plano publicado"
+    : plan.basedOn
     ? plan.basedOn.kind === "modelo"
       ? ` · Criado a partir do modelo "${plan.basedOn.name}"`
-      : ` · Duplicado de "${plan.basedOn.name}"`
+      : ` · Cópia de "${plan.basedOn.name}"`
     : "";
   const saveLine =
     draft.state === "salvo"
@@ -418,7 +438,7 @@ function LoadedBuilder({ server, patient, reload }: LoadedProps) {
               <Button onClick={() => setPreviewOpen(true)}>Ver como paciente</Button>
               {isDraft && (
                 <Button variant="primary" onClick={() => setPublishOpen(true)} disabled={locked}>
-                  Publicar
+                  {isEdit ? "Publicar alterações" : "Publicar"}
                 </Button>
               )}
             </>
@@ -479,19 +499,30 @@ function LoadedBuilder({ server, patient, reload }: LoadedProps) {
           </Alert>
         )}
 
+        {isEdit && (
+          <Alert tone="info">
+            {firstName || "O paciente"} continua vendo a versão atual até você publicar as alterações.
+          </Alert>
+        )}
+
         {!isDraft && (
           <Alert
             tone="info"
             action={
               <>
-                {plan.status === "publicado" && (
-                  <Button size="sm" onClick={() => setEndOpen(true)} disabled={notesRevision !== null}>
-                    Alterar fim
+                {patient?.active && plan.status === "publicado" && (
+                  <Button size="sm" variant="primary" onClick={startEdit} disabled={editPlan.isPending || editingText !== null}>
+                    Editar plano
                   </Button>
                 )}
-                {patient?.active && (
+                {patient?.active && plan.status === "arquivado" && (
                   <Button size="sm" onClick={startDraft} disabled={createDraftFrom.isPending}>
-                    Criar rascunho a partir desta
+                    Editar e republicar
+                  </Button>
+                )}
+                {plan.status === "publicado" && (
+                  <Button size="sm" onClick={() => setEndOpen(true)} disabled={editingText !== null}>
+                    Alterar fim
                   </Button>
                 )}
                 <Link href={`/planos/${plan.id}/pdf`} className={buttonClasses("ghost", "sm")}>
@@ -508,8 +539,8 @@ function LoadedBuilder({ server, patient, reload }: LoadedProps) {
             }
           >
             {plan.status === "arquivado"
-              ? `Versão publicada em ${plan.publishedAt ? fmtDateFull(plan.publishedAt) : "—"} e substituída em ${plan.archivedAt ? fmtDateFull(plan.archivedAt) : "—"} · somente leitura.`
-              : `Versão publicada em ${plan.publishedAt ? fmtDateFull(plan.publishedAt) : "—"}. ${plan.endsOn ? `Vai até ${fmtDateFull(plan.endsOn)}.` : "Sem data de fim."} Para mudar as refeições, crie um novo rascunho. As orientações gerais podem ser editadas aqui mesmo, no fim da página.`}
+              ? `Versão publicada em ${plan.publishedAt ? fmtDateFull(plan.publishedAt) : "—"} e encerrada em ${plan.archivedAt ? fmtDateFull(plan.archivedAt) : "—"} · somente leitura.`
+              : `Versão publicada em ${plan.publishedAt ? fmtDateFull(plan.publishedAt) : "—"}. ${plan.endsOn ? `Vai até ${fmtDateFull(plan.endsOn)}.` : "Sem data de fim."} ${patient?.active ? "Para mudar as refeições, use Editar plano. " : ""}As orientações gerais e a suplementação mudam aqui mesmo, no fim da página.`}
           </Alert>
         )}
 
@@ -610,31 +641,25 @@ function LoadedBuilder({ server, patient, reload }: LoadedProps) {
               />
             )}
 
-            <Card aria-labelledby="orientacoes-gerais">
-              <div className="flex items-center justify-between gap-4">
-                <h2 id="orientacoes-gerais" className="type-h4">
-                  Orientações gerais
-                </h2>
-                {plan.status === "publicado" && notesRevision === null && (
-                  <Button size="sm" aria-label="Editar orientações gerais" onClick={() => setNotesRevision(draft.revision())}>
-                    Editar
-                  </Button>
-                )}
-              </div>
-              {plan.status === "publicado" && notesRevision !== null ? (
-                <PublishedNotes plan={plan} revision={notesRevision} onClose={() => setNotesRevision(null)} onReload={reloadAndAdopt} />
-              ) : !editable ? (
-                plan.generalNotes.trim() ? (
-                  <p className="break-words whitespace-pre-line type-body text-text-secondary">{plan.generalNotes}</p>
-                ) : (
-                  <p className="type-body-sm text-text-tertiary">Sem orientações gerais.</p>
-                )
-              ) : (
-                <Field label="Texto que o paciente vê no plano">
-                  <Textarea rows={3} value={plan.generalNotes} onChange={(e) => edit((p) => ({ ...p, generalNotes: e.target.value }))} />
-                </Field>
-              )}
-            </Card>
+            {(["supplements", "generalNotes"] as const).map((field) => (
+              <PlanTextCard
+                key={field}
+                field={field}
+                plan={plan}
+                editable={editable}
+                onChange={(text) => edit((p) => ({ ...p, [field]: text }))}
+                newerText={newerTexts.find((t) => t.field === field)?.text}
+                onUseNewer={(text) => {
+                  setUsedTexts((used) => ({ ...used, [field]: text }));
+                  edit((p) => ({ ...p, [field]: text }));
+                }}
+                editingRevision={editingText?.field === field ? editingText.revision : null}
+                busy={editingText !== null}
+                onEdit={() => setEditingText({ field, revision: draft.revision() })}
+                onClose={() => setEditingText(null)}
+                onReload={reloadAndAdopt}
+              />
+            ))}
 
             {/* Abaixo de 1024px vem logo antes do painel de totais, que nessa largura não repete estes números. */}
             {resolved.meals.length > 0 && <DayTotals resolved={resolved} goal={plan.goal} dietName={dietName} />}
@@ -672,7 +697,14 @@ function LoadedBuilder({ server, patient, reload }: LoadedProps) {
       </Dialog>
 
       {/* Fica montado depois de publicar (o plano vira somente leitura) para mostrar o passo "Plano publicado". */}
-      <PublishDialog open={publishOpen} onClose={() => setPublishOpen(false)} plan={plan} patient={patient} />
+      <PublishDialog
+        open={publishOpen}
+        onClose={() => setPublishOpen(false)}
+        plan={plan}
+        patient={patient}
+        isEdit={isEdit}
+        notices={newerTexts.map((t) => `${PLAN_TEXT_TITLES[t.field]}: o plano publicado tem um texto mais novo. Se você publicar assim, vale o texto deste rascunho.`)}
+      />
       <SaveTemplateDialog open={template !== null} onClose={() => setTemplate(null)} plan={plan} patient={patient} mealId={template?.mealId ?? null} />
       <PatientPreviewDialog open={previewOpen} onClose={() => setPreviewOpen(false)} plan={plan} patient={patient} />
       <PlanGoalDialog open={goalOpen} onClose={() => setGoalOpen(false)} plan={plan} patient={patient} readOnly={!editable} />

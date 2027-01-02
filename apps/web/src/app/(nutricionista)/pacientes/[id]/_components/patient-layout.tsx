@@ -245,7 +245,7 @@ export function PatientLayout({ patientId, children }: { patientId: string; chil
             </Link>
           )}
           {patient.active && (
-            <Button variant="primary" className="flex-1 sm:flex-none" onClick={() => setNewPlanOpen(true)}>
+            <Button variant={current ? "secondary" : "primary"} className="flex-1 sm:flex-none" onClick={() => setNewPlanOpen(true)}>
               <Plus aria-hidden="true" className="size-4" />
               Novo plano
             </Button>
