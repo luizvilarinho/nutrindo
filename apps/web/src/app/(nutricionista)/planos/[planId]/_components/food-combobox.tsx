@@ -15,6 +15,8 @@ type Props = {
   label: string;
   placeholder: string;
   onPick: (food: Food) => void;
+  /** Esc com a lista já fechada (o primeiro Esc só fecha a lista). */
+  onEscape?: () => void;
   inputRef?: Ref<HTMLInputElement>;
 };
 
@@ -24,7 +26,7 @@ function firstMeasureText(food: Food): string | null {
 }
 
 /** Busca de alimento com lista navegável por teclado (setas, Enter, Esc). */
-export function FoodCombobox({ recent, label, placeholder, onPick, inputRef }: Props) {
+export function FoodCombobox({ recent, label, placeholder, onPick, onEscape, inputRef }: Props) {
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
@@ -62,15 +64,19 @@ export function FoodCombobox({ recent, label, placeholder, onPick, inputRef }: P
         pick(results[activeIndex]);
       }
     } else if (e.key === "Escape") {
-      if (open) {
+      if (showList) {
         e.preventDefault();
         setOpen(false);
+      } else if (onEscape) {
+        e.preventDefault();
+        onEscape();
       }
     }
   }
 
   return (
-    <div className="relative min-w-0 flex-1">
+    // No cartão estreito, os controles ao lado descem de linha em vez de espremer a busca.
+    <div className="relative min-w-0 flex-1 sm:min-w-64">
       <label className="sr-only" htmlFor={`${listId}-input`}>
         {label}
       </label>
