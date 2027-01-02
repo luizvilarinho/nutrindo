@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowDown, ArrowUp, Copy, MessageSquareText, Plus, Repeat2, Star, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Copy, MessageSquareText, Plus, Repeat2, Star, Trash2, X } from "lucide-react";
 import { useRef, useState, type KeyboardEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { Field, Textarea } from "@/components/ui/input";
@@ -45,9 +45,12 @@ type Props = {
 export function ItemList({ meal, optionId, items, resolved, notes, emptyText, listName }: Props) {
   const { readOnly, recent, edit, remove, rememberFoods } = useBuilder();
   const searchRef = useRef<HTMLInputElement>(null);
+  const subButtonRef = useRef<HTMLButtonElement>(null);
   const [focusId, setFocusId] = useState<string | null>(null);
   const [subMode, setSubMode] = useState(false);
   const [subTarget, setSubTarget] = useState<string | null>(null);
+  // Muda ao cancelar a substituição, para a busca voltar vazia.
+  const [searchKey, setSearchKey] = useState(0);
   const [showNotes, setShowNotes] = useState(false);
   const [expanded, setExpanded] = useState<string[]>([]);
 
@@ -56,6 +59,19 @@ export function ItemList({ meal, optionId, items, resolved, notes, emptyText, li
 
   function focusSearch() {
     searchRef.current?.focus();
+  }
+
+  function startSubstitution(itemId: string | null) {
+    setSubMode(true);
+    setSubTarget(itemId);
+    requestAnimationFrame(focusSearch);
+  }
+
+  function cancelSubstitution() {
+    setSubMode(false);
+    setSubTarget(null);
+    setSearchKey((k) => k + 1);
+    requestAnimationFrame(() => subButtonRef.current?.focus());
   }
 
   function pick(food: Food) {
@@ -86,11 +102,7 @@ export function ItemList({ meal, optionId, items, resolved, notes, emptyText, li
       {
         label: "Adicionar substituição",
         icon: Repeat2,
-        onSelect: () => {
-          setSubMode(true);
-          setSubTarget(item.id);
-          requestAnimationFrame(focusSearch);
-        },
+        onSelect: () => startSubstitution(item.id),
       },
       { label: "Mover para cima (Alt+↑)", icon: ArrowUp, disabled: index === 0, onSelect: () => edit((p) => moveItem(p, meal.id, item.id, -1, optionId)) },
       {
@@ -106,6 +118,7 @@ export function ItemList({ meal, optionId, items, resolved, notes, emptyText, li
         tone: "danger",
         onSelect: () => {
           remove((p) => removeItem(p, meal.id, optionId, item.id), "Item removido.");
+          if (target?.id === item.id) setSubMode(false);
           requestAnimationFrame(focusSearch);
         },
       },
@@ -209,47 +222,55 @@ export function ItemList({ meal, optionId, items, resolved, notes, emptyText, li
               </Field>
             </div>
           ) : null}
-          <div className="flex flex-col gap-2 border-t border-border px-4 py-4 sm:flex-row sm:items-center sm:gap-4 sm:px-6">
+          <div className="flex flex-col gap-2 border-t border-border px-4 py-4 sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-4 sm:px-6">
+            {/* Acima da busca: embaixo ou ao lado, a lista de resultados cobriria o "Cancelar" em telas estreitas. */}
+            {subActive && (
+              <div className="flex w-full items-center gap-2">
+                <label className="flex min-w-0 flex-1 items-center gap-2 type-body-sm text-text-secondary sm:max-w-96">
+                  <span className="shrink-0">Substituir:</span>
+                  <select
+                    value={target?.id ?? ""}
+                    onChange={(e) => setSubTarget(e.target.value)}
+                    className="h-12 w-full min-w-0 truncate rounded-sm border border-border-strong bg-surface px-2 type-body-sm text-text focus:border-primary sm:h-10"
+                  >
+                    {items.map((i) => (
+                      <option key={i.id} value={i.id}>
+                        {resolved.find((r) => r.id === i.id)?.name ?? "Item"}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <Button aria-label="Cancelar substituição" onClick={cancelSubstitution}>
+                  <X aria-hidden="true" className="size-4" />
+                  Cancelar
+                </Button>
+              </div>
+            )}
             <FoodCombobox
+              key={searchKey}
               recent={recent}
               inputRef={searchRef}
               label={subActive && target ? `Buscar substituição para ${resolved.find((r) => r.id === target.id)?.name ?? "o item"}` : `Adicionar alimento em ${listName}`}
               placeholder={subActive ? "Buscar alimento para substituir" : "Adicionar alimento (ex.: tapioca)"}
               onPick={pick}
+              onEscape={subActive ? cancelSubstitution : undefined}
             />
-            {subActive && (
-              <label className="flex min-w-0 items-center gap-2 type-body-sm text-text-secondary sm:max-w-56">
-                <span className="shrink-0">Substituir:</span>
-                <select
-                  value={target?.id ?? ""}
-                  onChange={(e) => setSubTarget(e.target.value)}
-                  className="h-12 w-full min-w-0 truncate rounded-sm border border-border-strong bg-surface px-2 type-body-sm text-text focus:border-primary sm:h-10"
-                >
-                  {items.map((i) => (
-                    <option key={i.id} value={i.id}>
-                      {resolved.find((r) => r.id === i.id)?.name ?? "Item"}
-                    </option>
-                  ))}
-                </select>
-              </label>
+            {(!subActive || (!notes && !showNotes)) && (
+              <div className="flex flex-wrap gap-2">
+                {!subActive && (
+                  <Button ref={subButtonRef} variant="ghost" disabled={items.length === 0} onClick={() => startSubstitution(null)}>
+                    <Repeat2 aria-hidden="true" className="size-4" />
+                    Substituição
+                  </Button>
+                )}
+                {!notes && !showNotes && (
+                  <Button variant="ghost" onClick={() => setShowNotes(true)}>
+                    <Plus aria-hidden="true" className="size-4" />
+                    Adicionar orientação
+                  </Button>
+                )}
+              </div>
             )}
-            <div className="flex gap-2">
-              <Button
-                variant={subActive ? "secondary" : "ghost"}
-                aria-pressed={subActive}
-                disabled={items.length === 0}
-                onClick={() => setSubMode((on) => !on)}
-              >
-                <Repeat2 aria-hidden="true" className="size-4" />
-                Substituição
-              </Button>
-              {!notes && !showNotes && (
-                <Button variant="ghost" onClick={() => setShowNotes(true)}>
-                  <Plus aria-hidden="true" className="size-4" />
-                  Adicionar orientação
-                </Button>
-              )}
-            </div>
           </div>
         </>
       )}
